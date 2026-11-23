@@ -3,6 +3,7 @@ import { EyeIcon, EyeOffIcon, LogInIcon, TriangleAlertIcon } from '@lucide/vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
+import { brandName, brandSubtitle } from '@/app/state/branding'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -31,9 +32,9 @@ const form = reactive({
   password: '',
   nickname: '',
 })
-const headingTitle = computed(() => (setupRequired.value ? t('创建首个管理员账号', 'Create first admin account') : 'CPA-Helper'))
+const headingTitle = computed(() => (setupRequired.value ? t('创建首个管理员账号', 'Create first admin account') : brandName.value))
 const headingSubtitle = computed(() =>
-  setupRequired.value ? t('首次使用前需要先录入管理员账号', 'Create an admin account before first use') : t('本地 AI 用量管理控制台', 'Local AI usage management console'),
+  setupRequired.value ? t('首次使用前需要先录入管理员账号', 'Create an admin account before first use') : brandSubtitle.value,
 )
 const submitText = computed(() => (setupRequired.value ? t('创建并登录', 'Create and sign in') : t('登录', 'Sign in')))
 const casLoginHref = computed(() => {
@@ -96,7 +97,7 @@ async function handleSubmit() {
 
 <template>
   <AuthShell :section-label="t('登录区域', 'Sign-in area')">
-    <Card class="w-full max-w-[420px]">
+    <Card class="min-w-0 w-full max-w-[420px] wrap-anywhere">
       <CardHeader class="text-center">
         <CardTitle>{{ headingTitle }}</CardTitle>
         <CardDescription>{{ headingSubtitle }}</CardDescription>

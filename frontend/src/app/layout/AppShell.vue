@@ -54,11 +54,10 @@ import {
 
 import { getMe, isAuthUser, logout } from '@/features/auth/api/authApi'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
-import { getBranding } from '@/features/settings/api/settingsApi'
+import { brandName, brandSubtitle } from '@/app/state/branding'
 import { isUnauthorizedApiError } from '@/shared/api/apiClient'
 import { useThemePreference } from '@/shared/composables/useThemePreference'
 import { useI18n } from '@/shared/i18n'
-import type { BrandingResponse } from '@/shared/types/api'
 import { logoUrl } from '@/shared/utils/assets'
 import RouteContentSkeleton from './RouteContentSkeleton.vue'
 
@@ -71,12 +70,6 @@ const hasLoadedUser = ref(currentUser.value !== null)
 const { isDark, preference, setThemePreference } = useThemePreference()
 const { language, t, toggleLanguage } = useI18n()
 const isMobileViewport = useMediaQuery('(max-width: 768px)')
-const branding = ref<BrandingResponse>({
-  brand_name_zh: 'CPA-Helper',
-  brand_name_en: 'CPA-Helper',
-  brand_subtitle_zh: '边缘网关管理平台',
-  brand_subtitle_en: 'Edge Gateway Management Platform',
-})
 let navigationFeedbackTimer: number | undefined
 let routeTransitionReleaseTimer: number | undefined
 
@@ -101,27 +94,8 @@ async function refreshCurrentUser() {
   }
 }
 
-function applyBranding(value: Partial<BrandingResponse> | null | undefined) {
-  if (!value) return
-  for (const key of ['brand_name_zh', 'brand_name_en', 'brand_subtitle_zh', 'brand_subtitle_en'] as const) {
-    const nextValue = value[key]
-    if (typeof nextValue === 'string' && nextValue.trim()) {
-      branding.value[key] = nextValue.trim()
-    }
-  }
-}
-
-async function refreshBranding() {
-  try {
-    applyBranding(await getBranding())
-  } catch {
-    // Keep the built-in branding when the public setting cannot be loaded.
-  }
-}
-
 onMounted(() => {
   void refreshCurrentUser()
-  void refreshBranding()
 })
 
 function handleAccountUpdated(event: Event) {
@@ -134,15 +108,9 @@ function handleAccountUpdated(event: Event) {
   void refreshCurrentUser()
 }
 
-function handleBrandingUpdated(event: Event) {
-  applyBranding((event as CustomEvent<Partial<BrandingResponse>>).detail)
-}
-
 window.addEventListener('cpa:account-updated', handleAccountUpdated)
-window.addEventListener('cpa:branding-updated', handleBrandingUpdated)
 onBeforeUnmount(() => {
   window.removeEventListener('cpa:account-updated', handleAccountUpdated)
-  window.removeEventListener('cpa:branding-updated', handleBrandingUpdated)
 })
 
 interface NavigationItem {
@@ -200,8 +168,6 @@ const avatarInitials = computed(() => {
   const characters = Array.from(accountText.value.trim())
   return characters.slice(0, 2).join('').toUpperCase() || 'U'
 })
-const brandName = computed(() => language.value === 'zh' ? branding.value.brand_name_zh : branding.value.brand_name_en)
-const brandSubtitle = computed(() => language.value === 'zh' ? branding.value.brand_subtitle_zh : branding.value.brand_subtitle_en)
 
 const leafMenuOptions = computed(() =>
   isAdmin.value

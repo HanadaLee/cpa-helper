@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { brandName, brandSubtitle } from '@/app/state/branding'
 import { logoUrl } from '@/shared/utils/assets'
 
 defineProps<{
@@ -10,8 +11,8 @@ defineProps<{
   <main class="auth-screen">
     <section class="auth-brand-panel" aria-hidden="true">
       <div class="brand-stage">
-        <span class="brand-word brand-word-cpa">CPA</span>
-        <span class="brand-word brand-word-helper">HELPER</span>
+        <span class="brand-word brand-name">{{ brandName }}</span>
+        <span class="brand-word brand-subtitle">{{ brandSubtitle }}</span>
       </div>
     </section>
 
@@ -68,8 +69,7 @@ defineProps<{
   align-content: center;
   justify-self: center;
   font-weight: 820;
-  line-height: 0.9;
-  text-transform: uppercase;
+  line-height: 1.12;
 }
 
 .brand-word {
@@ -79,16 +79,16 @@ defineProps<{
   letter-spacing: 0;
 }
 
-.brand-word-cpa {
+.brand-name {
   justify-self: start;
   color: var(--primary-foreground);
-  font-size: 148px;
+  font-size: clamp(3rem, 6vw, 7.5rem);
 }
 
-.brand-word-helper {
+.brand-subtitle {
   justify-self: end;
   color: color-mix(in oklch, var(--primary-foreground) 78%, var(--primary));
-  font-size: 116px;
+  font-size: clamp(1.5rem, 3vw, 3.5rem);
 }
 
 .auth-content {
@@ -122,27 +122,9 @@ defineProps<{
   object-fit: cover;
 }
 
-@media (max-width: 1320px) {
-  .brand-word-cpa {
-    font-size: 128px;
-  }
-
-  .brand-word-helper {
-    font-size: 102px;
-  }
-}
-
 @media (max-width: 1180px) {
   .auth-screen {
     grid-template-columns: minmax(360px, 0.9fr) minmax(390px, 1.1fr);
-  }
-
-  .brand-word-cpa {
-    font-size: 118px;
-  }
-
-  .brand-word-helper {
-    font-size: 94px;
   }
 }
 

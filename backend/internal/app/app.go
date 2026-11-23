@@ -1141,6 +1141,7 @@ func (a *App) currentUser(ctx context.Context, r *http.Request) (*AuthUser, erro
 	if identity.UserID != nil {
 		row = a.db.QueryRowContext(ctx, selectUser+`id = ? AND disabled_at IS NULL`, *identity.UserID)
 	} else if identity.Username != nil {
+		// Legacy signed name-based sessions are identity assertions, not login input.
 		row = a.db.QueryRowContext(ctx, selectUser+`username = ? AND disabled_at IS NULL`, *identity.Username)
 	} else {
 		return nil, authenticationError("登录会话已失效")

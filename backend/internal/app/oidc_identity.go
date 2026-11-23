@@ -26,7 +26,11 @@ func (a *App) resolveOIDCUser(ctx context.Context, cfg AppConfig, subject string
 	err = tx.QueryRowContext(ctx, "SELECT user_id FROM oidc_identities WHERE issuer = ? AND subject = ?", cfg.OIDC.Issuer, subject).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		var casBound bool
-		err = tx.QueryRowContext(ctx, "SELECT id, cas_bound FROM users WHERE username = ?", profile.Username).Scan(&id, &casBound)
+		var storedName string
+		err = tx.QueryRowContext(ctx, "SELECT id, cas_bound, username FROM users WHERE username_key = ?", usernameKey(profile.Username)).Scan(&id, &casBound, &storedName)
+		if err == nil && storedName != profile.Username {
+			return AuthUser{}, conflictError("未绑定的 OIDC 身份与已有账号仅大小写不同，不能自动合并")
+		}
 		if err == nil && !casBound {
 			return AuthUser{}, conflictError("同名账号尚未绑定 CAS，请先通过 CAS 登录后再使用 OIDC")
 		}
@@ -37,9 +41,9 @@ func (a *App) resolveOIDCUser(ctx context.Context, cfg AppConfig, subject string
 			lifetime, monthly, weekly, daily := newUserQuotaArgs(cfg.NewUserQuota)
 			now := dbTime(time.Now())
 			result, err := tx.InsertContext(ctx, `INSERT INTO users
-				(username, nickname, is_admin, cas_email, cas_avatar, quota_lifetime_usd, quota_monthly_usd, quota_weekly_usd, quota_daily_usd, created_at, updated_at)
-				VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				profile.Username, normalizeCASProfileValue(firstNonBlank(profile.DisplayName, profile.Username), 240),
+				(username, username_key, nickname, is_admin, cas_email, cas_avatar, quota_lifetime_usd, quota_monthly_usd, quota_weekly_usd, quota_daily_usd, created_at, updated_at)
+				VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				profile.Username, usernameKey(profile.Username), normalizeCASProfileValue(firstNonBlank(profile.DisplayName, profile.Username), 240),
 				normalizeCASProfileValue(profile.Email, 320), normalizeCASProfileValue(profile.Avatar, 2048),
 				lifetime, monthly, weekly, daily, now, now)
 			if err != nil {

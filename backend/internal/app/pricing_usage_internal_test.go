@@ -737,8 +737,8 @@ func TestModelPriceCatalogListsCPAModelsWithMatchedPrices(t *testing.T) {
 		t.Fatalf("seed api key: %v", err)
 	}
 	pausedUser, err := app.db.Exec(`
-		INSERT INTO users (username, is_admin, nickname, quota_paused_at, quota_pause_reason, created_at, updated_at)
-		VALUES ('paused-user', 0, 'Paused user', ?, ?, ?, ?)
+		INSERT INTO users (username, username_key, is_admin, nickname, quota_paused_at, quota_pause_reason, created_at, updated_at)
+		VALUES ('paused-user', 'paused-user', 0, 'Paused user', ?, ?, ?, ?)
 	`, now, quotaPauseReasonExhausted, now, now)
 	if err != nil {
 		t.Fatalf("seed paused user: %v", err)

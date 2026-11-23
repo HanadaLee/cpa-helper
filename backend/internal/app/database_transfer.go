@@ -149,6 +149,7 @@ func TransferSQLite(ctx context.Context, source string, verifyOnly bool, out io.
 		if err != nil {
 			return err
 		}
+		var versions []int64
 		for _, entry := range entries {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
 				continue
@@ -158,6 +159,13 @@ func TransferSQLite(ctx context.Context, source string, verifyOnly bool, out io.
 			if err != nil || version > migrations.LatestVersion {
 				return fmt.Errorf("invalid PostgreSQL import migration %q", entry.Name())
 			}
+			versions = append(versions, version)
+		}
+		for _, m := range migrations.PostgreSQLGoMigrations() {
+			versions = append(versions, m.Version)
+		}
+		sort.Slice(versions, func(i, j int) bool { return versions[i] < versions[j] })
+		for _, version := range versions {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO goose_db_version(version_id,is_applied) VALUES (?,true)", version); err != nil {
 				return err
 			}

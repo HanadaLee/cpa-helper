@@ -174,9 +174,9 @@ func (a *App) handleSetupFirstAdmin(w http.ResponseWriter, r *http.Request) erro
 	}
 	now := dbTime(time.Now())
 	result, err := tx.InsertContext(r.Context(), `
-		INSERT INTO users (username, password_hash, password_salt, is_admin, nickname, created_at, updated_at)
-		VALUES (?, ?, ?, 1, ?, ?, ?)
-	`, username, hashPassword(payload.Password, salt), salt, nickname, now, now)
+		INSERT INTO users (username, username_key, password_hash, password_salt, is_admin, nickname, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+	`, username, usernameKey(username), hashPassword(payload.Password, salt), salt, nickname, now, now)
 	if err != nil {
 		return err
 	}
@@ -291,8 +291,8 @@ func (a *App) userCredentialsByUsername(ctx context.Context, username string) (A
 		SELECT id, username, nickname, is_admin, cas_bound, cas_email, cas_avatar,
 			CAST(created_at AS TEXT), password_hash, password_salt, disabled_at,
 			EXISTS(SELECT 1 FROM oidc_identities WHERE user_id = users.id)
-		FROM users WHERE username = ?
-	`, username).Scan(
+		FROM users WHERE username_key = ?
+	`, usernameKey(username)).Scan(
 		&user.ID,
 		&user.Username,
 		&user.Nickname,

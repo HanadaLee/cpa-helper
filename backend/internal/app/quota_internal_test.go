@@ -356,9 +356,9 @@ func seedQuotaTestUser(t *testing.T, app *App, username string) int {
 	t.Helper()
 	now := dbTime(time.Now())
 	result, err := app.db.InsertContext(context.Background(), `
-		INSERT INTO users (username, is_admin, nickname, created_at, updated_at)
-		VALUES (?, 0, ?, ?, ?)
-	`, username, username, now, now)
+		INSERT INTO users (username, username_key, is_admin, nickname, created_at, updated_at)
+		VALUES (?, ?, 0, ?, ?, ?)
+	`, username, usernameKey(username), username, now, now)
 	if err != nil {
 		t.Fatal(err)
 	}

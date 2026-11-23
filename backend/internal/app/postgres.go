@@ -31,7 +31,7 @@ func (a *App) runPostgresMigrations(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, a.db.DB, migrations, goose.WithDisableGlobalRegistry(true))
+	provider, err := goose.NewProvider(goose.DialectPostgres, a.db.DB, migrations, goose.WithDisableGlobalRegistry(true), goose.WithGoMigrations(backendMigrations.PostgreSQLGoMigrations()...))
 	if err != nil {
 		return err
 	}

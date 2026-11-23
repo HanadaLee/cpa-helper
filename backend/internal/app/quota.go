@@ -161,7 +161,7 @@ func (a *App) applyQuotaCharge(ctx context.Context, record UsageRecord) error {
 		return err
 	}
 	defer tx.Rollback()
-	user, err := scanUser(tx.QueryRowContext(ctx, "SELECT "+userSelectColumns+" FROM users WHERE username = ?"+tx.ForUpdate(), quotaCardProgressMonthStart(time.Now()), *record.UsageUsername))
+	user, err := scanUser(tx.QueryRowContext(ctx, "SELECT "+userSelectColumns+" FROM users WHERE username_key = ?"+tx.ForUpdate(), quotaCardProgressMonthStart(time.Now()), usernameKey(*record.UsageUsername)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

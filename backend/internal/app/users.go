@@ -10,7 +10,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"cpa-helper/backend/internal/identity"
 )
+
+func usernameKey(name string) string { return identity.UsernameKey(name) }
 
 const generatedAPIKeyPrefix = "sk-"
 const generatedAPIKeyLength = 52
@@ -406,14 +410,17 @@ func (a *App) createUser(ctx context.Context, payload userPayload) (UserSummaryR
 	now := dbTime(time.Now())
 	result, err := a.db.InsertContext(ctx, `
 		INSERT INTO users (
-			username, password_hash, password_salt, is_admin, nickname,
+			username, username_key, password_hash, password_salt, is_admin, nickname,
 			quota_lifetime_usd, quota_monthly_usd, quota_weekly_usd, quota_daily_usd,
 			created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, username, hashPassword(*payload.Password, salt), salt, payload.IsAdmin, nickname,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, username, usernameKey(username), hashPassword(*payload.Password, salt), salt, payload.IsAdmin, nickname,
 		lifetimeQuotaUSD, monthlyQuotaUSD, weeklyQuotaUSD, dailyQuotaUSD, now, now)
 	if err != nil {
+		if isUniqueConstraintError(err) {
+			return UserSummaryResponse{}, conflictError("账号已存在")
+		}
 		return UserSummaryResponse{}, err
 	}
 	id, _ := result.LastInsertId()
@@ -431,7 +438,7 @@ func (a *App) updateUser(ctx context.Context, id int, payload userPayload) (User
 		return UserSummaryResponse{}, err
 	}
 	username := strings.TrimSpace(payload.Username)
-	if username != user.Username {
+	if usernameKey(username) != usernameKey(user.Username) {
 		return UserSummaryResponse{}, conflictError("账号不允许修改")
 	}
 	firstID, err := a.firstActiveUserID(ctx)
@@ -876,7 +883,7 @@ func (a *App) getUser(ctx context.Context, id int) (UserRecord, error) {
 }
 
 func (a *App) userByUsername(ctx context.Context, username string) (UserRecord, error) {
-	row := a.db.QueryRowContext(ctx, `SELECT `+userSelectColumns+` FROM users WHERE username = ?`, quotaCardProgressMonthStart(time.Now()), username)
+	row := a.db.QueryRowContext(ctx, `SELECT `+userSelectColumns+` FROM users WHERE username_key = ?`, quotaCardProgressMonthStart(time.Now()), usernameKey(username))
 	return scanUser(row)
 }
 
@@ -893,7 +900,7 @@ func (a *App) getActiveUser(ctx context.Context, id int) (UserRecord, error) {
 
 func (a *App) ensureUsernameAvailable(ctx context.Context, username string, exceptID *int) error {
 	var id int
-	err := a.db.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, username).Scan(&id)
+	err := a.db.QueryRowContext(ctx, `SELECT id FROM users WHERE username_key = ?`, usernameKey(username)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

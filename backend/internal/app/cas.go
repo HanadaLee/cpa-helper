@@ -341,8 +341,19 @@ func (a *App) syncCASProfile(ctx context.Context, userID int, profile casProfile
 	return err
 }
 
+// A validated CAS principal is an external identifier, not a password-login alias.
+// Preserve the preexisting exact-name binding; do not grant a case-only IdP
+// principal access to an existing (possibly administrative) local account.
+func (a *App) casCredentialsByPrincipal(ctx context.Context, principal string) (AuthUser, *string, *string, bool, error) {
+	user, hash, salt, disabled, err := a.userCredentialsByUsername(ctx, principal)
+	if err == nil && user.Username != principal {
+		return AuthUser{}, nil, nil, false, conflictError("CAS 身份与已有账号仅大小写不同，不能自动绑定")
+	}
+	return user, hash, salt, disabled, err
+}
+
 func (a *App) resolveCASUser(ctx context.Context, cfg AppConfig, profile casProfile) (AuthUser, error) {
-	user, hash, salt, disabled, err := a.userCredentialsByUsername(ctx, profile.Username)
+	user, hash, salt, disabled, err := a.casCredentialsByPrincipal(ctx, profile.Username)
 	if err == nil {
 		if disabled {
 			return AuthUser{}, authenticationError("账号已禁用")
@@ -370,15 +381,15 @@ func (a *App) resolveCASUser(ctx context.Context, cfg AppConfig, profile casProf
 	now := dbTime(time.Now())
 	result, insertErr := a.db.InsertContext(ctx, `
 		INSERT INTO users (
-			username, is_admin, nickname, cas_bound, cas_email, cas_avatar,
+			username, username_key, is_admin, nickname, cas_bound, cas_email, cas_avatar,
 			quota_lifetime_usd, quota_monthly_usd, quota_weekly_usd, quota_daily_usd,
 			created_at, updated_at
 		)
-		VALUES (?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, profile.Username, nickname, email, avatar,
+		VALUES (?, ?, 0, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, profile.Username, usernameKey(profile.Username), nickname, email, avatar,
 		lifetimeQuotaUSD, monthlyQuotaUSD, weeklyQuotaUSD, dailyQuotaUSD, now, now)
 	if insertErr != nil {
-		user, hash, salt, disabled, err = a.userCredentialsByUsername(ctx, profile.Username)
+		user, hash, salt, disabled, err = a.casCredentialsByPrincipal(ctx, profile.Username)
 		if err != nil {
 			return AuthUser{}, insertErr
 		}

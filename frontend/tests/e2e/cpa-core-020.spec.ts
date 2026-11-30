@@ -87,6 +87,7 @@ test('request details render actual tier and canonical accounting without confus
     reasoning_tokens: 15, total_tokens: 30, estimated_cost_usd: 0.00005, unpriced: false,
     request_service_tier: 'priority', effective_service_tier: 'default', service_tier_evidence: 'response',
     cpa: { upstream_model: 'upstream-fixture', executor_type: 'claude', execution_id: 'execution-fixture',
+      diagnostics_id: 'diag-fixture', diagnostics_instance_id: 'instance-fixture', cache_observation: {version: 1, read: {state: 'present', value: 0}, write: {state: 'absent'}},
       ttfb_ms: 5, ttfa_ms: 10, token_breakdown: { schema_version: 2, quality: 'complete', output: { total_tokens: 20 } } },
     raw_json: {},
   }
@@ -100,5 +101,9 @@ test('request details render actual tier and canonical accounting without confus
   await expect(detail.getByText('execution-fixture', { exact: true })).toBeVisible()
   await expect(detail.getByText('计费输出 Token（含推理）', { exact: true })).toBeVisible()
   await expect(detail.getByText('20', { exact: true })).toBeVisible()
+  await expect(detail.getByText('diag-fixture', {exact: true})).toBeVisible()
+  await expect(detail.getByText('instance-fixture', {exact: true})).toBeVisible()
+  await expect(detail.getByText('上游缓存读取 Token', {exact: true}).locator('..')).toContainText('0')
+  await expect(detail.getByText('上游缓存写入 Token', {exact: true}).locator('..')).toContainText('未返回')
   await page.screenshot({ path: 'test-results/cpa-core-020-request-details.png', fullPage: true })
 })

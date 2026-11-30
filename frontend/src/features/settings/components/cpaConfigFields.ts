@@ -249,6 +249,11 @@ cpaConfigSections.push({
   descriptionEN: 'Manage current Core persistence, sessions, client compatibility, and upstream behavior. Object fields use YAML; leave empty to restore defaults.',
   v8Only: true,
   fields: [
+    { key: 'resource-allowlists', path: ['access', 'resource-allowlists'], kind: 'yaml-object', labelZH: '资源授权名单', labelEN: 'Resource allowlists', descriptionZH: '按认证文件、上游凭证 ID 或模型填写客户端 Key 的 ref，不填写明文密钥。资源值为 [] 时拒绝所有客户端。', descriptionEN: 'Map auth-files, upstream-api-keys or models to client key refs, not plaintext keys. An empty array denies every client for that resource.', wide: true },
+    booleanField('auto-model-enabled', ['routing', 'auto-model', 'enabled'], '启用全局自动选模', 'Enable global auto model selection', '仅用于没有显式 auto 别名的请求。', 'Applies only when no explicit auto alias exists.'),
+    { key: 'auto-model-candidates', path: ['routing', 'auto-model', 'candidates'], kind: 'string-list', labelZH: '自动选模候选顺序', labelEN: 'Auto model candidates', descriptionZH: '每行一个模型，按填写顺序选择。', descriptionEN: 'Enter one model per line in selection order.', wide: true },
+    { key: 'payload-replace', path: ['requests', 'payload', 'replace'], kind: 'yaml', labelZH: '请求文本替换规则', labelEN: 'Payload replacement rules', wide: true },
+    booleanField('claude-oauth-create-key-scope', ['oauth', 'providers', 'claude', 'oauth-include-create-api-key'], 'Claude OAuth 请求创建密钥权限', 'Request the Claude OAuth key creation scope', '只影响后续 OAuth 登录。', 'Only applies to subsequent OAuth logins.', true),
     booleanField('kv-disabled', ['server', 'kv-store', 'disabled'], '禁用本地 KV', 'Disable local KV', '关闭本地 KV 持久化。', 'Disable local KV persistence.'),
     { key: 'kv-path', path: ['server', 'kv-store', 'path'], kind: 'string', labelZH: 'KV 文件路径', labelEN: 'KV file path', descriptionZH: '留空时使用认证目录中的 kv.db。', descriptionEN: 'Defaults to kv.db in the authentication directory.' },
     booleanField('save-cooldown', ['routing', 'cooldown', 'save-cooldown-status'], '持久保存冷却状态', 'Persist cooldown state', '在凭证文件旁保存冷却状态。', 'Save cooldown state next to credential files.'),

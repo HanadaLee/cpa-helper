@@ -817,6 +817,8 @@ const detailRows = computed(() => {
       [t('发往上游的档位', 'Outbound tier'), core.outbound_service_tier],
       [t('上游响应档位', 'Response tier'), core.response_service_tier],
       [t('执行 ID', 'Execution ID'), core.execution_id],
+      [t('诊断 ID', 'Diagnostics ID'), core.diagnostics_id],
+      [t('诊断实例 ID', 'Diagnostics instance ID'), core.diagnostics_instance_id],
       [t('追踪 ID', 'Trace ID'), core.trace_id],
       [t('会话 ID', 'Session ID'), core.session_id],
       [t('父会话 ID', 'Parent session ID'), core.parent_session_id],
@@ -824,6 +826,16 @@ const detailRows = computed(() => {
       if (typeof value === 'string' && value) rows.push({ label: label ?? '', value })
     }
     if (core.ttfb_ms !== undefined) rows.push({ label: 'TTFB', value: formatPositiveLatency(core.ttfb_ms) })
+    if (core.cache_observation?.version === 1) {
+      for (const key of ['read', 'write'] as const) {
+        const field = core.cache_observation[key]
+        if (!field) continue
+        const label = key === 'read' ? t('上游缓存读取 Token', 'Observed cache read tokens') : t('上游缓存写入 Token', 'Observed cache write tokens')
+        const value = field.state === 'absent' ? t('未返回', 'Not reported')
+          : field.state === 'present' && typeof field.value === 'number' && field.value >= 0 ? formatInteger(field.value) : t('无效', 'Invalid')
+        rows.push({ label, value })
+      }
+    }
     if (core.ttfa_ms !== undefined) rows.push({ label: 'TTFA', value: formatPositiveLatency(core.ttfa_ms) })
     if (core.image_count !== undefined) rows.push({ label: t('图片数量', 'Image count'), value: formatInteger(core.image_count) })
     if (core.web_search_requests !== undefined) rows.push({ label: t('搜索次数', 'Search requests'), value: formatInteger(core.web_search_requests) })

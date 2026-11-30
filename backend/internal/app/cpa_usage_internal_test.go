@@ -37,7 +37,7 @@ func TestCPACoreManagedCredentialsDoNotOverwriteLegacyQuotaState(t *testing.T) {
 
 func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) {
 	a := newQuotaTestApp(t)
-	raw := []byte(`{"api_key":"synthetic-key","provider":"codex","model":"test","request_service_tier":"priority","effective_service_tier":"default","execution_id":"execution-fixture","session_id":"session-fixture","ttfb_ms":5,"tokens":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
+	raw := []byte(`{"api_key":"synthetic-key","provider":"codex","model":"test","request_service_tier":"priority","effective_service_tier":"default","diagnostics_id":"diag-1","diagnostics_instance_id":"core-1","cache_observation":{"version":1,"read":{"state":"present","value":0},"write":{"state":"absent"}},"execution_id":"execution-fixture","session_id":"session-fixture","ttfb_ms":5,"tokens":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
 	record, created, err := a.saveUsageMessage(context.Background(), raw)
 	if err != nil || !created {
 		t.Fatalf("save: created=%v err=%v", created, err)
@@ -53,7 +53,12 @@ func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) 
 	if tier != "default" || evidence != "effective" {
 		t.Fatalf("tier=%q evidence=%q", tier, evidence)
 	}
-	if cpaUsageDetails(loaded, usageRedactionOptions{})["execution_id"] != "execution-fixture" {
+	detail := cpaUsageDetails(loaded, usageRedactionOptions{})
+	obs, _ := json.Marshal(detail["cache_observation"])
+	if detail["diagnostics_id"] != "diag-1" || detail["diagnostics_instance_id"] != "core-1" || string(obs) != `{"read":{"state":"present","value":0},"version":1,"write":{"state":"absent"}}` {
+		t.Fatalf("missing cache diagnostics: %s", obs)
+	}
+	if detail["execution_id"] != "execution-fixture" {
 		t.Fatal("execution ID not exposed")
 	}
 	if _, err := a.db.Exec(`UPDATE usage_records SET cost_usd=7.25, unpriced=0 WHERE id=?`, record.ID); err != nil {

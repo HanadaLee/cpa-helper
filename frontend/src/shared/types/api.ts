@@ -592,6 +592,9 @@ export interface UsageRecordListItem {
     outbound_service_tier?: string
     response_service_tier?: string
     execution_id?: string
+    diagnostics_id?: string
+    diagnostics_instance_id?: string
+    cache_observation?: { version: number; read?: { state: string; value?: number }; write?: { state: string; value?: number } }
     trace_id?: string
     session_id?: string
     parent_session_id?: string

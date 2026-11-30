@@ -70,6 +70,23 @@ test('Core 0.2 advanced settings preserve structured configuration and reject no
   expect(saved['api-keys']).toEqual(parse(nativeYAML)['api-keys'])
 })
 
+test('Core 0.2.10 preserves deny-all rules, auto model order and replacement rules', async ({ page }) => {
+  const writes = await mockConfig(page)
+  await page.getByRole('tab', { name: 'Core 高级配置', exact: true }).click()
+  const allow = page.locator('#cpa-config-resource-allowlists')
+  await allow.fill('models: {private: []}')
+  await page.locator('#cpa-config-auto-model-candidates').fill('second\nfirst')
+  await page.locator('#cpa-config-payload-replace').fill('- {models: [{name: "*"}], target: {role: user, all: true}, replacements: [{old: new}]}')
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  const saved = parse(writes[0].content)
+  expect(saved.access).toEqual({ 'api-keys': [], 'resource-allowlists': { models: {private: []} } })
+  expect(saved.routing['auto-model']).toEqual({ candidates: ['second', 'first'] })
+  expect(saved.requests.payload.replace[0].replacements).toEqual([{old: 'new'}])
+  expect(saved.oauth).toBeUndefined()
+  expect(saved['api-keys']).toEqual(parse(nativeYAML)['api-keys'])
+})
+
 test('legacy Core does not expose native V8 advanced settings', async ({ page }) => {
   await mockConfig(page, 0)
   await expect(page.getByRole('tab', { name: 'Core 高级配置', exact: true })).toHaveCount(0)
@@ -143,7 +160,7 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
   await mockConfig(page)
   let revision = `"${'a'.repeat(64)}"`
   let items = [{ 'api-key': 'synthetic-key', 'base-url': 'https://example.invalid/v1', priority: 3,
-    websockets: false, 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
+    'credential-id': 'codex-team', websockets: false, 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
     'connection-pool': { enabled: false, 'max-idle-conns-per-host': 2 },
     _cpa_v8: { group: 0, key: 0 },
   }]
@@ -163,19 +180,39 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
   const editor = page.locator('[data-slot="sheet-content"]')
   await editor.locator('#upstream-priority').fill('8')
+  await expect(editor.locator('#upstream-credential-id')).toHaveValue('codex-team')
+  await editor.locator('#upstream-api-key').fill('synthetic-rotated')
   expect(JSON.parse(await editor.locator('#upstream-connection-pool').inputValue())).toEqual({ enabled: false, 'max-idle-conns-per-host': 2 })
   await editor.getByRole('button', { name: '保存', exact: true }).click()
   await expect(editor).toBeHidden()
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ api_version: 8, revision: `"${'a'.repeat(64)}"` })
   expect(writes[0].items[0]).toMatchObject({
-    priority: 8, websockets: false, 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
+    priority: 8, 'credential-id': 'codex-team', 'api-key': 'synthetic-rotated', websockets: false, 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
     'connection-pool': { enabled: false, 'max-idle-conns-per-host': 2 },
     _cpa_v8: { group: 0, key: 0 },
   })
   await page.getByRole('switch', { name: '切换上游状态', exact: true }).click()
   await expect.poll(() => writes.length).toBe(2)
   expect(writes[1].revision).toBe(`"${'b'.repeat(64)}"`)
+})
+
+test('OpenAI-compatible key rotation keeps sibling IDs and per-key policy', async ({ page }) => {
+  await mockConfig(page)
+  const group = { name: 'team', 'base-url': 'https://example.invalid/v1', _cpa_v8: { group: 0, key: -1 },
+    'api-key-entries': [{ 'api-key': 'old-key', 'credential-id': 'team-1', weight: 2 }, { 'api-key': 'sibling', 'credential-id': 'team-2' }] }
+  await page.route('**/api/upstreams', route => route.fulfill({ json: { sections: { 'openai-compatibility': [group] }, api_version: 8, revision: '"' + 'a'.repeat(64) + '"' } }))
+  const writes: {items: typeof group[]}[] = []
+  await page.route('**/api/upstreams/openai-compatibility', route => { writes.push(route.request().postDataJSON()); return route.fulfill({ json: { status: 'updated' } }) })
+  await page.goto('/admin/upstreams')
+  await page.getByRole('tab', { name: /^OpenAI/ }).click()
+  await page.getByRole('button', { name: '打开 team 的操作菜单' }).click()
+  await page.getByRole('menuitem', { name: '编辑' }).click()
+  await page.getByPlaceholder('API 密钥 #1', { exact: true }).fill('new-key')
+  await page.getByLabel('上游凭证 ID #2', { exact: true }).fill('team-renamed')
+  await page.locator('[data-slot="sheet-content"]').getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].items[0]['api-key-entries']).toEqual([{ 'api-key': 'new-key', 'credential-id': 'team-1', weight: 2 }, { 'api-key': 'sibling', 'credential-id': 'team-renamed' }])
 })
 
 for (const language of ['zh', 'en']) {

@@ -129,11 +129,13 @@ interface ModelFormRow {
 
 interface APIKeyFormRow {
   apiKey: string
+  credentialId: string
   proxyUrl: string
   raw?: UpstreamItem
 }
 
 interface UpstreamForm {
+  credentialId: string
   connectionPool: string
   name: string
   apiKey: string
@@ -265,6 +267,7 @@ const drawerContentClass = computed(() => cn(
 
 function emptyForm(): UpstreamForm {
   return {
+    credentialId: '',
     connectionPool: '',
     name: '',
     apiKey: '',
@@ -278,7 +281,7 @@ function emptyForm(): UpstreamForm {
     headers: [],
     models: [],
     excludedModels: '',
-    apiKeyEntries: [{ apiKey: '', proxyUrl: '' }],
+    apiKeyEntries: [{ apiKey: '', proxyUrl: '', credentialId: '' }],
     cloakMode: null,
     cloakStrict: false,
     cloakCacheUserId: false,
@@ -395,6 +398,7 @@ async function loadUpstreams(showSuccess = false) {
 function formFromItem(item: UpstreamItem): UpstreamForm {
   const cloak = readObject(item.cloak) ?? {}
   return {
+    credentialId: readString(item, 'credential-id'),
     connectionPool: item['connection-pool'] ? JSON.stringify(item['connection-pool'], null, 2) : '',
     name: readString(item, 'name'),
     apiKey: readString(item, 'api-key'),
@@ -414,6 +418,7 @@ function formFromItem(item: UpstreamItem): UpstreamForm {
     })),
     excludedModels: stringArray(item, 'excluded-models').filter((model) => model !== '*').join('\n'),
     apiKeyEntries: readObjectArray(item, 'api-key-entries').map((entry) => ({
+      credentialId: readString(entry, 'credential-id'),
       apiKey: readString(entry, 'api-key'),
       proxyUrl: readString(entry, 'proxy-url'),
       raw: entry,
@@ -452,7 +457,7 @@ function addModel() {
 }
 
 function addAPIKeyEntry() {
-  form.apiKeyEntries.push({ apiKey: '', proxyUrl: '' })
+  form.apiKeyEntries.push({ apiKey: '', proxyUrl: '', credentialId: '' })
 }
 
 function resetModelDiscovery() {
@@ -605,6 +610,7 @@ function retainUneditedV8Fields(payload: UpstreamItem): UpstreamItem {
   if (apiVersion.value !== 8 || !selectedItem.value) return payload
   const baseline = formFromItem(selectedItem.value)
   const fields: Record<string, (keyof UpstreamForm)[]> = {
+    'credential-id': ['credentialId'],
     'connection-pool': ['connectionPool'],
     models: ['models'], headers: ['headers'], 'base-url': ['baseUrl'], prefix: ['prefix'],
     priority: ['priority'], 'disable-cooling': ['disableCooling'], name: ['name'],
@@ -661,6 +667,9 @@ function buildPayload(): UpstreamItem | null {
         const apiKey = row.apiKey.trim()
         if (!apiKey) return null
         const entry: UpstreamItem = { ...(row.raw ?? {}), 'api-key': apiKey }
+        if (apiVersion.value === 8 && row.credentialId !== readString(row.raw ?? {}, 'credential-id')) {
+          setOptionalString(entry, 'credential-id', row.credentialId)
+        }
         if (apiVersion.value !== 8 || !row.raw || row.proxyUrl !== readString(row.raw, 'proxy-url')) {
           setOptionalString(entry, 'proxy-url', row.proxyUrl)
         }
@@ -688,6 +697,7 @@ function buildPayload(): UpstreamItem | null {
     return null
   }
   existing['api-key'] = apiKey
+  if (apiVersion.value === 8) setOptionalString(existing, 'credential-id', form.credentialId)
   setOptionalString(existing, 'proxy-url', form.proxyUrl)
   if (form.websockets) existing.websockets = true
   else delete existing.websockets
@@ -1107,6 +1117,10 @@ void loadUpstreams()
                 <FieldLabel for="upstream-api-key">{{ t('API 密钥', 'API key') }}</FieldLabel>
                 <Input id="upstream-api-key" v-model="form.apiKey" type="password" required />
               </Field>
+              <Field v-if="apiVersion === 8 && !isOpenAISection">
+                <FieldLabel for="upstream-credential-id">{{ t('上游凭证 ID', 'Upstream credential ID') }}</FieldLabel>
+                <Input id="upstream-credential-id" v-model="form.credentialId" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" />
+              </Field>
 
               <FieldGroup class="form-grid">
                 <Field>
@@ -1185,6 +1199,7 @@ void loadUpstreams()
                   v-for="(entry, index) in form.apiKeyEntries"
                   :key="index"
                   class="repeat-row repeat-row--keys"
+                  :class="{ 'repeat-row--with-id': apiVersion === 8 }"
                 >
                   <Input
                     v-model="entry.apiKey"
@@ -1192,6 +1207,7 @@ void loadUpstreams()
                     :placeholder="t(`API 密钥 #${index + 1}`, `API key #${index + 1}`)"
                   />
                   <Input v-model="entry.proxyUrl" :placeholder="t('代理 URL（可选）', 'Proxy URL (optional)')" />
+                  <Input v-if="apiVersion === 8" v-model="entry.credentialId" :aria-label="t(`上游凭证 ID #${index + 1}`, `Upstream credential ID #${index + 1}`)" :placeholder="t('上游凭证 ID', 'Upstream credential ID')" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" />
                   <Button
                     type="button"
                     size="icon-sm"
@@ -1794,6 +1810,7 @@ void loadUpstreams()
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2rem;
 }
 
+.repeat-row--with-id,
 .repeat-row--models {
   grid-template-columns: repeat(3, minmax(0, 1fr)) 2rem;
 }
@@ -1828,6 +1845,7 @@ void loadUpstreams()
   .switch-grid,
   .repeat-row,
   .repeat-row--keys,
+  .repeat-row--with-id,
   .repeat-row--models {
     grid-template-columns: 1fr;
   }

@@ -50,9 +50,9 @@ func (b cpaTokenBreakdown) complete() bool {
 var cpaUsageMetadataKeys = []string{
 	"accounting_version", "token_breakdown", "executor_type", "upstream_model", "response_model",
 	"outbound_service_tier", "response_service_tier", "effective_service_tier", "response_cyber_program",
-	"execution_id", "trace_id", "session_id", "parent_session_id", "node_kind", "is_fork", "is_compaction",
+	"execution_id", "diagnostics_id", "diagnostics_instance_id", "trace_id", "session_id", "parent_session_id", "node_kind", "is_fork", "is_compaction",
 	"timing_version", "ttfb_ms", "ttfa_ms", "output_timing", "stream", "fail", "speed", "inference_geo",
-	"cache_details", "web_search_requests", "image_count", "requested_image_details", "image_details",
+	"cache_details", "cache_observation", "web_search_requests", "image_count", "requested_image_details", "image_details",
 	"media_counts", "tool_usage_details", "iterations", "cost_details",
 }
 
@@ -74,7 +74,7 @@ func cpaUsageMetadataJSON(value any) string {
 	// Do not duplicate arbitrarily large per-iteration details in the hot table.
 	// The complete original event remains in raw_json.
 	if len(encoded) > 128<<10 {
-		for _, key := range []string{"iterations", "tool_usage_details", "output_timing", "cost_details", "image_details", "requested_image_details"} {
+		for _, key := range []string{"iterations", "tool_usage_details", "output_timing", "cost_details", "image_details", "requested_image_details", "cache_observation"} {
 			delete(metadata, key)
 		}
 		encoded, _ = json.Marshal(metadata)

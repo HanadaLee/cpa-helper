@@ -83,6 +83,7 @@ const conditionalRefreshIntervalOptions = computed(() => [
 ])
 
 const form = reactive({
+  reset_credit_lead_minutes: 0,
   schedule_cron: '*/30 * * * *',
   quota_threshold: 100,
   usage_timeout_seconds: 30,
@@ -112,6 +113,7 @@ const displayedPriorityRules = computed(() =>
 )
 
 function applySettings(nextSettings: CodexKeeperSettings) {
+  form.reset_credit_lead_minutes = nextSettings.reset_credit_lead_minutes ?? 0
   form.schedule_cron = nextSettings.schedule_cron
   form.quota_threshold = nextSettings.quota_threshold
   form.usage_timeout_seconds = nextSettings.usage_timeout_seconds
@@ -169,6 +171,9 @@ function normalizedRules(): CodexKeeperPriorityRule[] {
 }
 
 function settingsPayload(): CodexKeeperSettingsUpdatePayload {
+  if (!Number.isInteger(form.reset_credit_lead_minutes) || form.reset_credit_lead_minutes < 0 || form.reset_credit_lead_minutes > 10080) {
+    throw new Error(t('重置次数倒计时须为 0 至 10080 的整数分钟', 'Enter a reset lead time between 0 and 10080 whole minutes'))
+  }
   const rules = normalizedRules()
   if (rules.length !== priorityRules.value.length) {
     throw new Error(t('凭证类型不可为空或重复，优先级必须在 0 ~ 20', 'Credential types cannot be empty or duplicated, and priorities must be 0-20'))
@@ -395,6 +400,17 @@ onBeforeUnmount(() => {
               <strong>{{ t('凭证刷新缓存：', 'Credential refresh cache:') }}</strong>{{ t('控制自动任务的防重复时间；同一凭证在缓存时间内不会被自动巡检或按条件扫描重复刷新，手动刷新会绕过缓存但会更新缓存时间。', 'Controls duplicate prevention for automatic tasks. The same credential will not be refreshed repeatedly by automatic inspection or conditional scans during the cache window. Manual refresh bypasses the cache but updates the cache time.') }}
             </p>
           </div>
+        </section>
+
+        <section class="config-block">
+          <h3 class="config-block-title">{{ t('上游重置次数', 'Upstream reset credits') }}</h3>
+          <FieldGroup>
+            <Field>
+              <FieldLabel for="keeper-credit-lead">{{ t('到期前自动使用（分钟）', 'Automatically redeem before expiry (minutes)') }}</FieldLabel>
+              <Input id="keeper-credit-lead" type="number" min="0" max="10080" step="1" :model-value="form.reset_credit_lead_minutes" @update:model-value="form.reset_credit_lead_minutes = numberInput($event, 0)" />
+              <FieldDescription>{{ t('0 表示关闭。设为 60 表示到期前 1 小时无需确认使用已有次数。独立于常规巡检的启停和模拟模式，不购买次数。', 'Set to 0 to disable, or 60 to redeem banked credits within one hour of expiry without confirmation. Runs independently of scheduled inspections and their dry-run mode. Never purchases credits.') }}</FieldDescription>
+            </Field>
+          </FieldGroup>
         </section>
 
         <section class="config-block">

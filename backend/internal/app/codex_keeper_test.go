@@ -28,6 +28,7 @@ type keeperStatusResponse struct {
 }
 
 type keeperSettingsResponse struct {
+	ResetCreditLeadMinutes            int  `json:"reset_credit_lead_minutes"`
 	ConditionalRefreshIntervalSeconds int  `json:"conditional_refresh_interval_seconds"`
 	AccountRefreshCacheMinutes        int  `json:"account_refresh_cache_minutes"`
 	EnableCredentialWebsockets        bool `json:"enable_credential_websockets"`
@@ -195,6 +196,9 @@ func TestKeeperSettingsExposeConditionalRefreshConfig(t *testing.T) {
 	if settings.ConditionalRefreshIntervalSeconds != 30 {
 		t.Fatalf("conditional_refresh_interval_seconds = %d, want 30", settings.ConditionalRefreshIntervalSeconds)
 	}
+	if settings.ResetCreditLeadMinutes != 0 {
+		t.Fatal("external credit redemption must default off")
+	}
 	if settings.AccountRefreshCacheMinutes != 10 {
 		t.Fatalf("account_refresh_cache_minutes = %d, want 10", settings.AccountRefreshCacheMinutes)
 	}
@@ -205,10 +209,17 @@ func TestKeeperSettingsExposeConditionalRefreshConfig(t *testing.T) {
 	requestJSON(t, handler, http.MethodPut, "/api/codex-keeper/settings", map[string]any{
 		"conditional_refresh_interval_seconds": 0,
 		"account_refresh_cache_minutes":        15,
+		"reset_credit_lead_minutes":            60,
 		"enable_credential_websockets":         true,
 	}, cookies, &settings)
 	if settings.ConditionalRefreshIntervalSeconds != 0 {
 		t.Fatalf("saved conditional_refresh_interval_seconds = %d, want 0", settings.ConditionalRefreshIntervalSeconds)
+	}
+	if settings.ResetCreditLeadMinutes != 60 {
+		t.Fatal("reset lead time not saved")
+	}
+	for _, invalid := range []int{-1, 10081} {
+		requestJSONExpectStatus(t, handler, http.MethodPut, "/api/codex-keeper/settings", map[string]any{"reset_credit_lead_minutes": invalid}, cookies, http.StatusUnprocessableEntity)
 	}
 	if settings.AccountRefreshCacheMinutes != 15 {
 		t.Fatalf("saved account_refresh_cache_minutes = %d, want 15", settings.AccountRefreshCacheMinutes)

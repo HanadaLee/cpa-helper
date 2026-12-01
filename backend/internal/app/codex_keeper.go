@@ -93,6 +93,7 @@ type keeperPriorityRule struct {
 }
 
 type keeperSettingsUpdateRequest struct {
+	ResetCreditLeadMinutes            *int                 `json:"reset_credit_lead_minutes"`
 	ScheduleCron                      *string              `json:"schedule_cron"`
 	QuotaThreshold                    *int                 `json:"quota_threshold"`
 	UsageTimeoutSeconds               *int                 `json:"usage_timeout_seconds"`
@@ -1274,6 +1275,7 @@ func keeperSettingsResponse(cfg AppConfig) map[string]any {
 		"management_key_set":                   strings.TrimSpace(cfg.Collector.ManagementKey) != "",
 		"schedule_cron":                        normalized,
 		"next_run_times":                       apiDateTimes(times),
+		"reset_credit_lead_minutes":            cfg.CodexKeeper.ResetCreditLeadMinutes,
 		"quota_threshold":                      cfg.CodexKeeper.QuotaThreshold,
 		"usage_timeout_seconds":                cfg.CodexKeeper.UsageTimeoutSeconds,
 		"cpa_timeout_seconds":                  cfg.CodexKeeper.CPATimeoutSeconds,
@@ -1774,6 +1776,12 @@ func (a *App) updateKeeperSettings(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		cfg.CodexKeeper.ScheduleCron = normalized
+	}
+	if payload.ResetCreditLeadMinutes != nil {
+		if *payload.ResetCreditLeadMinutes < 0 || *payload.ResetCreditLeadMinutes > maxCreditLeadMinutes {
+			return validationError("reset_credit_lead_minutes 必须在 0 到 10080 之间")
+		}
+		cfg.CodexKeeper.ResetCreditLeadMinutes = *payload.ResetCreditLeadMinutes
 	}
 	if payload.QuotaThreshold != nil {
 		if *payload.QuotaThreshold < 0 || *payload.QuotaThreshold > 100 {
@@ -4045,6 +4053,8 @@ func (a *App) queryKeeperResetCredits(ctx context.Context, authName string) (*ke
 }
 
 func (a *App) consumeKeeperResetCredit(ctx context.Context, authName string) (*keeperResetCreditsResponse, error) {
+	a.keeperRedeemMu.Lock()
+	defer a.keeperRedeemMu.Unlock()
 	cfg, detail, err := a.keeperResetCreditsAccount(ctx, authName)
 	if err != nil {
 		return nil, err
@@ -4181,9 +4191,6 @@ func (a *App) keeperResetCreditsAPICall(
 			return nil, validationError(fmt.Sprintf("%s失败：上游 HTTP %d：%s", action, *statusCode, brief))
 		}
 		return nil, validationError(fmt.Sprintf("%s失败：上游 HTTP %d", action, *statusCode))
-	}
-	if method == http.MethodPost {
-		return map[string]any{}, nil
 	}
 	bodyJSON := keeperBodyJSON(raw["body"])
 	if bodyJSON == nil {

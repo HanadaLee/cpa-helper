@@ -70,6 +70,9 @@ type App struct {
 	pricingCalendarSyncDone   chan struct{}
 	keeperUsageCache          keeperWindowUsageCache
 	keeperResetCache          keeperResetCreditCache
+	keeperRedeemMu            sync.Mutex
+	creditWatchCancel         context.CancelFunc
+	creditWatchDone           chan struct{}
 	usageCache                usageQueryCache
 	quotaSyncMu               sync.Mutex
 	oidcMu                    sync.Mutex
@@ -180,11 +183,16 @@ func (a *App) startBackground(ctx context.Context) {
 	a.collector.Start()
 	a.keeper.LoadPersistedState(ctx)
 	a.keeper.StartAutoIfConfigured()
+	a.startKeeperCreditWatch(ctx)
 	a.usageMaintenance.Start()
 	a.startQuotaMaintenance(ctx)
 }
 
 func (a *App) Close() {
+	if a.creditWatchCancel != nil {
+		a.creditWatchCancel()
+		<-a.creditWatchDone
+	}
 	if a.quotaMaintenanceCancel != nil {
 		a.quotaMaintenanceCancel()
 		<-a.quotaMaintenanceDone
@@ -518,6 +526,7 @@ type CollectorConfig struct {
 }
 
 type KeeperConfig struct {
+	ResetCreditLeadMinutes            int    `json:"reset_credit_lead_minutes"`
 	ScheduleCron                      string `json:"schedule_cron"`
 	QuotaThreshold                    int    `json:"quota_threshold"`
 	UsageTimeoutSeconds               int    `json:"usage_timeout_seconds"`
@@ -739,6 +748,7 @@ func (a *App) loadConfig(ctx context.Context) (AppConfig, error) {
 }
 
 func normalizeKeeperConfig(cfg KeeperConfig) KeeperConfig {
+	cfg.ResetCreditLeadMinutes = clampInt(cfg.ResetCreditLeadMinutes, 0, maxCreditLeadMinutes, 0)
 	if strings.TrimSpace(cfg.ScheduleCron) == "" {
 		cfg.ScheduleCron = "*/30 * * * *"
 	}

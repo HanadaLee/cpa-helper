@@ -33,7 +33,7 @@ async function mockConfig(page: Page, version = 8, fail = false, initialContent?
     } })
     if (path === '/api/codex-keeper/settings') return route.fulfill({ json: {
       schedule_cron: '*/30 * * * *', quota_threshold: 100, usage_timeout_seconds: 30, cpa_timeout_seconds: 30, max_retries: 2,
-      worker_threads: 8, conditional_refresh_interval_seconds: 30, account_refresh_cache_minutes: 10, dry_run: true,
+      reset_credit_lead_minutes: 60, worker_threads: 8, conditional_refresh_interval_seconds: 30, account_refresh_cache_minutes: 10, dry_run: true,
       enable_credential_websockets: false, auto_start_daemon: false, priority_rules: [], next_run_times: [],
     } })
     if (path === '/api/settings/cpa-config') {
@@ -51,6 +51,17 @@ async function mockConfig(page: Page, version = 8, fail = false, initialContent?
   await expect(page.locator('#cpa-config-port')).toHaveValue('18316')
   return writes
 }
+
+test('upstream credit countdown loads and saves in credential inspection settings', async ({ page }) => {
+  await mockConfig(page)
+  await page.getByRole('tab', { name: '凭证巡检', exact: true }).click()
+  const lead = page.getByLabel('到期前自动使用（分钟）')
+  await expect(lead).toHaveValue('60')
+  await lead.fill('15')
+  const save = page.waitForRequest(req => new URL(req.url()).pathname === '/api/codex-keeper/settings' && req.method() === 'PUT')
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  expect((await save).postDataJSON().reset_credit_lead_minutes).toBe(15)
+})
 
 test('Core 0.2 advanced settings preserve structured configuration and reject non-object policies', async ({ page }) => {
   const content = nativeYAML.replace('server: {host: \'\', port: 18316}', 'server: {host: \'\', port: 18316, response-compression: {enabled: true, future-option: keep}}')

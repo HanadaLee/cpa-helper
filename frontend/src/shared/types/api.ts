@@ -223,6 +223,7 @@ export interface CodexKeeperPriorityRule {
 }
 
 export interface CodexKeeperSettings {
+  reset_credit_lead_minutes: number
   cliaproxy_url: string
   management_key_set: boolean
   schedule_cron: string
@@ -241,6 +242,7 @@ export interface CodexKeeperSettings {
 }
 
 export interface CodexKeeperSettingsUpdatePayload {
+  reset_credit_lead_minutes?: number
   schedule_cron?: string
   quota_threshold?: number
   usage_timeout_seconds?: number

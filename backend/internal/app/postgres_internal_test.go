@@ -112,6 +112,7 @@ func TestPostgresApplicationParity(t *testing.T) {
 		{"quota-expiry", TestQuotaDeductsAllBucketsByExpirationAndDedupes},
 		{"quota-concurrent", TestQuotaConcurrentChargesDoNotLoseBalanceUpdates},
 		{"quota-reset", TestQuotaResetCardSingleUseOwnershipAndFixedPeriods},
+		{"keeper-auto-upstream-reset", TestKeeperAutoResetCreditByID},
 		{"quota-bulk", TestQuotaBulkIssueRevokeAndGlobalReset},
 		{"quota-periods", TestQuotaPeriodsAndMondayBoundary},
 		{"quota-period-switches", TestQuotaPeriodSwitchesAreIndependent},

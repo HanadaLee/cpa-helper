@@ -56,7 +56,7 @@ var cpaUsageMetadataKeys = []string{
 	"media_counts", "tool_usage_details", "iterations", "cost_details",
 }
 
-func cpaUsageMetadataJSON(value any) string {
+func cpaUsageMetadataJSON(value any, incoming bool) string {
 	root, ok := value.(map[string]any)
 	if !ok {
 		return "{}"
@@ -65,6 +65,29 @@ func cpaUsageMetadataJSON(value any) string {
 	for _, key := range cpaUsageMetadataKeys {
 		if value, exists := root[key]; exists {
 			metadata[key] = value
+		}
+	}
+	// Record the v2 pricing decision at ingestion, never when reading an old bill.
+	// Keep the actual upstream evidence intact, including non-Ultrafast downgrades.
+	if incoming {
+		text := func(key string) string { s, _ := root[key].(string); return strings.ToLower(strings.TrimSpace(s)) }
+		request := text("request_service_tier")
+		if request == "" {
+			request = text("service_tier")
+		}
+		if request == "ultrafast" {
+			metadata["helper_billing_tier"] = "ultrafast"
+		} else if text("effective_service_tier") == "ultrafast" || (text("effective_service_tier") == "" && (text("response_service_tier") == "ultrafast" || text("outbound_service_tier") == "ultrafast")) {
+			// Legacy effective-only UF is not evidence of caller intent in Core v2.
+			metadata["helper_billing_tier"] = "standard"
+			for _, evidence := range []string{text("response_service_tier"), text("outbound_service_tier"), request} {
+				if evidence != "" {
+					if isFastServiceTier(&evidence) {
+						metadata["helper_billing_tier"] = "priority"
+					}
+					break
+				}
+			}
 		}
 	}
 	encoded, err := json.Marshal(metadata)
@@ -90,7 +113,7 @@ func cpaMetadata(record UsageRecord) map[string]json.RawMessage {
 		// Read-only detail fallback for retained historical events; no repricing.
 		var root any
 		if json.Unmarshal([]byte(record.RawJSON), &root) == nil {
-			_ = json.Unmarshal([]byte(cpaUsageMetadataJSON(root)), &result)
+			_ = json.Unmarshal([]byte(cpaUsageMetadataJSON(root, false)), &result)
 		}
 	}
 	return result
@@ -127,6 +150,14 @@ func cpaServiceTier(record UsageRecord) (tier, evidence string) {
 		return strings.ToLower(strings.TrimSpace(*record.RequestServiceTier)), "request"
 	}
 	return "", "assumed"
+}
+
+func cpaBillingTier(record UsageRecord, fallback string) string {
+	var tier string
+	if strings.Contains(record.CPAMetadataJSON, `"helper_billing_tier"`) && json.Unmarshal(cpaMetadata(record)["helper_billing_tier"], &tier) == nil && tier != "" {
+		return tier
+	}
+	return fallback
 }
 
 func cpaUsageDetails(record UsageRecord, redaction usageRedactionOptions) map[string]any {

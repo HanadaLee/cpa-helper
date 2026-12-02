@@ -52,6 +52,21 @@ async function mockConfig(page: Page, version = 8, fail = false, initialContent?
   return writes
 }
 
+test('Core usage detail cap round-trips without changing the collection queue', async ({ page }) => {
+  const writes = await mockConfig(page, 8, false, nativeYAML.replace('usage-statistics-enabled: true', 'usage-statistics-enabled: true, redis-usage-queue-retention-seconds: 180'))
+  await page.getByRole('tab', { name: 'Core 高级配置', exact: true }).click()
+  const cap = page.getByLabel('内存用量明细上限（条）')
+  const save = page.getByRole('button', { name: '保存设置', exact: true })
+  await cap.fill('-1'); await save.click()
+  await expect(page.getByText('内存用量明细上限不能为负数').first()).toBeVisible()
+  expect(writes).toHaveLength(0)
+  for (const [i, value] of [10000, 0].entries()) {
+    await cap.fill(String(value)); await save.click()
+    await expect.poll(() => writes.length).toBe(i + 1)
+    expect(parse(writes[i].content).observability.usage).toEqual({ 'usage-statistics-enabled': true, 'redis-usage-queue-retention-seconds': 180, 'usage-detail-max-records': value })
+  }
+})
+
 test('upstream credit countdown loads and saves in credential inspection settings', async ({ page }) => {
   await mockConfig(page)
   await page.getByRole('tab', { name: '凭证巡检', exact: true }).click()

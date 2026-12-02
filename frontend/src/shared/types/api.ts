@@ -578,6 +578,7 @@ export interface UsageOverviewResponse {
 }
 
 export interface UsageRecordListItem {
+  billing_service_tier?: string
   effective_service_tier?: string
   service_tier_evidence?: string
   cpa?: {

@@ -709,7 +709,7 @@ function formatPositiveLatency(value: number | null | undefined): string {
 }
 
 function formatModelWithReasoning(
-  record: Pick<UsageRecordListItem, 'model' | 'reasoning_effort' | 'request_service_tier' | 'effective_service_tier'>,
+  record: Pick<UsageRecordListItem, 'model' | 'reasoning_effort' | 'request_service_tier' | 'effective_service_tier' | 'billing_service_tier'>,
   includeFast = false,
 ): string {
   const model = textOrDash(record.model)
@@ -721,7 +721,7 @@ function formatModelWithReasoning(
   if (reasoningEffort) {
     parts.push(reasoningEffort)
   }
-  const tier = (record.effective_service_tier ?? record.request_service_tier)?.trim().toLowerCase()
+  const tier = (record.billing_service_tier ?? record.effective_service_tier ?? record.request_service_tier)?.trim().toLowerCase()
   if (includeFast && tier === 'ultrafast') {
     parts.push('ultrafast')
   } else if (includeFast && isFastServiceTier(tier)) {
@@ -809,6 +809,9 @@ const detailRows = computed(() => {
     )
   }
   const core = record.cpa
+  if (record.billing_service_tier && record.billing_service_tier !== record.effective_service_tier) {
+    rows.push({ label: t('计费档位', 'Billing tier'), value: record.billing_service_tier })
+  }
   if (core) {
     for (const [label, value] of [
       [t('上游模型', 'Upstream model'), core.upstream_model],

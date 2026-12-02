@@ -1202,6 +1202,7 @@ func usagePromptTokens(record UsageRecord) int {
 
 func usageFastMultiplier(record UsageRecord, price *ModelPrice) float64 {
 	tier, _ := cpaServiceTier(record)
+	tier = cpaBillingTier(record, tier)
 	if tier == "ultrafast" {
 		if !price.UltraFastEnabled || (price.LongContextUltraFastUnsupported && usesLongContextRates(record, price)) {
 			return 1

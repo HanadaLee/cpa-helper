@@ -875,6 +875,7 @@ func listItemFromRecord(record UsageRecord, users map[string]userInfo, redaction
 		"reasoning_effort":       record.ReasoningEffort,
 		"request_service_tier":   record.RequestServiceTier,
 		"effective_service_tier": tier,
+		"billing_service_tier":   cpaBillingTier(record, tier),
 		"service_tier_evidence":  evidence,
 		"cpa":                    cpaUsageDetails(record, redaction),
 		"endpoint":               record.Endpoint,
@@ -1492,7 +1493,7 @@ func normalizeUsage(raw []byte) (normalizedUsage, error) {
 	source := toString(findFirst(parsed, "source", "origin"))
 	sum := sha256.Sum256(canonical)
 	return normalizedUsage{
-		CPAMetadataJSON:     cpaUsageMetadataJSON(parsed),
+		CPAMetadataJSON:     cpaUsageMetadataJSON(parsed, true),
 		Timestamp:           parseUsageTimestamp(findFirst(parsed, "timestamp", "time", "created_at", "createdAt", "request_time")),
 		APIKeyHash:          hashAPIKey(*apiKey),
 		Provider:            toString(findFirst(parsed, "provider", "provider_name")),

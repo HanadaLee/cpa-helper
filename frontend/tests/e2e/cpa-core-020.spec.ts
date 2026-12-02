@@ -85,7 +85,7 @@ test('request details render actual tier and canonical accounting without confus
     id: 1, timestamp: '2026-11-13T09:00:00+08:00', provider: 'claude', model: 'fixture-model', failed: false,
     input_tokens: 10, cached_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, output_tokens: 5,
     reasoning_tokens: 15, total_tokens: 30, estimated_cost_usd: 0.00005, unpriced: false,
-    request_service_tier: 'priority', effective_service_tier: 'default', service_tier_evidence: 'response',
+    request_service_tier: 'ultrafast', effective_service_tier: 'default', service_tier_evidence: 'response', billing_service_tier: 'ultrafast',
     cpa: { upstream_model: 'upstream-fixture', executor_type: 'claude', execution_id: 'execution-fixture',
       diagnostics_id: 'diag-fixture', diagnostics_instance_id: 'instance-fixture', cache_observation: {version: 1, read: {state: 'present', value: 0}, write: {state: 'absent'}},
       ttfb_ms: 5, ttfa_ms: 10, token_breakdown: { schema_version: 2, quality: 'complete', output: { total_tokens: 20 } } },
@@ -98,6 +98,7 @@ test('request details render actual tier and canonical accounting without confus
   await page.getByRole('button', { name: '详情', exact: true }).click()
   const detail = page.locator('[data-slot="sheet-content"]')
   await expect(detail.getByText('default (response)', { exact: true })).toBeVisible()
+  await expect(detail.getByText('计费档位', { exact: true }).locator('..')).toContainText('ultrafast')
   await expect(detail.getByText('execution-fixture', { exact: true })).toBeVisible()
   await expect(detail.getByText('计费输出 Token（含推理）', { exact: true })).toBeVisible()
   await expect(detail.getByText('20', { exact: true })).toBeVisible()

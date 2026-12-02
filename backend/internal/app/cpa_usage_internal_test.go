@@ -122,6 +122,8 @@ func TestCPAUsageEffectiveServiceTierBilling(t *testing.T) {
 	}{
 		{"priority_downgraded", "priority", "default", 1},
 		{"standard_upgraded", "default", "priority", 2},
+		{"caller_requested_ultrafast", " UltraFast ", "standard", 6},
+		{"no_caller_ultrafast", "auto", "ultrafast", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload, _ := json.Marshal(map[string]any{
@@ -135,7 +137,7 @@ func TestCPAUsageEffectiveServiceTierBilling(t *testing.T) {
 				t.Fatal(err)
 			}
 			prices := map[[2]string]ModelPrice{priceKey("openai", "audit-model"): {
-				Provider: "openai", Model: "audit-model", InputUSDPerMillion: 1, FastEnabled: true, FastMultiplier: 2,
+				Provider: "openai", Model: "audit-model", InputUSDPerMillion: 1, FastEnabled: true, FastMultiplier: 2, UltraFastEnabled: true, UltraFastMultiplier: 6,
 			}}
 			got, unpriced := calculateRecordCost(usageRecordFromNormalized(normalized), prices)
 			if unpriced || got != tc.want {

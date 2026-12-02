@@ -161,6 +161,9 @@ function writeFieldValue(document: ReturnType<typeof parseDocument>, field: CPAC
         throw new Error(t(`${field.labelZH}必须是整数`, `${field.labelEN} must be an integer`))
       }
       const number = Number(text)
+      if (field.key === 'usage-detail-max-records' && number < 0) {
+        throw new Error(t('内存用量明细上限不能为负数', 'The in-memory usage detail limit cannot be negative'))
+      }
       if (field.key === 'port' && (number < 1 || number > 65535)) {
         throw new Error(t('监听端口必须在 1 到 65535 之间', 'Listen port must be between 1 and 65535'))
       }

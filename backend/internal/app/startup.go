@@ -247,6 +247,7 @@ func requireSchemaShape(ctx context.Context, db *database.DB) error {
 		{"usage_hourly_rollups", "cache_creation_tokens"},
 		{"usage_hourly_rollups", "zero_token_records"},
 		{"usage_rollup_state", "last_rolled_usage_id"},
+		{"keeper_window_rollup_state", "snapshot"},
 		{"app_settings", "usage_detail_retention_days"},
 		{"model_prices", "request_usd"},
 		{"model_prices", "fast_multiplier"},

@@ -29,21 +29,20 @@ import (
 )
 
 const (
-	keeperUsageURL                 = "https://chatgpt.com/backend-api/wham/usage"
-	keeperResetCreditsURL          = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
-	keeperResetCreditsConsumeURL   = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
-	keeperLogFilePrefix            = "codex-keeper-"
-	keeperLogComponent             = "codex_keeper"
-	keeperLogRetainedFiles         = 3
-	keeperMaxInMemoryLogs          = 300
-	keeperQuotaWindowUsageCacheTTL = 30 * time.Second
-	keeperMaxAuthFileSize          = 10 << 20
-	keeperMaxOAuthStateLength      = 4 << 10
-	keeperMaxOAuthURLLength        = 32 << 10
-	keeperMaxOAuthProjectIDLength  = 256
-	keeperFiveHourWindowSeconds    = 5 * 60 * 60
-	keeperWeekWindowSeconds        = 7 * 24 * 60 * 60
-	keeperMonthWindowSeconds       = 30 * 24 * 60 * 60
+	keeperUsageURL                = "https://chatgpt.com/backend-api/wham/usage"
+	keeperResetCreditsURL         = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+	keeperResetCreditsConsumeURL  = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
+	keeperLogFilePrefix           = "codex-keeper-"
+	keeperLogComponent            = "codex_keeper"
+	keeperLogRetainedFiles        = 3
+	keeperMaxInMemoryLogs         = 300
+	keeperMaxAuthFileSize         = 10 << 20
+	keeperMaxOAuthStateLength     = 4 << 10
+	keeperMaxOAuthURLLength       = 32 << 10
+	keeperMaxOAuthProjectIDLength = 256
+	keeperFiveHourWindowSeconds   = 5 * 60 * 60
+	keeperWeekWindowSeconds       = 7 * 24 * 60 * 60
+	keeperMonthWindowSeconds      = 30 * 24 * 60 * 60
 )
 
 type KeeperRunner struct {
@@ -287,13 +286,6 @@ type keeperQuotaWindowUsage struct {
 type keeperQuotaWindowUsagePair struct {
 	Primary   *keeperQuotaWindowUsage
 	Secondary *keeperQuotaWindowUsage
-}
-
-type keeperWindowUsageCache struct {
-	mu        sync.Mutex
-	key       string
-	expiresAt time.Time
-	usages    map[string]keeperQuotaWindowUsagePair
 }
 
 type keeperResetCreditsResponse struct {
@@ -1007,22 +999,20 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 		if err := requireMethod(r, http.MethodGet); err != nil {
 			return err
 		}
-		accounts, degraded, err := a.listKeeperCredentials(r.Context())
-		if err != nil {
-			return err
-		}
-		windowUsages, err := a.keeperQuotaWindowUsages(r.Context(), accounts)
-		if err != nil {
-			return err
-		}
 		cfg, err := a.loadConfig(r.Context())
 		if err != nil {
 			return err
 		}
+		accounts, degraded, err := a.listKeeperCredentials(r.Context(), cfg)
+		if err != nil {
+			return err
+		}
+		windowUsages, usageStatus := a.readKeeperWindowRollup(r.Context(), cfg.Collector.CLIProxyURL, accounts, time.Now(), !degraded)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"items":          a.keeperAccountResponses(accounts, windowUsages),
-			"priority_rules": sortedPriorityRules(cfg.CodexKeeperPriorityRule),
-			"degraded":       degraded,
+			"items":               a.keeperAccountResponses(accounts, windowUsages),
+			"priority_rules":      sortedPriorityRules(cfg.CodexKeeperPriorityRule),
+			"degraded":            degraded,
+			"window_usage_status": usageStatus,
 		})
 		return nil
 	case len(parts) == 3 && parts[0] == "auth-files" && parts[2] == "models":
@@ -1412,144 +1402,6 @@ func (a *App) deleteCachedKeeperResetCredits(authName string) {
 	delete(a.keeperResetCache.items, authName)
 }
 
-func (a *App) keeperQuotaWindowUsages(ctx context.Context, accounts []keeperAccount) (map[string]keeperQuotaWindowUsagePair, error) {
-	if len(accounts) == 0 {
-		return map[string]keeperQuotaWindowUsagePair{}, nil
-	}
-	key, err := a.keeperQuotaWindowUsageCacheKey(ctx)
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now().In(appTimeLocation)
-	if cached, ok := a.cachedKeeperQuotaWindowUsages(key, now); ok {
-		return cached, nil
-	}
-	usages, err := a.computeKeeperQuotaWindowUsages(ctx, accounts, now)
-	if err != nil {
-		return nil, err
-	}
-	a.storeKeeperQuotaWindowUsages(key, now.Add(keeperQuotaWindowUsageCacheTTL), usages)
-	return usages, nil
-}
-
-func (a *App) keeperQuotaWindowUsageCacheKey(ctx context.Context) (string, error) {
-	var stateUpdated, usageID sql.NullString
-	if err := a.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(CAST(updated_at AS TEXT)), '') FROM codex_keeper_auth_states`).Scan(&stateUpdated); err != nil {
-		return "", err
-	}
-	if err := a.db.QueryRowContext(ctx, `SELECT COALESCE(CAST(MAX(id) AS TEXT), '') FROM usage_records`).Scan(&usageID); err != nil {
-		return "", err
-	}
-	return stateUpdated.String + "|" + usageID.String, nil
-}
-
-func (a *App) cachedKeeperQuotaWindowUsages(key string, now time.Time) (map[string]keeperQuotaWindowUsagePair, bool) {
-	a.keeperUsageCache.mu.Lock()
-	defer a.keeperUsageCache.mu.Unlock()
-	if key == "" || key != a.keeperUsageCache.key || !now.Before(a.keeperUsageCache.expiresAt) {
-		return nil, false
-	}
-	return copyKeeperQuotaWindowUsagePairs(a.keeperUsageCache.usages), true
-}
-
-func (a *App) storeKeeperQuotaWindowUsages(key string, expiresAt time.Time, usages map[string]keeperQuotaWindowUsagePair) {
-	a.keeperUsageCache.mu.Lock()
-	defer a.keeperUsageCache.mu.Unlock()
-	a.keeperUsageCache.key = key
-	a.keeperUsageCache.expiresAt = expiresAt
-	a.keeperUsageCache.usages = copyKeeperQuotaWindowUsagePairs(usages)
-}
-
-func copyKeeperQuotaWindowUsagePairs(source map[string]keeperQuotaWindowUsagePair) map[string]keeperQuotaWindowUsagePair {
-	if source == nil {
-		return map[string]keeperQuotaWindowUsagePair{}
-	}
-	copied := make(map[string]keeperQuotaWindowUsagePair, len(source))
-	for name, pair := range source {
-		copied[name] = keeperQuotaWindowUsagePair{
-			Primary:   copyKeeperQuotaWindowUsage(pair.Primary),
-			Secondary: copyKeeperQuotaWindowUsage(pair.Secondary),
-		}
-	}
-	return copied
-}
-
-func copyKeeperQuotaWindowUsage(source *keeperQuotaWindowUsage) *keeperQuotaWindowUsage {
-	if source == nil {
-		return nil
-	}
-	copied := *source
-	return &copied
-}
-
-func (a *App) computeKeeperQuotaWindowUsages(ctx context.Context, accounts []keeperAccount, now time.Time) (map[string]keeperQuotaWindowUsagePair, error) {
-	usages := map[string]keeperQuotaWindowUsagePair{}
-	sourceAccounts := map[string]string{}
-	aliases := map[string][]string{}
-	var minStart, maxEnd time.Time
-	maxWindowSeconds := 0
-
-	for _, account := range accounts {
-		addKeeperAuthAlias(aliases, account.Name, account.Name)
-		addKeeperSourceAccountAlias(sourceAccounts, account.Name, account.Name)
-		if account.AuthIndex != nil {
-			addKeeperAuthAlias(aliases, *account.AuthIndex, account.Name)
-		}
-		if account.Email != nil {
-			addKeeperAuthAlias(aliases, *account.Email, account.Name)
-			addKeeperSourceAccountAlias(sourceAccounts, *account.Email, account.Name)
-		}
-		if account.Disabled {
-			continue
-		}
-
-		pair := keeperQuotaWindowPairForAccount(account, now)
-		if pair.Primary == nil && pair.Secondary == nil {
-			continue
-		}
-		usages[account.Name] = pair
-		minStart, maxEnd = keeperQuotaWindowBounds(minStart, maxEnd, pair.Primary)
-		minStart, maxEnd = keeperQuotaWindowBounds(minStart, maxEnd, pair.Secondary)
-		for _, usage := range []*keeperQuotaWindowUsage{pair.Primary, pair.Secondary} {
-			if usage != nil && usage.WindowSeconds > maxWindowSeconds {
-				maxWindowSeconds = usage.WindowSeconds
-			}
-		}
-	}
-	if minStart.IsZero() || maxEnd.IsZero() {
-		return usages, nil
-	}
-
-	queryStart := minStart
-	if maxWindowSeconds > 0 {
-		maxLookbackStart := now.Add(-time.Duration(maxWindowSeconds) * time.Second)
-		if queryStart.Before(maxLookbackStart) {
-			queryStart = maxLookbackStart
-		}
-	}
-	records, err := a.keeperUsageRecordsInRange(ctx, queryStart, maxEnd)
-	if err != nil {
-		return nil, err
-	}
-	for _, record := range records {
-		accountName, ok := keeperAccountNameForUsageRecord(record, sourceAccounts, aliases)
-		if !ok {
-			continue
-		}
-		pair, ok := usages[accountName]
-		if !ok {
-			continue
-		}
-		if keeperRecordInQuotaWindow(record, pair.Primary) {
-			addRecordToKeeperQuotaWindowUsage(pair.Primary, record, nil)
-		}
-		if keeperRecordInQuotaWindow(record, pair.Secondary) {
-			addRecordToKeeperQuotaWindowUsage(pair.Secondary, record, nil)
-		}
-	}
-	return usages, nil
-}
-
 func keeperQuotaWindowPairForAccount(account keeperAccount, now time.Time) keeperQuotaWindowUsagePair {
 	return keeperQuotaWindowUsagePair{
 		Primary:   keeperQuotaWindowForAccount(account, true, now),
@@ -1639,20 +1491,6 @@ func keeperQuotaWindowBounds(minStart, maxEnd time.Time, usage *keeperQuotaWindo
 	return minStart, maxEnd
 }
 
-func (a *App) keeperUsageRecordsInRange(ctx context.Context, start, end time.Time) ([]UsageRecord, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, CAST(timestamp AS TEXT), usage_username, api_key_description, provider, model, reasoning_effort, request_service_tier, endpoint, source,
-		source_account, request_id, auth, auth_index, latency_ms, ttft_ms, failed, input_tokens, output_tokens, cached_tokens,
-		cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens, cost_usd, unpriced, dedupe_key, raw_json, cpa_metadata_json
-		FROM usage_records
-		WHERE timestamp >= ? AND timestamp < ?
-		ORDER BY timestamp`, dbTime(start), dbTime(end))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanUsageRecords(rows)
-}
-
 func addKeeperSourceAccountAlias(aliases map[string]string, value string, name string) {
 	valuePtr := &value
 	sourceAccount := sourceAccountFromUsageSource(valuePtr)
@@ -1682,27 +1520,24 @@ func keeperAccountNameForUsageRecord(record UsageRecord, sourceAccounts map[stri
 		}
 	}
 
-	identifiers := []string{}
-	seen := map[string]bool{}
-	addIdentifier := func(value *string) {
+	lookup := func(value *string) (string, bool) {
 		if value == nil {
-			return
+			return "", false
 		}
-		normalized := strings.TrimSpace(*value)
-		key := keeperAuthAliasKey(normalized)
-		if key == "" || seen[key] {
-			return
-		}
-		seen[key] = true
-		identifiers = append(identifiers, normalized)
+		return keeperSingleAuthNameForUsageIdentifier(*value, aliases)
 	}
-	addIdentifier(record.AuthIndex)
-	addIdentifier(record.Source)
+	if name, ok := lookup(record.AuthIndex); ok {
+		return name, true
+	}
+	if name, ok := lookup(record.Source); ok {
+		return name, true
+	}
+	var payload map[string]any
+	if record.RawJSON == "" || json.Unmarshal([]byte(record.RawJSON), &payload) != nil {
+		return "", false
+	}
 	for _, field := range []string{"auth_index", "authIndex", "index", "auth_name", "authName", "account_id", "accountId", "email", "account_email", "accountEmail", "user_email", "userEmail"} {
-		addIdentifier(rawJSONStringField(record.RawJSON, field))
-	}
-	for _, identifier := range identifiers {
-		if name, ok := keeperSingleAuthNameForUsageIdentifier(identifier, aliases); ok {
+		if name, ok := lookup(usageJSONFieldString(payload, field)); ok {
 			return name, true
 		}
 	}
@@ -4291,11 +4126,7 @@ func (a *App) checkKeeperUsage(ctx context.Context, cfg AppConfig, detail map[st
 	}
 }
 
-func (a *App) listKeeperCredentials(ctx context.Context) ([]keeperAccount, bool, error) {
-	cfg, err := a.loadConfig(ctx)
-	if err != nil {
-		return nil, false, err
-	}
+func (a *App) listKeeperCredentials(ctx context.Context, cfg AppConfig) ([]keeperAccount, bool, error) {
 	authFiles, err := a.listKeeperRemoteAuthFiles(ctx, cfg)
 	if err != nil {
 		accounts, localErr := a.listKeeperAccounts(ctx)

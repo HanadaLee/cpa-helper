@@ -457,7 +457,7 @@ func TestKeeperQuotaWindowUsageAttributionPrefersSourceAccount(t *testing.T) {
 		RawJSON:      `{"source":"unknown@example.com","auth_index":"auth.json"}`,
 	})
 
-	usages, err := app.computeKeeperQuotaWindowUsages(context.Background(), accounts, now)
+	usages, err := preparedKeeperWindows(app, accounts, now)
 	if err != nil {
 		t.Fatalf("compute window usages: %v", err)
 	}
@@ -520,7 +520,7 @@ func TestKeeperQuotaWindowUsageAttributionUsesAuthIndexWhenSourceAccountIsShared
 		RawJSON:      `{"source":"shared@example.com","auth_index":"auth-two"}`,
 	})
 
-	usages, err := app.computeKeeperQuotaWindowUsages(context.Background(), accounts, now)
+	usages, err := preparedKeeperWindows(app, accounts, now)
 	if err != nil {
 		t.Fatalf("compute window usages: %v", err)
 	}
@@ -857,7 +857,7 @@ func TestKeeperQuotaWindowUsageUsesCurrentWindowBoundariesAndPricing(t *testing.
 		RawJSON:      `{"source":"priced@example.com"}`,
 	})
 
-	usages, err := app.computeKeeperQuotaWindowUsages(context.Background(), accounts, now)
+	usages, err := preparedKeeperWindows(app, accounts, now)
 	if err != nil {
 		t.Fatalf("compute window usages: %v", err)
 	}
@@ -916,7 +916,7 @@ func TestKeeperQuotaWindowUsageUsesFreeMonthlyWindowBoundaries(t *testing.T) {
 		RawJSON:      `{"source":"free-month@example.com"}`,
 	})
 
-	usages, err := app.computeKeeperQuotaWindowUsages(context.Background(), accounts, now)
+	usages, err := preparedKeeperWindows(app, accounts, now)
 	if err != nil {
 		t.Fatalf("compute window usages: %v", err)
 	}

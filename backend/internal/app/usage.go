@@ -1140,6 +1140,10 @@ func rawJSONStringField(rawJSON, fieldName string) *string {
 	if json.Unmarshal([]byte(rawJSON), &payload) != nil {
 		return nil
 	}
+	return usageJSONFieldString(payload, fieldName)
+}
+
+func usageJSONFieldString(payload map[string]any, fieldName string) *string {
 	value, ok := payload[fieldName]
 	if !ok || value == nil {
 		return nil

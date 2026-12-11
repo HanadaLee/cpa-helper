@@ -227,6 +227,7 @@ const isBulkOperationRunning = computed(
 const actingActions = ref<Set<string>>(new Set())
 const accounts = ref<CodexKeeperAccount[]>([])
 const accountListDegraded = ref(false)
+const windowUsageStatus = ref<{ pending: boolean; updated_at: string | null }>()
 const resetCreditFeedback = ref<Record<string, ResetCreditFeedback>>({})
 const priorityRules = ref<CodexKeeperPriorityRule[]>([])
 const keeperStatus = ref<CodexKeeperStatus | null>(null)
@@ -1276,6 +1277,7 @@ async function loadAccounts() {
     ])
     accounts.value = accountsResponse.items
     accountListDegraded.value = accountsResponse.degraded === true
+    windowUsageStatus.value = accountsResponse.window_usage_status
     if (selectedAccount.value) {
       selectedAccount.value = accountsResponse.items.find((account) => account.name === selectedAccount.value?.name) ?? null
       if (!selectedAccount.value) {
@@ -1565,6 +1567,7 @@ async function reloadAccounts() {
     ])
     accounts.value = accountsResponse.items
     accountListDegraded.value = accountsResponse.degraded === true
+    windowUsageStatus.value = accountsResponse.window_usage_status
     priorityRules.value = accountsResponse.priority_rules
     keeperStatus.value = nextStatus
   } catch (error) {
@@ -2648,6 +2651,15 @@ onBeforeUnmount(() => {
       <ShieldAlert />
       <AlertDescription>
         {{ t('无法读取 CPA 实时凭证列表，当前仅展示本地 Codex 巡检缓存。', 'The live CPA credential list is unavailable. Only the local Codex inspection cache is shown.') }}
+      </AlertDescription>
+    </Alert>
+
+    <Alert v-if="windowUsageStatus?.pending">
+      <AlertDescription>
+        {{ t('配额用量统计正在后台更新，不影响凭证操作。', 'Quota usage is catching up in the background. Credential actions remain available.') }}
+        <template v-if="windowUsageStatus.updated_at">
+          {{ t('最近汇总', 'Last calculated') }} {{ formatDateTime(windowUsageStatus.updated_at) }}
+        </template>
       </AlertDescription>
     </Alert>
 

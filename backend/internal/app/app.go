@@ -68,7 +68,8 @@ type App struct {
 	usageMaintenance          *UsageMaintenanceRunner
 	pricingCalendarSyncCancel context.CancelFunc
 	pricingCalendarSyncDone   chan struct{}
-	keeperUsageCache          keeperWindowUsageCache
+	keeperWindowRollupCancel  context.CancelFunc
+	keeperWindowRollupDone    chan struct{}
 	keeperResetCache          keeperResetCreditCache
 	keeperRedeemMu            sync.Mutex
 	creditWatchCancel         context.CancelFunc
@@ -184,11 +185,16 @@ func (a *App) startBackground(ctx context.Context) {
 	a.keeper.LoadPersistedState(ctx)
 	a.keeper.StartAutoIfConfigured()
 	a.startKeeperCreditWatch(ctx)
+	a.startKeeperWindowRollup(ctx)
 	a.usageMaintenance.Start()
 	a.startQuotaMaintenance(ctx)
 }
 
 func (a *App) Close() {
+	if a.keeperWindowRollupCancel != nil {
+		a.keeperWindowRollupCancel()
+		<-a.keeperWindowRollupDone
+	}
 	if a.creditWatchCancel != nil {
 		a.creditWatchCancel()
 		<-a.creditWatchDone

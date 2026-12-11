@@ -431,6 +431,7 @@ export interface CodexKeeperAccountsResponse {
   items: CodexKeeperAccount[]
   priority_rules: CodexKeeperPriorityRule[]
   degraded?: boolean
+  window_usage_status?: { pending: boolean; updated_at: string | null }
 }
 
 export interface CodexKeeperBulkDeletePayload {

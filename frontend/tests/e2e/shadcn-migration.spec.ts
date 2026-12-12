@@ -4,7 +4,7 @@ const adminRoutes = [
   ['/admin/usage', /用量分析|Usage Analytics/i],
   ['/admin/records', /请求明细|Request Records/i],
   ['/admin/users', /用户管理|Users/i],
-  ['/admin/pricing', /模型价格|Model Prices/i],
+  ['/admin/models', /模型管理|Model Management/i],
   ['/admin/upstreams', /上游管理|Upstreams/i],
   ['/admin/credential-mgmt', /凭证管理|Credential Management/i],
   ['/admin/cpamc', 'CPAMC'],
@@ -684,18 +684,19 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expectPlainDialogFooter(authFileDialog)
   await authFileDialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: /关闭|Close/ }).click()
 
-  await page.goto('/admin/pricing')
+  await page.goto('/admin/pricing?legacy=1')
+  await expect(page).toHaveURL(/\/admin\/models\?legacy=1$/)
   const priceMetricCards = page.locator('.price-metric-card')
   await expect(priceMetricCards.first()).toHaveCSS('border-left-width', '1px')
   await expect(priceMetricCards.last()).toHaveCSS('border-right-width', '1px')
   const statusFilter = page.getByRole('combobox').nth(1)
   await expect(statusFilter).toHaveAccessibleName(/状态|Status/)
-  await expect(statusFilter).toContainText(/状态|Status/)
+  await expect(statusFilter).toContainText(/CPA 可用模型|CPA available models/)
   await statusFilter.click()
   const statusPopup = page.locator('[data-slot="combobox-content"]')
   await expect(statusPopup.getByRole('option').first()).toHaveText(/清除筛选|Clear filter/)
-  const selectedStatusLabel = await statusPopup.getByRole('option').nth(1).innerText()
-  await statusPopup.getByRole('option').nth(1).click()
+  const selectedStatusLabel = await statusPopup.getByRole('option').nth(2).innerText()
+  await statusPopup.getByRole('option').nth(2).click()
   await expect(statusFilter).toContainText(selectedStatusLabel)
   await statusFilter.click()
   await page.locator('[data-slot="combobox-content"]').getByRole('option').first().click()
@@ -745,7 +746,9 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.getByText(/按提供商类型管理 API 密钥、路由和模型映射。|Manage API keys, routes, and model mappings by provider family\./, { exact: true })).toHaveCount(0)
   const providerTabs = page.locator('.provider-tabs[data-slot="tabs"]')
   await expect(providerTabs.getByRole('tablist')).toHaveAccessibleName(/提供商|Providers/)
-  await expect(providerTabs.getByRole('tab')).toHaveCount(6)
+  await expect(providerTabs.locator('.provider-tabs__label')).toHaveText([
+    'Gemini', 'Interactions', 'Meta', 'Codex', 'xAI', 'Claude', 'Vertex', /OpenAI (兼容|Compatible)/,
+  ])
   await expect(page.locator('.provider-nav')).toHaveCount(0)
   const upstreamWorkbenchLayout = await page.locator('.upstream-workbench').evaluate((workbench) => {
     const switcher = workbench.querySelector<HTMLElement>('.provider-switcher')

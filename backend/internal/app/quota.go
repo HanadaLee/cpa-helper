@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"cpa-helper/backend/internal/platform/database"
 )
 
 const quotaPauseReasonExhausted = "quota_exhausted"
@@ -172,7 +174,8 @@ func (a *App) applyQuotaCharge(ctx context.Context, record UsageRecord) error {
 		return nil
 	}
 	var existing int
-	err = tx.QueryRowContext(ctx, "SELECT id FROM user_quota_charges WHERE usage_dedupe_key = ?", record.DedupeKey).Scan(&existing)
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM user_quota_charges WHERE usage_dedupe_key = ?
+		UNION ALL SELECT 1 FROM usage_repricing_audit WHERE usage_dedupe_key = ?`, record.DedupeKey, record.DedupeKey).Scan(&existing)
 	if err == nil {
 		return nil
 	}
@@ -181,6 +184,19 @@ func (a *App) applyQuotaCharge(ctx context.Context, record UsageRecord) error {
 	}
 	now := time.Now()
 	user = quotaPeriodsAt(user, now)
+	if err := writeQuotaCharge(ctx, tx, user, record, 0, now); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	_, err = a.userQuotaStatus(ctx, user.ID)
+	return err
+}
+
+// A nonzero chargeID settles the original unpriced ledger entry, never a new
+// debit. Both paths use the same locked user and the same expiry ordering.
+func writeQuotaCharge(ctx context.Context, tx *database.Tx, user UserRecord, record UsageRecord, chargeID int64, now time.Time) error {
 	cards, err := quotaCardsForUser(ctx, tx, user.ID)
 	if err != nil {
 		return err
@@ -232,20 +248,36 @@ func (a *App) applyQuotaCharge(ctx context.Context, record UsageRecord) error {
 	} else {
 		user.QuotaUnpricedRecords++
 	}
-	result, err := tx.InsertContext(ctx, `
+	if chargeID != 0 {
+		if unpriced || remaining > 0 || user.QuotaUnpricedRecords <= 0 {
+			return conflictError("可用配额不足或未定价记录已变化，请刷新预览")
+		}
+		user.QuotaUnpricedRecords--
+		result, err := tx.ExecContext(ctx, `UPDATE user_quota_charges SET amount_usd = ?,
+			daily_deducted_usd = ?, weekly_deducted_usd = ?, limit_deducted_usd = ?, cards_deducted_usd = ?,
+			unpriced = 0, quota_day = ?, quota_week = ?
+			WHERE id = ? AND user_id = ? AND usage_record_id = ? AND usage_dedupe_key = ? AND unpriced = 1 AND amount_usd = 0`,
+			amount, limitDeducted, limitDeducted, limitDeducted, cardsDeducted, user.QuotaDay, user.QuotaWeek,
+			chargeID, user.ID, record.ID, record.DedupeKey)
+		if err := requireRepricingUpdate(result, err); err != nil {
+			return err
+		}
+	} else {
+		result, err := tx.InsertContext(ctx, `
 		INSERT INTO user_quota_charges (
 			usage_record_id, usage_dedupe_key, usage_timestamp, user_id, usage_username, amount_usd,
 			daily_deducted_usd, weekly_deducted_usd, limit_deducted_usd, cards_deducted_usd, uncovered_usd, unpriced,
 			quota_day, quota_week, quota_month, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
 	`, record.ID, record.DedupeKey, dbTime(record.Timestamp), user.ID, user.Username, amount,
-		limitDeducted, limitDeducted, limitDeducted, cardsDeducted, remaining, unpriced, user.QuotaDay, user.QuotaWeek, dbTime(now))
-	if err != nil {
-		return err
-	}
-	chargeID, err := result.LastInsertId()
-	if err != nil {
-		return err
+			limitDeducted, limitDeducted, limitDeducted, cardsDeducted, remaining, unpriced, user.QuotaDay, user.QuotaWeek, dbTime(now))
+		if err != nil {
+			return err
+		}
+		chargeID, err = result.LastInsertId()
+		if err != nil {
+			return err
+		}
 	}
 	for _, b := range buckets {
 		if b.kind != "card" || b.deducted <= 0 {
@@ -263,13 +295,6 @@ func (a *App) applyQuotaCharge(ctx context.Context, record UsageRecord) error {
 		    quota_unpriced_records = ?, updated_at = ? WHERE id = ?
 	`, user.QuotaDay, mathRound(user.QuotaDayUsedUSD+limitDeducted, 8),
 		user.QuotaWeek, mathRound(user.QuotaWeekUsedUSD+limitDeducted, 8), user.QuotaUnpricedRecords, dbTime(now), user.ID)
-	if err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	_, err = a.userQuotaStatus(ctx, user.ID)
 	return err
 }
 

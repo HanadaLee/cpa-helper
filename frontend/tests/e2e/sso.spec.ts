@@ -158,6 +158,9 @@ test('stale OIDC callbacks recover silently or show a reason before returning to
     expect(identityProvider.authorizationPrompts).toEqual(['none'])
 
     identityProvider.setSilentError('login_required')
+    // Leave the authenticated dashboard before expiring cookies. Otherwise a
+    // background /auth/me 401 can navigate away from the callback under test.
+    await page.goto('about:blank')
     await page.context().clearCookies()
     const response = await page.goto('/oidc/callback?state=expired&code=expired-code')
     expect(response?.status()).toBe(401)

@@ -112,11 +112,14 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch parts[0] {
 	case "billing":
-		if err := requireMethod(r, http.MethodGet); err != nil {
-			return err
-		}
 		if !user.IsAdmin {
 			return forbiddenError("费用核算仅限管理员查看")
+		}
+		if len(parts) == 2 && parts[1] == "reprice" {
+			return a.handleUsageRepricing(w, r, user, filters)
+		}
+		if err := requireMethod(r, http.MethodGet); err != nil {
+			return err
 		}
 		if len(parts) == 2 && parts[1] == "export" {
 			return a.exportUsageBilling(w, r, filters)

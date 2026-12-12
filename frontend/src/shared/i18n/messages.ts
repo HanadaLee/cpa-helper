@@ -4,6 +4,11 @@ type MessagePair = readonly [zh: string, en: string]
 type ServerMessagePattern = readonly [RegExp, (match: RegExpMatchArray) => string]
 
 const exactServerMessages: MessagePair[] = [
+  ['只有管理员可以补计费用', 'Only administrators can settle unpriced usage'],
+  ['请指定补计起止时间', 'Specify a start and end time for settlement'],
+  ['请先预览并选择待补计的记录', 'Preview and select records before confirming'],
+  ['待补计记录、价格或配额已变化，请重新预览', 'Records, prices or quotas changed. Refresh the preview.'],
+  ['可用配额不足或未定价记录已变化，请刷新预览', 'Insufficient quota or changed records. Refresh the preview.'],
   ['凭证续期由 Core 管理，请查看恢复状态或在本实例重新授权', 'Credential renewal is managed by Core. Check its recovery state or reauthorize on this instance.'],
   ['OAuth 目标参数无效', 'Invalid OAuth target parameters'],
   ['SIWC 授权响应无效', 'Invalid SIWC authorization response'],

@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/sidebar'
 import {
   BarChart3,
+  Boxes,
   Cpu,
   DollarSign,
   EllipsisVertical,
@@ -124,7 +125,7 @@ const adminMenuItems = computed<NavigationItem[]>(() => [
   { label: t('费用核算', 'Cost Accounting'), key: '/admin/billing', icon: ReceiptText },
   { label: t('请求明细', 'Request Records'), key: '/admin/records', icon: List },
   { label: t('用户管理', 'Users'), key: '/admin/users', icon: Users },
-  { label: t('模型价格', 'Model Prices'), key: '/admin/pricing', icon: DollarSign },
+  { label: t('模型管理', 'Model Management'), key: '/admin/models', icon: Boxes },
   { label: t('上游管理', 'Upstreams'), key: '/admin/upstreams', icon: Network },
   { label: t('凭证管理', 'Credential Management'), key: '/admin/credential-mgmt', icon: ListChecks },
   { label: 'CPAMC', key: '/admin/cpamc', icon: Monitor },

@@ -36,6 +36,8 @@ import {
   FieldLabel,
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import ModelPriceEditor from '@/features/pricing/components/ModelPriceEditor.vue'
+import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDialog.vue'
 import TimePicker from '@/shared/ui/TimePicker.vue'
 import {
   InputGroup,
@@ -64,6 +66,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  ReceiptText,
   Search,
   Server,
   Settings2,
@@ -71,7 +74,6 @@ import {
 } from '@lucide/vue'
 
 import {
-  createModelPrice,
   deleteModelPrice,
   getPricingSyncProxySettings,
   getPricingHolidayCalendar,
@@ -79,7 +81,6 @@ import {
   listModelPrices,
   syncModelsDevModelPrices,
   updatePricingSyncProxySettings,
-  updateModelPrice,
   syncPricingHolidayCalendar,
   updatePricingCalendarSettings,
 } from '@/features/pricing/api/pricingApi'
@@ -87,10 +88,10 @@ import type {
   PricingSyncProxySettingsPayload,
   ModelPrice,
   ModelPriceCatalogResponse,
-  ModelPricePayload,
   PricingHolidayCalendar,
 } from '@/shared/types/api'
 import { formatDateTime, formatInteger } from '@/shared/utils/format'
+import { billingUnitForModel, type RatePrefix } from '@/features/pricing/rates'
 import { useI18n } from '@/shared/i18n'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
@@ -98,45 +99,12 @@ import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 type PriceRowStatus = 'missing' | 'synced' | 'manual'
 type PriceStatusFilter = 'cpa' | 'missing' | 'synced' | 'manual' | 'library'
 type BillingUnit = 'token' | 'request'
-type PriceFieldName = keyof Pick<
-  ModelPrice,
-  | 'input_usd_per_million'
-  | 'output_usd_per_million'
-  | 'cache_read_usd_per_million'
-  | 'cache_creation_usd_per_million'
-  | 'long_context_input_usd_per_million'
-  | 'long_context_output_usd_per_million'
-  | 'long_context_cache_read_usd_per_million'
-  | 'long_context_cache_creation_usd_per_million'
-  | 'peak_input_usd_per_million'
-  | 'peak_output_usd_per_million'
-  | 'peak_cache_read_usd_per_million'
-  | 'peak_cache_creation_usd_per_million'
-  | 'long_context_peak_input_usd_per_million'
-  | 'long_context_peak_output_usd_per_million'
-  | 'long_context_peak_cache_read_usd_per_million'
-  | 'long_context_peak_cache_creation_usd_per_million'
->
-
 type PriceTier = {
   key: string
   label: string
-  prefix: '' | 'long_context_' | 'peak_' | 'long_context_peak_'
+  prefix: RatePrefix
   multiplier: number
 }
-
-const peakRateFields: Array<{ key: PriceFieldName; zh: string; en: string }> = [
-  { key: 'peak_input_usd_per_million', zh: '高峰输入 ($/MTok)', en: 'Peak input ($/MTok)' },
-  { key: 'peak_output_usd_per_million', zh: '高峰输出 ($/MTok)', en: 'Peak output ($/MTok)' },
-  { key: 'peak_cache_read_usd_per_million', zh: '高峰缓存读 ($/MTok)', en: 'Peak cache read ($/MTok)' },
-  { key: 'peak_cache_creation_usd_per_million', zh: '高峰缓存写 ($/MTok)', en: 'Peak cache write ($/MTok)' },
-]
-const longPeakRateFields: Array<{ key: PriceFieldName; zh: string; en: string }> = [
-  { key: 'long_context_peak_input_usd_per_million', zh: '长上下文高峰输入 ($/MTok)', en: 'Long peak input ($/MTok)' },
-  { key: 'long_context_peak_output_usd_per_million', zh: '长上下文高峰输出 ($/MTok)', en: 'Long peak output ($/MTok)' },
-  { key: 'long_context_peak_cache_read_usd_per_million', zh: '长上下文高峰缓存读 ($/MTok)', en: 'Long peak cache read ($/MTok)' },
-  { key: 'long_context_peak_cache_creation_usd_per_million', zh: '长上下文高峰缓存写 ($/MTok)', en: 'Long peak cache write ($/MTok)' },
-]
 
 interface PriceDisplayRow {
   key: string
@@ -157,8 +125,9 @@ const dialog = useConfirmDialog()
 const { errorText, serverText, t } = useI18n()
 const isLoading = ref(false)
 const isSyncing = ref(false)
-const isPriceSaving = ref(false)
 const modalOpen = ref(false)
+const editorPrice = ref<Partial<ModelPrice>>({})
+const repricingModel = ref('')
 const proxyModalOpen = ref(false)
 const isProxyLoading = ref(false)
 const isProxySaving = ref(false)
@@ -173,45 +142,13 @@ const peakPeriods = ref<PricingHolidayCalendar['peak_periods']>([])
 const isCalendarLoading = ref(false)
 const isCalendarSaving = ref(false)
 const isCalendarSyncing = ref(false)
-const editingId = ref<number | null>(null)
 const prices = ref<ModelPrice[]>([])
 const catalog = ref<ModelPriceCatalogResponse | null>(null)
 const selectedProvider = ref<string | null>(null)
-const selectedStatus = ref<PriceStatusFilter | null>(null)
+const selectedStatus = ref<PriceStatusFilter | null>('cpa')
 const searchQuery = ref('')
 const page = ref(1)
 const pageSize = ref(20)
-const form = reactive<ModelPricePayload>({
-  provider: '',
-  model: '',
-  input_usd_per_million: 0,
-  output_usd_per_million: 0,
-  cache_read_usd_per_million: 0,
-  cache_creation_usd_per_million: 0,
-  request_usd: null,
-  fast_enabled: false,
-  ultrafast_enabled: false,
-  fast_multiplier: 1,
-  ultrafast_multiplier: 1,
-  long_context_enabled: false,
-  long_context_threshold_tokens: 0,
-  long_context_input_usd_per_million: 0,
-  long_context_output_usd_per_million: 0,
-  long_context_cache_read_usd_per_million: 0,
-  long_context_cache_creation_usd_per_million: 0,
-  long_context_fast_unsupported: false,
-  long_context_ultrafast_unsupported: false,
-  off_peak_enabled: false,
-  peak_input_usd_per_million: 0,
-  peak_output_usd_per_million: 0,
-  peak_cache_read_usd_per_million: 0,
-  peak_cache_creation_usd_per_million: 0,
-  peak_request_usd: null,
-  long_context_peak_input_usd_per_million: 0,
-  long_context_peak_output_usd_per_million: 0,
-  long_context_peak_cache_read_usd_per_million: 0,
-  long_context_peak_cache_creation_usd_per_million: 0,
-})
 const proxyForm = reactive<PricingSyncProxySettingsPayload>({
   enabled: false,
   proxy_url: '',
@@ -331,10 +268,6 @@ function providerFromModelId(modelId: string) {
   return separator > 0 ? modelId.slice(0, separator) : ''
 }
 
-function billingUnitForModel(model: string): BillingUnit {
-  return model.trim().toLowerCase().includes('image') ? 'request' : 'token'
-}
-
 function billingUnitForPrice(price: ModelPrice | null, fallbackModel: string): BillingUnit {
   if (price?.billing_unit === 'request') {
     return 'request'
@@ -384,12 +317,12 @@ const catalogNotice = computed(() => {
     return ''
   }
   if (!current.has_api_keys) {
-    return t('还没有本地绑定的 API Key，当前只显示已有价格库条目。', 'No local API keys are bound yet. Only existing price library entries are shown.')
+    return t('尚未绑定 API Key，无法查询 CPA 可用模型。', 'Bind an API key to check which models are available in CPA.')
   }
   if (current.queryable_api_key_count === 0) {
     return t(
-      '当前没有可查询的 API Key；已禁用、额度暂停或缺少完整密钥的 Key 不参与模型查询。只显示已有价格库条目。',
-      'No API keys can be queried. Disabled, quota-paused, or incomplete keys are excluded; only existing price entries are shown.',
+      '当前没有可查询的 API Key；已禁用、额度暂停或缺少完整密钥的 Key 不参与模型查询。',
+      'No API keys can be queried. Disabled, quota-paused, or incomplete keys are excluded.',
     )
   }
   if (current.errors.length > 0) {
@@ -406,25 +339,6 @@ const catalogNotice = computed(() => {
   }
   return ''
 })
-const isRequestPriceForm = computed(() => billingUnitForModel(form.model) === 'request')
-const showLongContextFastUnsupported = computed(
-  () => form.long_context_enabled && form.fast_enabled,
-)
-const showLongContextUltraFastUnsupported = computed(
-  () => form.long_context_enabled && form.ultrafast_enabled,
-)
-const priceSaveHint = computed(() =>
-  isRequestPriceForm.value
-    ? t(
-        'image 模型按每次成功调用固定金额计费；仅修改 FAST、ULTRAFAST 或峰谷设置不会取消自动同步。',
-        'Image models are charged per successful call. Changing only FAST, ULTRAFAST or peak/off-peak settings keeps price sync enabled.',
-      )
-    : t(
-        '基础价格修改后会转为手动价格；仅修改 FAST、ULTRAFAST、长上下文或峰谷设置不会取消自动同步。',
-        'Changing base prices makes them manual. Changing only FAST, ULTRAFAST, long-context or peak/off-peak settings keeps price sync enabled.',
-      ),
-)
-
 interface PriceMetricCard {
   key: string
   label: string
@@ -486,39 +400,6 @@ function priceMatchesSearch(row: PriceDisplayRow) {
   )
 }
 
-function resetForm() {
-  editingId.value = null
-  form.provider = ''
-  form.model = ''
-  form.input_usd_per_million = 0
-  form.output_usd_per_million = 0
-  form.cache_read_usd_per_million = 0
-  form.cache_creation_usd_per_million = 0
-  form.request_usd = null
-  form.fast_enabled = false
-  form.ultrafast_enabled = false
-  form.fast_multiplier = 1
-  form.ultrafast_multiplier = 1
-  form.long_context_enabled = false
-  form.long_context_threshold_tokens = 0
-  form.long_context_input_usd_per_million = 0
-  form.long_context_output_usd_per_million = 0
-  form.long_context_cache_read_usd_per_million = 0
-  form.long_context_cache_creation_usd_per_million = 0
-  form.long_context_fast_unsupported = false
-  form.long_context_ultrafast_unsupported = false
-  form.off_peak_enabled = false
-  form.peak_input_usd_per_million = 0
-  form.peak_output_usd_per_million = 0
-  form.peak_cache_read_usd_per_million = 0
-  form.peak_cache_creation_usd_per_million = 0
-  form.peak_request_usd = null
-  form.long_context_peak_input_usd_per_million = 0
-  form.long_context_peak_output_usd_per_million = 0
-  form.long_context_peak_cache_read_usd_per_million = 0
-  form.long_context_peak_cache_creation_usd_per_million = 0
-}
-
 async function refresh() {
   isLoading.value = true
   try {
@@ -534,208 +415,21 @@ async function refresh() {
   }
 }
 
-function openCreate(prefill: Partial<ModelPricePayload> = {}) {
-  resetForm()
-  form.provider = prefill.provider ?? ''
-  form.model = prefill.model ?? ''
-  form.input_usd_per_million = prefill.input_usd_per_million ?? 0
-  form.output_usd_per_million = prefill.output_usd_per_million ?? 0
-  form.cache_read_usd_per_million = prefill.cache_read_usd_per_million ?? 0
-  form.cache_creation_usd_per_million = prefill.cache_creation_usd_per_million ?? 0
-  form.request_usd = prefill.request_usd ?? null
-  form.fast_enabled = prefill.fast_enabled ?? false
-  form.ultrafast_enabled = prefill.ultrafast_enabled ?? false
-  form.fast_multiplier = prefill.fast_multiplier ?? 1
-  form.ultrafast_multiplier = prefill.ultrafast_multiplier ?? 1
-  form.long_context_enabled = prefill.long_context_enabled ?? false
-  form.long_context_threshold_tokens = prefill.long_context_threshold_tokens ?? 0
-  form.long_context_input_usd_per_million = prefill.long_context_input_usd_per_million ?? 0
-  form.long_context_output_usd_per_million = prefill.long_context_output_usd_per_million ?? 0
-  form.long_context_cache_read_usd_per_million = prefill.long_context_cache_read_usd_per_million ?? 0
-  form.long_context_cache_creation_usd_per_million = prefill.long_context_cache_creation_usd_per_million ?? 0
-  form.long_context_fast_unsupported = prefill.long_context_fast_unsupported ?? false
-  form.long_context_ultrafast_unsupported = prefill.long_context_ultrafast_unsupported ?? false
-  fillOffPeakForm(prefill)
+function openEditor(price: Partial<ModelPrice> = {}) {
+  editorPrice.value = price
   modalOpen.value = true
 }
 
 function openCreateForRow(row: PriceDisplayRow) {
-  openCreate({
+  openEditor({
     provider: row.provider || row.suggested_provider || row.owner || '',
     model: row.id,
   })
 }
 
-function openEdit(row: ModelPrice) {
-  editingId.value = row.id
-  form.provider = row.provider
-  form.model = row.model
-  form.input_usd_per_million = row.input_usd_per_million
-  form.output_usd_per_million = row.output_usd_per_million
-  form.cache_read_usd_per_million = row.cache_read_usd_per_million
-  form.cache_creation_usd_per_million = row.cache_creation_usd_per_million
-  form.request_usd = row.request_usd
-  form.fast_enabled = row.fast_enabled
-  form.ultrafast_enabled = row.ultrafast_enabled
-  form.fast_multiplier = row.fast_multiplier
-  form.ultrafast_multiplier = row.ultrafast_multiplier
-  form.long_context_enabled = row.long_context_enabled
-  form.long_context_threshold_tokens = row.long_context_threshold_tokens
-  form.long_context_input_usd_per_million = row.long_context_input_usd_per_million
-  form.long_context_output_usd_per_million = row.long_context_output_usd_per_million
-  form.long_context_cache_read_usd_per_million = row.long_context_cache_read_usd_per_million
-  form.long_context_cache_creation_usd_per_million = row.long_context_cache_creation_usd_per_million
-  form.long_context_fast_unsupported = row.long_context_fast_unsupported
-  form.long_context_ultrafast_unsupported = row.long_context_ultrafast_unsupported
-  fillOffPeakForm(row)
-  modalOpen.value = true
-}
-
-function fillOffPeakForm(price: Partial<ModelPricePayload>) {
-  form.off_peak_enabled = price.off_peak_enabled ?? false
-  form.peak_input_usd_per_million = price.peak_input_usd_per_million ?? 0
-  form.peak_output_usd_per_million = price.peak_output_usd_per_million ?? 0
-  form.peak_cache_read_usd_per_million = price.peak_cache_read_usd_per_million ?? 0
-  form.peak_cache_creation_usd_per_million = price.peak_cache_creation_usd_per_million ?? 0
-  form.peak_request_usd = price.peak_request_usd ?? null
-  form.long_context_peak_input_usd_per_million = price.long_context_peak_input_usd_per_million ?? 0
-  form.long_context_peak_output_usd_per_million = price.long_context_peak_output_usd_per_million ?? 0
-  form.long_context_peak_cache_read_usd_per_million = price.long_context_peak_cache_read_usd_per_million ?? 0
-  form.long_context_peak_cache_creation_usd_per_million = price.long_context_peak_cache_creation_usd_per_million ?? 0
-}
-
-function normalizeNumberInput(value: string | number, fallback = 0): number {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
-
-function setPriceNumber(
-  field: PriceFieldName | 'fast_multiplier' | 'ultrafast_multiplier',
-  value: string | number,
-) {
-  form[field] = normalizeNumberInput(value)
-}
-
-function setRequestPrice(value: string | number) {
-  form.request_usd = value === '' ? null : normalizeNumberInput(value)
-}
-
-function setPeakRequestPrice(value: string | number) {
-  form.peak_request_usd = value === '' ? null : normalizeNumberInput(value)
-}
-
-function toggleOffPeak(enabled: boolean) {
-  form.off_peak_enabled = enabled
-  if (!enabled) return
-  if (form.peak_request_usd === null) form.peak_request_usd = form.request_usd
-  const fields = ['input', 'output', 'cache_read', 'cache_creation'] as const
-  for (const field of fields) {
-    const shortKey = `peak_${field}_usd_per_million` as PriceFieldName
-    const longKey = `long_context_peak_${field}_usd_per_million` as PriceFieldName
-    const baseKey = `${field}_usd_per_million` as PriceFieldName
-    const longBaseKey = `long_context_${field}_usd_per_million` as PriceFieldName
-    if (form[shortKey] === 0) form[shortKey] = form[baseKey]
-    if (form[longKey] === 0) form[longKey] = form[longBaseKey]
-  }
-}
-
-function setLongContextThreshold(value: string | number) {
-  form.long_context_threshold_tokens = normalizeNumberInput(value)
-}
-
-function toggleLongContext(enabled: boolean) {
-  form.long_context_enabled = enabled
-  if (!enabled) {
-    return
-  }
-  const longContextRates = [
-    form.long_context_input_usd_per_million,
-    form.long_context_output_usd_per_million,
-    form.long_context_cache_read_usd_per_million,
-    form.long_context_cache_creation_usd_per_million,
-  ]
-  if (longContextRates.every((value) => value === 0)) {
-    form.long_context_input_usd_per_million = form.input_usd_per_million
-    form.long_context_output_usd_per_million = form.output_usd_per_million
-    form.long_context_cache_read_usd_per_million = form.cache_read_usd_per_million
-    form.long_context_cache_creation_usd_per_million = form.cache_creation_usd_per_million
-  }
-}
-
-async function savePrice() {
-  const requestPriceMode = isRequestPriceForm.value
-  const requestUSD = requestPriceMode && typeof form.request_usd === 'number' ? form.request_usd : null
-  const payload: ModelPricePayload = {
-    provider: form.provider.trim(),
-    model: form.model.trim(),
-    input_usd_per_million: form.input_usd_per_million,
-    output_usd_per_million: form.output_usd_per_million,
-    cache_read_usd_per_million: form.cache_read_usd_per_million,
-    cache_creation_usd_per_million: form.cache_creation_usd_per_million,
-    request_usd: requestUSD,
-    fast_enabled: form.fast_enabled,
-    ultrafast_enabled: form.ultrafast_enabled,
-    fast_multiplier: form.fast_enabled ? form.fast_multiplier : 1,
-    ultrafast_multiplier: form.ultrafast_enabled ? form.ultrafast_multiplier : 1,
-    long_context_enabled: !requestPriceMode && form.long_context_enabled,
-    long_context_threshold_tokens: requestPriceMode ? 0 : form.long_context_threshold_tokens,
-    long_context_input_usd_per_million: requestPriceMode ? 0 : form.long_context_input_usd_per_million,
-    long_context_output_usd_per_million: requestPriceMode ? 0 : form.long_context_output_usd_per_million,
-    long_context_cache_read_usd_per_million: requestPriceMode ? 0 : form.long_context_cache_read_usd_per_million,
-    long_context_cache_creation_usd_per_million: requestPriceMode ? 0 : form.long_context_cache_creation_usd_per_million,
-    long_context_fast_unsupported: !requestPriceMode && form.fast_enabled && form.long_context_fast_unsupported,
-    long_context_ultrafast_unsupported: !requestPriceMode && form.ultrafast_enabled && form.long_context_ultrafast_unsupported,
-    off_peak_enabled: form.off_peak_enabled,
-    peak_input_usd_per_million: form.peak_input_usd_per_million,
-    peak_output_usd_per_million: form.peak_output_usd_per_million,
-    peak_cache_read_usd_per_million: form.peak_cache_read_usd_per_million,
-    peak_cache_creation_usd_per_million: form.peak_cache_creation_usd_per_million,
-    peak_request_usd: requestPriceMode ? form.peak_request_usd : null,
-    long_context_peak_input_usd_per_million: form.long_context_peak_input_usd_per_million,
-    long_context_peak_output_usd_per_million: form.long_context_peak_output_usd_per_million,
-    long_context_peak_cache_read_usd_per_million: form.long_context_peak_cache_read_usd_per_million,
-    long_context_peak_cache_creation_usd_per_million: form.long_context_peak_cache_creation_usd_per_million,
-  }
-  if (!payload.provider || !payload.model) {
-    message.error(t('服务商和模型不能为空', 'Provider and model are required'))
-    return
-  }
-  if (!Number.isFinite(payload.fast_multiplier) || payload.fast_multiplier <= 0) {
-    message.error(t('FAST 倍率必须大于 0', 'FAST multiplier must be greater than 0'))
-    return
-  }
-  if (!Number.isFinite(payload.ultrafast_multiplier) || payload.ultrafast_multiplier <= 0) {
-    message.error(t('ULTRAFAST 倍率必须大于 0', 'ULTRAFAST multiplier must be greater than 0'))
-    return
-  }
-  if (requestPriceMode && requestUSD === null) {
-    message.error(t('image 模型需要填写每次调用价格', 'Image models require a per-call price'))
-    return
-  }
-  if (requestPriceMode && payload.off_peak_enabled && payload.peak_request_usd === null) {
-    message.error(t('请填写高峰时段每次调用价格', 'Enter the peak per-call price'))
-    return
-  }
-  if (payload.long_context_enabled && (!Number.isInteger(payload.long_context_threshold_tokens) || payload.long_context_threshold_tokens <= 0)) {
-    message.error(t('长上下文 Token 阈值必须是大于 0 的整数', 'Long-context token threshold must be a positive integer'))
-    return
-  }
-  isPriceSaving.value = true
-  try {
-    if (editingId.value === null) {
-      await createModelPrice(payload)
-      message.success(t('模型价格已创建', 'Model price created'))
-    } else {
-      await updateModelPrice(editingId.value, payload)
-      message.success(t('模型价格已更新', 'Model price updated'))
-    }
-    modalOpen.value = false
-    await refresh()
-  } catch (error) {
-    message.error(errorText(error, '保存模型价格失败', 'Failed to save model price'))
-  } finally {
-    isPriceSaving.value = false
-  }
+function handlePriceSaved() {
+  modalOpen.value = false
+  void refresh()
 }
 
 async function syncPrices() {
@@ -849,8 +543,7 @@ function tierPriceValue(row: PriceDisplayRow, tier: PriceTier, field: 'input' | 
     return multipliedPriceValue(requestPrice, tier.multiplier)
   }
   if (row.billing_unit === 'request') return '-'
-  const key = `${tier.prefix}${field}_usd_per_million` as PriceFieldName
-  return multipliedPriceValue(row.price[key], tier.multiplier)
+  return multipliedPriceValue(row.price[`${tier.prefix}${field}_usd_per_million`], tier.multiplier)
 }
 
 async function loadCalendarYear() {
@@ -942,7 +635,7 @@ onMounted(() => {
 <template>
   <section class="page price-page">
     <div class="page-toolbar">
-      <h1 data-page-title class="page-title">{{ t('模型价格', 'Model prices') }}</h1>
+      <h1 data-page-title class="page-title">{{ t('模型管理', 'Model Management') }}</h1>
       <div class="flex flex-wrap items-center justify-end gap-2">
         <Button variant="outline" :disabled="isSyncing" @click="syncPrices">
           <Spinner v-if="isSyncing" data-icon="inline-start" />
@@ -957,7 +650,7 @@ onMounted(() => {
           <CalendarDays data-icon="inline-start" />
           {{ t('节假日日历', 'Holiday calendar') }}
         </Button>
-        <Button @click="openCreate()">
+        <Button @click="openEditor()">
           <Plus data-icon="inline-start" />
           {{ t('新增价格', 'Add price') }}
         </Button>
@@ -1059,7 +752,13 @@ onMounted(() => {
             </template>
 
             <TableEmpty v-else-if="filteredPrices.length === 0" :colspan="9">
-              {{ t('暂无模型价格', 'No model prices') }}
+              <template v-if="selectedStatus === 'cpa' && !cpaModelCount">
+                {{ t('暂无 CPA 可用模型', 'No models available in CPA') }}
+                <Button v-if="prices.length" variant="link" size="sm" @click="selectedStatus = null">
+                  {{ t('查看全部价格', 'View all prices') }}
+                </Button>
+              </template>
+              <template v-else>{{ t('暂无匹配的模型', 'No matching models') }}</template>
             </TableEmpty>
 
             <TableRow v-for="row in pagedPrices" v-else :key="row.key">
@@ -1111,9 +810,13 @@ onMounted(() => {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" :side-offset="4" class="w-40">
                       <DropdownMenuGroup>
-                        <DropdownMenuItem @select="openEdit(row.price)">
+                        <DropdownMenuItem @select="openEditor(row.price)">
                           <Pencil />
                           <span>{{ t('编辑', 'Edit') }}</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem v-if="row.status !== 'missing'" @select="repricingModel = row.id">
+                          <ReceiptText />
+                          <span>{{ t('补计费用', 'Settle usage') }}</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem variant="destructive" @select="confirmDelete(row.price)">
                           <Trash2 />
@@ -1143,302 +846,10 @@ onMounted(() => {
       />
     </section>
 
+    <UsageRepricingDialog v-if="repricingModel" :filters="{ scope: 'admin', model: repricingModel }" @close="repricingModel = ''" />
     <Dialog v-model:open="modalOpen">
-      <DialogContent class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-2xl">
-        <form class="flex flex-col gap-5" @submit.prevent="savePrice">
-          <DialogHeader>
-            <DialogTitle>
-              {{ editingId === null ? t('新增价格', 'Add price') : t('编辑价格', 'Edit price') }}
-            </DialogTitle>
-            <DialogDescription>{{ priceSaveHint }}</DialogDescription>
-          </DialogHeader>
-
-          <FieldGroup class="form-grid">
-            <Field>
-              <FieldLabel for="price-provider">{{ t('服务商', 'Provider') }}</FieldLabel>
-              <Input id="price-provider" v-model="form.provider" required />
-            </Field>
-            <Field>
-              <FieldLabel for="price-model">{{ t('模型', 'Model') }}</FieldLabel>
-              <Input id="price-model" v-model="form.model" required />
-            </Field>
-            <Field orientation="horizontal" class="wide-form-item long-context-switch-row">
-              <FieldContent>
-                <FieldLabel for="price-fast-enabled">{{ t('支持 FAST 模式', 'Supports FAST mode') }}</FieldLabel>
-                <FieldDescription>{{ t('仅支持 FAST 的模型才会按倍率计费并展示 FAST 档位。', 'Only supported models use the multiplier and show FAST rate tiers.') }}</FieldDescription>
-              </FieldContent>
-              <Switch id="price-fast-enabled" v-model="form.fast_enabled" />
-            </Field>
-            <Field v-if="form.fast_enabled" class="wide-form-item">
-              <FieldLabel for="price-fast-multiplier">{{ t('FAST 倍率', 'FAST multiplier') }}</FieldLabel>
-              <Input
-                id="price-fast-multiplier"
-                type="number"
-                min="0.01"
-                step="0.01"
-                :model-value="form.fast_multiplier"
-                @update:model-value="setPriceNumber('fast_multiplier', $event)"
-              />
-            </Field>
-            <Field orientation="horizontal" class="wide-form-item long-context-switch-row">
-              <FieldContent>
-                <FieldLabel for="price-ultrafast-enabled">{{ t('支持 ULTRAFAST 模式', 'Supports ULTRAFAST mode') }}</FieldLabel>
-                <FieldDescription>{{ t('仅支持 ULTRAFAST 的模型才会按倍率计费并展示 ULTRAFAST 档位。', 'Only supported models use the multiplier and show ULTRAFAST rate tiers.') }}</FieldDescription>
-              </FieldContent>
-              <Switch id="price-ultrafast-enabled" v-model="form.ultrafast_enabled" />
-            </Field>
-            <Field v-if="form.ultrafast_enabled" class="wide-form-item">
-              <FieldLabel for="price-ultrafast-multiplier">{{ t('ULTRAFAST 倍率', 'ULTRAFAST multiplier') }}</FieldLabel>
-              <Input
-                id="price-ultrafast-multiplier"
-                type="number"
-                min="0.01"
-                step="0.01"
-                :model-value="form.ultrafast_multiplier"
-                @update:model-value="setPriceNumber('ultrafast_multiplier', $event)"
-              />
-            </Field>
-            <Field v-if="isRequestPriceForm" class="wide-form-item">
-              <FieldLabel for="price-per-request">{{ t('每次调用价格 USD', 'Per-call price USD') }}</FieldLabel>
-              <Input
-                id="price-per-request"
-                type="number"
-                min="0"
-                step="any"
-                :model-value="form.request_usd ?? ''"
-                :placeholder="t('例如：0.04', 'Example: 0.04')"
-                @update:model-value="setRequestPrice"
-              />
-            </Field>
-            <template v-else>
-              <Field>
-                <FieldLabel for="price-input">{{ t('输入价格', 'Input price') }}</FieldLabel>
-                <Input
-                  id="price-input"
-                  type="number"
-                  min="0"
-                  step="any"
-                  :model-value="form.input_usd_per_million"
-                  @update:model-value="setPriceNumber('input_usd_per_million', $event)"
-                />
-              </Field>
-              <Field>
-                <FieldLabel for="price-output">{{ t('输出价格', 'Output price') }}</FieldLabel>
-                <Input
-                  id="price-output"
-                  type="number"
-                  min="0"
-                  step="any"
-                  :model-value="form.output_usd_per_million"
-                  @update:model-value="setPriceNumber('output_usd_per_million', $event)"
-                />
-              </Field>
-              <Field>
-                <FieldLabel for="price-cache-read">{{ t('缓存读价格', 'Cache read price') }}</FieldLabel>
-                <Input
-                  id="price-cache-read"
-                  type="number"
-                  min="0"
-                  step="any"
-                  :model-value="form.cache_read_usd_per_million"
-                  @update:model-value="setPriceNumber('cache_read_usd_per_million', $event)"
-                />
-              </Field>
-              <Field>
-                <FieldLabel for="price-cache-write">{{ t('缓存写价格', 'Cache write price') }}</FieldLabel>
-                <Input
-                  id="price-cache-write"
-                  type="number"
-                  min="0"
-                  step="any"
-                  :model-value="form.cache_creation_usd_per_million"
-                  @update:model-value="setPriceNumber('cache_creation_usd_per_million', $event)"
-                />
-              </Field>
-              <div class="wide-form-item long-context-panel">
-                <Field orientation="horizontal" class="long-context-switch-row">
-                  <FieldContent>
-                    <FieldLabel for="price-long-context-enabled">
-                      {{ t('启用长上下文费率', 'Enable long-context rates') }}
-                    </FieldLabel>
-                    <FieldDescription>
-                      {{
-                        t(
-                          '输入上下文 Token 超出阈值后，整条请求使用长上下文费率；FAST 请求默认继续应用倍率，不支持时可在下方标记。',
-                          'When input context exceeds the threshold, the entire request uses long-context rates. FAST requests apply the multiplier by default and can be marked unsupported below.',
-                        )
-                      }}
-                    </FieldDescription>
-                  </FieldContent>
-                  <Switch
-                    id="price-long-context-enabled"
-                    :model-value="form.long_context_enabled"
-                    @update:model-value="toggleLongContext"
-                  />
-                </Field>
-
-                <FieldGroup v-if="form.long_context_enabled" class="long-context-rate-grid">
-                  <Field class="wide-form-item">
-                    <FieldLabel for="price-long-context-threshold">
-                      {{ t('Token 阈值', 'Token threshold') }}
-                    </FieldLabel>
-                    <Input
-                      id="price-long-context-threshold"
-                      type="number"
-                      min="1"
-                      step="1"
-                      :model-value="form.long_context_threshold_tokens"
-                      :placeholder="t('例如：272000', 'Example: 272000')"
-                      @update:model-value="setLongContextThreshold"
-                    />
-                    <FieldDescription>
-                      {{ t('仅统计完整输入上下文（含缓存 Token），输出 Token 不参与阈值判断。', 'Counts the full input context including cached tokens; output tokens do not affect the threshold.') }}
-                    </FieldDescription>
-                  </Field>
-                  <Field>
-                    <FieldLabel for="price-long-context-input">
-                      {{ t('长上下文输入价格 ($/MTok)', 'Long-context input ($/MTok)') }}
-                    </FieldLabel>
-                    <Input
-                      id="price-long-context-input"
-                      type="number"
-                      min="0"
-                      step="any"
-                      :model-value="form.long_context_input_usd_per_million"
-                      @update:model-value="setPriceNumber('long_context_input_usd_per_million', $event)"
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel for="price-long-context-output">
-                      {{ t('长上下文输出价格 ($/MTok)', 'Long-context output ($/MTok)') }}
-                    </FieldLabel>
-                    <Input
-                      id="price-long-context-output"
-                      type="number"
-                      min="0"
-                      step="any"
-                      :model-value="form.long_context_output_usd_per_million"
-                      @update:model-value="setPriceNumber('long_context_output_usd_per_million', $event)"
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel for="price-long-context-cache-read">
-                      {{ t('长上下文缓存读价格 ($/MTok)', 'Long-context cache read ($/MTok)') }}
-                    </FieldLabel>
-                    <Input
-                      id="price-long-context-cache-read"
-                      type="number"
-                      min="0"
-                      step="any"
-                      :model-value="form.long_context_cache_read_usd_per_million"
-                      @update:model-value="setPriceNumber('long_context_cache_read_usd_per_million', $event)"
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel for="price-long-context-cache-write">
-                      {{ t('长上下文缓存写价格 ($/MTok)', 'Long-context cache write ($/MTok)') }}
-                    </FieldLabel>
-                    <Input
-                      id="price-long-context-cache-write"
-                      type="number"
-                      min="0"
-                      step="any"
-                      :model-value="form.long_context_cache_creation_usd_per_million"
-                      @update:model-value="setPriceNumber('long_context_cache_creation_usd_per_million', $event)"
-                    />
-                  </Field>
-                  <Field
-                    v-if="showLongContextFastUnsupported"
-                    orientation="horizontal"
-                    class="wide-form-item long-context-fast-row"
-                  >
-                    <FieldContent>
-                      <FieldLabel for="price-long-context-fast-unsupported">
-                        {{ t('长上下文支持 FAST 模式', 'FAST mode available for long context') }}
-                      </FieldLabel>
-                      <FieldDescription>
-                        {{
-                          t(
-                            '开启后，长上下文请求也可叠加 FAST 倍率；关闭时仅短上下文支持 FAST。',
-                            'When enabled, long-context requests also use the FAST multiplier; otherwise only short-context requests do.',
-                          )
-                        }}
-                      </FieldDescription>
-                    </FieldContent>
-                    <Switch
-                      id="price-long-context-fast-unsupported"
-                      :model-value="!form.long_context_fast_unsupported"
-                      @update:model-value="form.long_context_fast_unsupported = !$event"
-                    />
-                  </Field>
-                  <Field
-                    v-if="showLongContextUltraFastUnsupported"
-                    orientation="horizontal"
-                    class="wide-form-item long-context-ultrafast-row"
-                  >
-                    <FieldContent>
-                      <FieldLabel for="price-long-context-ultrafast-unsupported">
-                        {{ t('长上下文支持 ULTRAFAST 模式', 'ULTRAFAST mode available for long context') }}
-                      </FieldLabel>
-                      <FieldDescription>
-                        {{
-                          t(
-                            '开启后，长上下文请求也可叠加 ULTRAFAST 倍率；关闭时仅短上下文支持 ULTRAFAST。',
-                            'When enabled, long-context requests also use the ULTRAFAST multiplier; otherwise only short-context requests do.',
-                          )
-                        }}
-                      </FieldDescription>
-                    </FieldContent>
-                    <Switch
-                      id="price-long-context-ultrafast-unsupported"
-                      :model-value="!form.long_context_ultrafast_unsupported"
-                      @update:model-value="form.long_context_ultrafast_unsupported = !$event"
-                    />
-                  </Field>
-                </FieldGroup>
-              </div>
-            </template>
-            <div class="wide-form-item long-context-panel">
-              <Field orientation="horizontal" class="long-context-switch-row">
-                <FieldContent>
-                  <FieldLabel for="price-off-peak-enabled">{{ t('启用峰谷分段计费', 'Enable peak/off-peak pricing') }}</FieldLabel>
-                  <FieldDescription>
-                    {{ t('常规费率为空闲价；开启后另填高峰价。北京时间高峰时段与调休日计费方式可在节假日日历中设置；法定休息日和未公布年份使用空闲价。', 'Regular rates are off-peak rates. Enter separate peak rates when enabled. Configure Beijing-time peak hours and makeup days in the holiday calendar; published off-days and unpublished years use off-peak rates.') }}
-                  </FieldDescription>
-                </FieldContent>
-                <Switch id="price-off-peak-enabled" :model-value="form.off_peak_enabled" @update:model-value="toggleOffPeak" />
-              </Field>
-              <FieldGroup v-if="form.off_peak_enabled" class="long-context-rate-grid">
-                <Field v-if="isRequestPriceForm" class="wide-form-item">
-                  <FieldLabel for="price-peak-request">{{ t('高峰时段每次调用价格 USD', 'Peak per-call price USD') }}</FieldLabel>
-                  <Input id="price-peak-request" type="number" min="0" step="any" :model-value="form.peak_request_usd ?? ''" @update:model-value="setPeakRequestPrice" />
-                </Field>
-                <template v-else>
-                  <Field v-for="field in peakRateFields" :key="field.key">
-                    <FieldLabel :for="`price-${field.key}`">{{ t(field.zh, field.en) }}</FieldLabel>
-                    <Input :id="`price-${field.key}`" type="number" min="0" step="any" :model-value="form[field.key]" @update:model-value="setPriceNumber(field.key, $event)" />
-                  </Field>
-                  <template v-if="form.long_context_enabled">
-                    <Field v-for="field in longPeakRateFields" :key="field.key">
-                      <FieldLabel :for="`price-${field.key}`">{{ t(field.zh, field.en) }}</FieldLabel>
-                      <Input :id="`price-${field.key}`" type="number" min="0" step="any" :model-value="form[field.key]" @update:model-value="setPriceNumber(field.key, $event)" />
-                    </Field>
-                  </template>
-                </template>
-              </FieldGroup>
-            </div>
-          </FieldGroup>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" :disabled="isPriceSaving" @click="modalOpen = false">
-              {{ t('取消', 'Cancel') }}
-            </Button>
-            <Button type="submit" :disabled="isPriceSaving">
-              <Spinner v-if="isPriceSaving" data-icon="inline-start" />
-              {{ t('保存', 'Save') }}
-            </Button>
-          </DialogFooter>
-        </form>
+      <DialogContent class="overflow-hidden p-0 sm:max-w-3xl">
+        <ModelPriceEditor :initial="editorPrice" @cancel="modalOpen = false" @saved="handlePriceSaved" />
       </DialogContent>
     </Dialog>
 
@@ -1743,44 +1154,6 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.wide-form-item {
-  grid-column: 1 / -1;
-}
-
-.long-context-panel {
-  display: grid;
-  gap: 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-}
-
-.long-context-switch-row {
-  gap: 20px;
-}
-
-.long-context-rate-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.long-context-fast-row {
-  gap: 20px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
 .proxy-switch-row {
   gap: 20px;
   padding: 14px 16px;
@@ -1835,18 +1208,6 @@ onMounted(() => {
 @media (max-width: 620px) {
   .price-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .wide-form-item {
-    grid-column: auto;
-  }
-
-  .long-context-rate-grid {
-    grid-template-columns: 1fr;
   }
 
   .price-filters {

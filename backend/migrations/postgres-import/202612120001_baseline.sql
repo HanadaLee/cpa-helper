@@ -1,4 +1,4 @@
--- PostgreSQL baseline equivalent to SQLite schema 202612110001.
+-- PostgreSQL baseline equivalent to SQLite schema 202612120001.
 -- Preserve text timestamps and integer flags for lossless cross-engine migration.
 -- Monetary/rate values use NUMERIC; counters/identities use BIGINT.
 -- Atomic import only; fresh installations use the independent goose migration chain.
@@ -555,4 +555,21 @@ ALTER TABLE usage_records ADD COLUMN cpa_metadata_json TEXT NOT NULL DEFAULT '{}
 ALTER TABLE model_prices ADD COLUMN ultrafast_enabled SMALLINT NOT NULL DEFAULT 0 CHECK (ultrafast_enabled IN (0, 1));
 ALTER TABLE model_prices ADD COLUMN ultrafast_multiplier NUMERIC NOT NULL DEFAULT 1 CHECK (ultrafast_multiplier > 0);
 ALTER TABLE model_prices ADD COLUMN long_context_ultrafast_unsupported SMALLINT NOT NULL DEFAULT 0 CHECK (long_context_ultrafast_unsupported IN (0, 1));
+
+CREATE TABLE usage_repricing_audit (
+    usage_dedupe_key TEXT PRIMARY KEY NOT NULL,
+    usage_record_id BIGINT NOT NULL,
+    usage_timestamp TEXT NOT NULL,
+    usage_username TEXT NOT NULL,
+    model TEXT NOT NULL,
+    price_id BIGINT NOT NULL,
+    charge_id BIGINT,
+    cost_usd NUMERIC NOT NULL CHECK (cost_usd > 0),
+    deducted_usd NUMERIC NOT NULL CHECK (deducted_usd >= 0),
+    admin_id BIGINT NOT NULL,
+    admin_username TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL
+);
+CREATE INDEX ix_usage_unpriced_pending ON usage_records(model, id) WHERE unpriced = 1 AND failed = 0 AND cost_usd = 0;
 

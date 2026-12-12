@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"cpa-helper/backend/internal/platform/database"
 )
 
 const holidayCNURLPattern = "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/%d.json"
@@ -100,13 +102,8 @@ func (calendar *pricingCalendar) isPeak(timestamp time.Time) bool {
 	return false
 }
 
-func (a *App) loadPricingCalendar(ctx context.Context) (*pricingCalendar, error) {
+func readPricingCalendar(ctx context.Context, tx *database.Tx) (*pricingCalendar, error) {
 	calendar := &pricingCalendar{years: map[int]map[string]bool{}}
-	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 	var periodsJSON string
 	if err := tx.QueryRowContext(ctx, `SELECT peak_on_makeup_days, peak_periods_json FROM pricing_calendar_settings WHERE id = 1`).Scan(&calendar.peakOnMakeupDays, &periodsJSON); err != nil {
 		return nil, err
@@ -166,9 +163,6 @@ func (a *App) loadPricingCalendar(ctx context.Context) (*pricingCalendar, error)
 		return nil, err
 	}
 	rows.Close()
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
 	return calendar, nil
 }
 

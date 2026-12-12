@@ -90,11 +90,11 @@ Admins can create or disable regular accounts, manage nicknames, roles and enabl
 
 ![User management](pictures/用户管理.png)
 
-**Model pricing**
+**Model Management**
 
-Compare CPA's currently available models with the local price catalog, quickly price missing models, and recalculate historical request costs using the latest configured prices.
+Compare CPA models against the local catalog, set missing prices and preview unpriced requests for settlement.
 
-![Model pricing](pictures/模型价格.png)
+![Model Management](pictures/模型价格.png)
 
 **Card shop index**
 
@@ -353,12 +353,13 @@ Use the System Settings page to configure:
 - Monthly balance resets by the `Asia/Shanghai` calendar month. Entering a new month, adding balance or switching the user back to unlimited automatically restores keys that were paused only because of balance exhaustion.
 - Unpriced usage does not consume balance, but CPA-Helper records it as an unpriced balance event and surfaces the warning to admins and the affected user.
 
-### Model Pricing and Request Testing
+### Model Management and Request Testing
 
-- The Model Pricing page shows CPA's currently available models alongside the local price catalog so missing prices are easy to find.
+- Model Management (`/admin/models`) defaults to CPA available models, including unpriced ones. Clear the status filter to see the full price catalog.
 - Token models store input, output, cache read and cache write prices as USD per million tokens. Models whose name contains `image` use a fixed USD price per successful request; if that per-request price is missing, the model is treated as unpriced.
-- Usage-history pages recalculate displayed costs with the current price catalog; already written balance charge records keep the amount calculated at the time and are not retroactively repriced.
-- Model prices sync from `https://models.dev/api.json`. Prices are already USD per million tokens; `cache_read` and `cache_write` map to cache read and creation rates. Missing cache rates use the regular input rate; explicit zero prices remain free. Configure the synchronization proxy from the Model Pricing page if models.dev is unreachable; existing proxy settings are retained.
+- Request costs are stored at ingestion. Admins can open **Settle usage** from a model's action menu or the unpriced notice in Cost Accounting. Preview a time range, select user/model groups and confirm the amounts. Each batch covers up to 500 retained, successful, unpriced requests with a positive cost at current prices.
+- Settlement uses the original request tier and debits current quota and credit cards in expiry order. Unlimited accounts and unassigned requests are cost-only. Metered accounts require a matching unpriced ledger entry. Insufficient quota cancels the entire batch.
+- Model prices sync from `https://models.dev/api.json`. Prices are USD per million tokens; `cache_read` and `cache_write` map to cache read and creation rates. Missing cache rates use the regular input rate; explicit zero prices remain free. Configure the synchronization proxy in Model Management if models.dev is unreachable.
 - Same-name offerings prefer the original provider, with a deterministic provider-ID fallback. Manual prices take precedence regardless of provider. Sync preserves existing FAST, peak/off-peak and long-context settings, as well as old prices absent from the new catalog. Legacy imports are shown as **Legacy sync** until replaced by a models.dev price.
 - New prices can import a single `cost.tiers` context tier using its actual threshold (`context_over_200k` is only a fallback when `tiers` is absent). Models with multiple context tiers are skipped instead of flattening distinct rates; their existing local prices remain unchanged. Image models still require a manually configured per-request price. Empty or invalid catalogs leave the price library unchanged.
 - Each API key row includes Request Test, which shows the Base URL, endpoint URL, auth header and curl example, and can send one real test request.

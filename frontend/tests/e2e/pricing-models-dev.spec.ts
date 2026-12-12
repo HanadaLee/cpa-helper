@@ -32,7 +32,7 @@ test('models.dev synchronization imports native prices and preserves manual pric
       postData: JSON.stringify({ source_url: `http://127.0.0.1:${address.port}/api.json` }),
       headers: { ...route.request().headers(), 'content-type': 'application/json' },
     }))
-    await page.goto('/admin/pricing')
+    await page.goto('/admin/models')
     await expect(page.getByRole('button', { name: '同步 models.dev', exact: true })).toBeVisible()
     await expect(page.getByText(/LiteLLM/)).toHaveCount(0)
     await page.getByRole('button', { name: '代理配置', exact: true }).click()
@@ -44,6 +44,8 @@ test('models.dev synchronization imports native prices and preserves manual pric
     const response = await synced
     expect(response.ok()).toBeTruthy()
     expect(await response.json()).toMatchObject({ imported: 1, skipped_manual: 1, skipped_duplicates: 1, total_entries: 3 })
+    await page.getByRole('combobox', { name: '状态', exact: true }).click()
+    await page.getByRole('option', { name: '仅有价格' }).click()
     await page.getByPlaceholder('搜索模型或服务商').fill(syncedModel)
     const row = page.getByRole('row').filter({ hasText: syncedModel })
     await expect(row).toHaveCount(1)

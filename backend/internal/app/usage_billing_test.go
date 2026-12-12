@@ -25,6 +25,14 @@ func TestUsageBillingRequiresAdministrator(t *testing.T) {
 	member := requestJSON(t, handler, http.MethodPost, "/api/auth/login", map[string]any{
 		"username": "member", "password": "member-password",
 	}, nil, nil)
+	preview := "/api/usage/billing/reprice?scope=admin&start=2026-12-01&end=2026-12-02"
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		requestJSONExpectStatus(t, handler, method, preview, nil, member, http.StatusForbidden)
+		requestJSONExpectStatus(t, handler, method, preview, nil, nil, http.StatusUnauthorized)
+	}
+	requestJSONExpectStatus(t, handler, http.MethodGet, preview, nil, admin, http.StatusOK)
+	requestJSONExpectStatus(t, handler, http.MethodPost, preview, map[string]any{"amount_usd": 1}, admin, http.StatusUnprocessableEntity)
+	requestJSONExpectStatus(t, handler, http.MethodPost, preview, map[string]any{"revisions": []string{"unknown"}}, admin, http.StatusConflict)
 	for _, path := range []string{"/api/usage/billing", "/api/usage/billing/export"} {
 		for _, scope := range []string{"", "?scope=admin", "?scope=account", "?scope=shared"} {
 			requestJSONExpectStatus(t, handler, http.MethodGet, path+scope, nil, member, http.StatusForbidden)

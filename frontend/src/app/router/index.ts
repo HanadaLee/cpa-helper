@@ -93,10 +93,14 @@ export const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
-          path: 'admin/pricing',
-          name: 'admin-pricing',
-          component: () => import('@/features/pricing/views/ModelPricesView.vue'),
+          path: 'admin/models',
+          name: 'admin-models',
+          component: () => import('@/features/pricing/views/ModelManagementView.vue'),
           meta: { requiresAdmin: true },
+        },
+        {
+          path: 'admin/pricing',
+          redirect: { name: 'admin-models' },
         },
         {
           path: 'admin/settings',
@@ -179,7 +183,7 @@ export const router = createRouter({
       path: '/pricing',
       name: 'legacy-pricing',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { adminTarget: '/admin/pricing', accountTarget: '/account/usage' },
+      meta: { adminTarget: '/admin/models', accountTarget: '/account/usage' },
     },
     {
       path: '/settings',

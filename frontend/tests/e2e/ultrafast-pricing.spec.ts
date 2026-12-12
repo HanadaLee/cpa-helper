@@ -20,6 +20,7 @@ test('ULTRAFAST uses independent controls and appears in administrator and membe
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', is_admin: true,
+      email: '', avatar: '', created_at: '2026-12-01', cas_bound: false, can_view_account_status: true,
       can_view_usage_history: true, can_change_password: true, must_change_password: false } })
     if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway' } })
     if (path === '/api/model-prices/1') {
@@ -29,12 +30,13 @@ test('ULTRAFAST uses independent controls and appears in administrator and membe
       return route.fulfill({ json: price })
     }
     if (path === '/api/model-prices') return route.fulfill({ json: [price] })
-    if (path === '/api/model-prices/catalog') return route.fulfill({ json: { models: [], errors: [] } })
+    if (path === '/api/model-prices/catalog') return route.fulfill({ json: { has_api_keys: true, api_key_count: 1,
+      queryable_api_key_count: 1, errors: [], models: [{ id: price.model, name: price.model, price }] } })
     if (path === '/api/account/models') return route.fulfill({ json: { has_api_keys: true, api_key_count: 1,
       queryable_api_key_count: 1, errors: [], models: [{ id: price.model, name: price.model, sources: [], metadata: {}, price }] } })
     return route.fulfill({ json: {} })
   })
-  await page.goto('/admin/pricing')
+  await page.goto('/admin/models')
   const row = page.getByRole('row').filter({ hasText: price.model })
   await expect(row.locator('.rate-tier-stack').first().locator('.rate-tier-line')).toHaveCount(12)
   await expect(row).toContainText('ULTRAFAST')

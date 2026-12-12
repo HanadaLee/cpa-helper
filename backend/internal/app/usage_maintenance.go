@@ -184,20 +184,7 @@ func (a *App) rollupUsageBatch(ctx context.Context, limit int) (processed int, e
 		record.Model = nullableString(model)
 		record.TTFTMS = nullableFloat(ttft)
 		record.CostStored = true
-		bucket := parsed.In(appTimeLocation)
-		bucket = time.Date(bucket.Year(), bucket.Month(), bucket.Day(), bucket.Hour(), 0, 0, 0, appTimeLocation)
-		key := usageRollupKey{
-			bucketStart:       dbTime(bucket),
-			usageUsername:     normalizedRollupDimension(username),
-			apiKeyDescription: normalizedRollupDimension(description),
-			provider:          normalizedRollupDimension(provider),
-			model:             normalizedRollupDimension(model),
-			sourceKey:         normalizedRollupDimension(sourceKey),
-			source:            normalizedRollupDimension(source),
-			auth:              normalizedRollupDimension(auth),
-			endpoint:          normalizedRollupDimension(endpoint),
-			failed:            record.Failed,
-		}
+		key := rollupKeyForUsage(record, username, description, provider, model, sourceKey, source, auth, endpoint)
 		cost, unpriced := recordCost(record, nil)
 		metrics := usageMetricsForRecord(record, cost, unpriced)
 		accumulator := rollups[key]
@@ -273,6 +260,23 @@ func (a *App) rollupUsageBatch(ctx context.Context, limit int) (processed int, e
 	}
 	committed = true
 	return processed, nil
+}
+
+func rollupKeyForUsage(record UsageRecord, username, description, provider, model, sourceKey, source, auth, endpoint sql.NullString) usageRollupKey {
+	bucket := record.Timestamp.In(appTimeLocation)
+	bucket = time.Date(bucket.Year(), bucket.Month(), bucket.Day(), bucket.Hour(), 0, 0, 0, appTimeLocation)
+	return usageRollupKey{
+		bucketStart:       dbTime(bucket),
+		usageUsername:     normalizedRollupDimension(username),
+		apiKeyDescription: normalizedRollupDimension(description),
+		provider:          normalizedRollupDimension(provider),
+		model:             normalizedRollupDimension(model),
+		sourceKey:         normalizedRollupDimension(sourceKey),
+		source:            normalizedRollupDimension(source),
+		auth:              normalizedRollupDimension(auth),
+		endpoint:          normalizedRollupDimension(endpoint),
+		failed:            record.Failed,
+	}
 }
 
 func normalizedRollupDimension(value sql.NullString) string {

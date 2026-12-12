@@ -356,7 +356,11 @@ func validatePricePayload(payload modelPricePayload) (modelPricePayload, error) 
 }
 
 func (a *App) listPrices(ctx context.Context) ([]ModelPrice, error) {
-	rows, err := a.db.QueryContext(ctx, `
+	return readPrices(ctx, a.db)
+}
+
+func readPrices(ctx context.Context, db usageAggregateQueryer) ([]ModelPrice, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT id, provider, model, input_usd_per_million, output_usd_per_million,
 		       cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
 		       long_context_enabled, long_context_threshold_tokens,
@@ -383,11 +387,20 @@ func (a *App) priceMap(ctx context.Context) (map[[2]string]ModelPrice, error) {
 }
 
 func (a *App) loadPriceMap(ctx context.Context) (map[[2]string]ModelPrice, error) {
-	prices, err := a.listPrices(ctx)
+	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	calendar, err := a.loadPricingCalendar(ctx)
+	defer tx.Rollback()
+	return readPriceMap(ctx, tx)
+}
+
+func readPriceMap(ctx context.Context, tx *database.Tx) (map[[2]string]ModelPrice, error) {
+	prices, err := readPrices(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	calendar, err := readPricingCalendar(ctx, tx)
 	if err != nil {
 		return nil, err
 	}

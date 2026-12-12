@@ -34,6 +34,27 @@ export function getUsageBilling(filters: UsageFilters): Promise<UsageBillingResp
   return apiClient.get<UsageBillingResponse>('/usage/billing', filtersToParams(filters))
 }
 
+export interface RepricingPreview {
+  items: {
+    username: string
+    model: string
+    records: number
+    cost_usd: number
+    deducted_usd: number
+    revision: string
+  }[]
+  skipped: number
+  more: boolean
+}
+
+export function previewUsageRepricing(filters: UsageFilters) {
+  return apiClient.get<RepricingPreview>('/usage/billing/reprice', filtersToParams(filters))
+}
+
+export function confirmUsageRepricing(filters: UsageFilters, revisions: string[]) {
+  return apiClient.post<void>('/usage/billing/reprice', { revisions }, filtersToParams(filters))
+}
+
 export function exportUsageBilling(filters: UsageFilters, language: string): Promise<Blob> {
   return apiClient.getBlob('/usage/billing/export', { ...filtersToParams(filters), lang: language })
 }

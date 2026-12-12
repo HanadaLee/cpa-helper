@@ -88,12 +88,12 @@ export const apiClient = {
   get<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}) {
     return request<T>(`${path}${toQuery(params)}`)
   },
-  post<T>(path: string, body?: unknown) {
+  post<T>(path: string, body?: unknown, params: Record<string, string | number | boolean | undefined> = {}) {
     const init: RequestInit = { method: 'POST' }
     if (body !== undefined) {
       init.body = JSON.stringify(body)
     }
-    return request<T>(path, init)
+    return request<T>(`${path}${toQuery(params)}`, init)
   },
   put<T>(path: string, body?: unknown) {
     const init: RequestInit = { method: 'PUT' }

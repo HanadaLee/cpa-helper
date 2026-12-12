@@ -15,6 +15,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { exportUsageBilling, getUsageBilling, getUsageOptions } from '@/features/usage/api/usageApi'
+import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDialog.vue'
 import { useI18n } from '@/shared/i18n'
 import type { UsageBillingItem, UsageBillingResponse, UsageFilters, UsageOptionsResponse } from '@/shared/types/api'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
@@ -36,6 +37,7 @@ const page = ref(1)
 const pageSize = ref(50)
 const dateRange = ref<[number, number]>(beijingDayRange())
 const loadedFilters = ref<UsageFilters>({})
+const repricingFilters = ref<UsageFilters | null>(null)
 const refreshedAt = ref<number | null>(null)
 let sequence = 0
 let timer: number | undefined
@@ -194,7 +196,7 @@ async function exportWorkbook() {
 }
 watch(() => route.query, () => { page.value = 1; void refresh() }, { immediate: true })
 onMounted(() => {
-  timer = window.setInterval(() => { if (!document.hidden) void refresh(true) }, 10_000)
+  timer = window.setInterval(() => { if (!document.hidden && !repricingFilters.value) void refresh(true) }, 10_000)
 })
 onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
 </script>
@@ -245,8 +247,12 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
     </div>
     <Alert v-if="response && response.summary.unpriced_records > 0" class="border-border">
       <AlertTitle>{{ t('存在未定价用量', 'Unpriced usage exists') }}</AlertTitle>
-      <AlertDescription>{{ t(`有 ${response.summary.unpriced_records} 条请求未定价，费用合计不包含这些请求。`, `${response.summary.unpriced_records} requests are unpriced and excluded from the cost total.`) }}</AlertDescription>
+      <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
+        {{ t(`有 ${response.summary.unpriced_records} 条请求未定价，费用合计不包含这些请求。`, `${response.summary.unpriced_records} requests are unpriced and excluded from the cost total.`) }}
+        <Button size="sm" variant="outline" :disabled="loading" @click="repricingFilters = { ...loadedFilters }">{{ t('补计费用', 'Settle usage') }}</Button>
+      </AlertDescription>
     </Alert>
+    <UsageRepricingDialog v-if="repricingFilters" :filters="repricingFilters" @close="repricingFilters = null" @saved="refresh()" />
 
     <Card class="min-w-0">
       <CardHeader class="flex flex-row flex-wrap items-center justify-between gap-3">

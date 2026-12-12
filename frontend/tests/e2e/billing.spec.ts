@@ -43,6 +43,44 @@ async function mockAPI(page: Page, admin = true, language = 'zh') {
   })
 }
 
+test('historical settlement pins billing filters and only confirms explicitly selected groups', async ({ page }) => {
+  await mockAPI(page)
+  const writes: unknown[] = []
+  const queries: string[] = []
+  await page.route('**/api/usage/billing/reprice?*', route => {
+    const url = new URL(route.request().url())
+    queries.push(url.search)
+    if (route.request().method() === 'POST') {
+      writes.push(route.request().postDataJSON())
+      if (writes.length === 1) return route.fulfill({ status: 409, json: { detail: { code: 'conflict', message: '待补计记录、价格或配额已变化，请重新预览' } } })
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ json: { skipped: 1, more: false, items: [
+      { username: 'user-1', model: 'test-chat', records: 2, cost_usd: 0.00000008, deducted_usd: 0.00000008, revision: 'group-1' },
+      { username: 'user-1', model: 'test-image', records: 1, cost_usd: 1, deducted_usd: 1, revision: 'group-2' },
+    ] } })
+  })
+  await page.goto('/admin/billing?user_id=1&provider=openai&quick_range=last7d')
+  await page.getByRole('button', { name: '补计费用' }).click()
+  const dialog = page.getByRole('dialog', { name: '补计费用' })
+  const save = dialog.getByRole('button', { name: '确认补计' })
+  await dialog.getByRole('checkbox', { name: 'user-1 / test-chat' }).check()
+  await expect(dialog).toContainText('已选 2 条 · 补计 $0.00000008 · 扣减 $0.00000008')
+  await page.screenshot({ path: 'test-results/billing-preview.png', animations: 'disabled' })
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('请重新预览')
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('button', { name: '刷新预览' }).click()
+  await dialog.getByRole('checkbox', { name: 'user-1 / test-image' }).check()
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(writes).toEqual([{ revisions: ['group-1'] }, { revisions: ['group-2'] }])
+  expect(new Set(queries).size).toBe(1)
+  const params = new URLSearchParams(queries[0])
+  expect([params.get('user_id'), params.get('provider'), params.get('scope')]).toEqual(['1', 'openai', 'admin'])
+  expect(Date.parse(params.get('end')!) - Date.parse(params.get('start')!)).toBe(7 * 86_400_000)
+})
+
 test('billing shows all users with pagination, zero costs, filters, ranges and detail links', async ({ page }) => {
   await mockAPI(page)
   await page.goto('/admin/billing')

@@ -87,6 +87,12 @@ export const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          path: 'admin/proxies',
+          name: 'admin-proxies',
+          component: () => import('@/features/proxies/ProxyManagementView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'admin/upstreams',
           name: 'admin-upstreams',
           component: () => import('@/features/upstreams/views/UpstreamManagementView.vue'),

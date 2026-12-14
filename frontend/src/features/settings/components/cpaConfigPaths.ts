@@ -45,7 +45,7 @@ const v8Paths: Record<string, string> = {
   'codex.abnormal-reasoning-retry': 'upstream.codex.abnormal-reasoning-retry',
 }
 
-export function cpaConfigPath(field: CPAConfigFieldDefinition, apiVersion: number): string[] {
+export function cpaConfigPath(field: Pick<CPAConfigFieldDefinition, 'path'>, apiVersion: number): string[] {
   if (apiVersion !== 8) return field.path
   const path = field.path.join('.')
   for (const [legacy, current] of Object.entries(v8Paths)) {

@@ -38,6 +38,69 @@ async function openActions(page: Page) {
   await page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true }).click()
 }
 
+test('proxy catalog changes only the global proxy in the current config revision', async ({ page }) => {
+  await mockCore(page)
+  const url = 'https://proxy.example:8888'
+  await page.route('**/api/proxies', route => route.fulfill({ json: { items: [{ id: 1, name: 'Tokyo', url }] } }))
+  let config = { content: 'requests:\n  request-retry: 3\n', api_version: 8, revision: 'original' }
+  await page.route('**/api/settings/cpa-config', route => {
+    if (route.request().method() === 'PUT') config = route.request().postDataJSON()
+    return route.fulfill({ json: config })
+  })
+  await page.goto('/admin/proxies')
+  await page.getByRole('button', { name: '设为全局代理' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认' }).click()
+  await expect(page.getByRole('button', { name: '取消全局代理' })).toBeVisible()
+  expect(config.content).toContain(`  proxy-url: ${url}`)
+  expect(config.content).toContain('  request-retry: 3')
+  expect(config.revision).toBe('original')
+})
+
+test('upload and OAuth allow selecting a saved proxy or entering a custom URL', async ({ page }) => {
+  const { oauthRequests } = await mockCore(page)
+  const url = 'socks5://proxy.example:1080'
+  await page.route('**/api/proxies', route => route.fulfill({ json: { items: [{ id: 1, name: 'Tokyo', url }] } }))
+  await page.route('**/api/codex-keeper/auth-files', route => route.fulfill({ json: { uploaded: 1, files: ['new.json'], failed: [] } }))
+  await page.goto('/admin/credential-mgmt')
+  await page.getByRole('button', { name: '上传文件' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '选择代理' }).click()
+  await page.getByRole('menuitem', { name: /Tokyo/ }).click()
+  await expect(dialog.locator('#upload-proxy')).toHaveValue(url)
+  await dialog.locator('#upload-note').fill('override')
+  const upload = page.waitForRequest(req => req.url().endsWith('/codex-keeper/auth-files'))
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'new.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  const body = (await upload).postDataBuffer()?.toString()
+  expect(body).toContain(url)
+  expect(body).toContain('override')
+  await page.getByRole('button', { name: 'OAuth 登录' }).click()
+  await dialog.locator('#oauth-proxy').fill('http://custom.example:8080')
+  await dialog.getByRole('button', { name: /开始 .* 登录/ }).click()
+  await expect.poll(() => oauthRequests[0]?.proxy_url).toBe('http://custom.example:8080')
+})
+
+test('credential editor can replace a chosen proxy with a manually entered URL', async ({ page }) => {
+  await mockCore(page)
+  const url = 'https://proxy.example:8888'
+  await page.route('**/api/proxies', route => route.fulfill({ json: { items: [{ id: 1, name: 'Tokyo', url }] } }))
+  const updates: unknown[] = []
+  await page.route('**/api/codex-keeper/auth-files/fixture.json', route => {
+    if (route.request().method() === 'PATCH') updates.push(route.request().postDataJSON())
+    return route.fulfill({ json: { json: { type: 'codex', note: '原备注' } } })
+  })
+  await page.goto('/admin/credential-mgmt')
+  await openActions(page)
+  await page.getByRole('menuitem', { name: '认证文件管理', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '选择代理' }).click()
+  await page.getByRole('menuitem', { name: /Tokyo/ }).click()
+  const input = dialog.locator('#credential-proxy')
+  await expect(input).toHaveValue(url)
+  await input.fill('http://manual.example:8080')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect.poll(() => updates).toEqual([{ proxy_url: 'http://manual.example:8080' }])
+})
+
 test('credential actions open file management and submit priority directly from the list', async ({ page }) => {
   await mockCore(page)
   await page.route('**/api/codex-keeper/auth-files/fixture.json', route => route.fulfill({ json: { json: { type: 'codex', note: '原备注' } } }))

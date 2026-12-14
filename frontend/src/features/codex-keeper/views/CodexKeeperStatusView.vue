@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProxyInput from '@/features/proxies/ProxyInput.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -243,6 +244,9 @@ let selectedAccountNoteRequestID = 0
 const selectedAccountKeys = ref<string[]>([])
 const detailOpen = ref(false)
 const authFileInput = ref<HTMLInputElement | null>(null)
+const uploadOpen = ref(false)
+const uploadFields = reactive({ proxy_url: '', note: '', prefix: '', priority: '' as string | number })
+const oauthProxy = ref('')
 const isUploadingAuthFiles = ref(false)
 const isStartingAccountInspection = ref(false)
 const authFileEditor = ref<AuthFileEditorState | null>(null)
@@ -1780,6 +1784,7 @@ function openCodexOAuthDialog() {
   resetCodexOAuthDialog()
   oauthTarget.value = null
   oauthFlow.value = 'login'
+  oauthProxy.value = ''
   oauthProvider.value = 'codex'
   oauthProjectId.value = ''
   oauthDialogOpen.value = true
@@ -1854,7 +1859,7 @@ async function startCodexOAuth() {
   try {
     const response = oauthFlow.value === 'siwc' && oauthTarget.value
       ? await bindCredentialSIWC(oauthTarget.value.name)
-      : await startCodexKeeperOAuth(oauthProvider.value, oauthProjectId.value, oauthTarget.value ? { name: oauthTarget.value.name, auth_index: oauthTarget.value.auth_index } : undefined)
+      : await startCodexKeeperOAuth(oauthProvider.value, oauthProjectId.value, oauthTarget.value ? { name: oauthTarget.value.name, auth_index: oauthTarget.value.auth_index } : undefined, oauthProxy.value)
     if (token !== oauthPollToken || !oauthDialogOpen.value) {
       return
     }
@@ -1912,7 +1917,8 @@ async function submitCodexOAuthCallbackURL() {
 
 function triggerAuthFileUpload() {
   if (canManageAccounts.value && !isUploadingAuthFiles.value) {
-    authFileInput.value?.click()
+    Object.assign(uploadFields, { proxy_url: '', note: '', prefix: '', priority: '' })
+    uploadOpen.value = true
   }
 }
 
@@ -1963,8 +1969,9 @@ async function handleAuthFileUpload(event: Event) {
   }
   isUploadingAuthFiles.value = true
   try {
-    const result = await uploadCodexKeeperAuthFiles(validFiles)
+    const result = await uploadCodexKeeperAuthFiles(validFiles, uploadFields)
     if (result.uploaded > 0) {
+      uploadOpen.value = false
       message.success(t(`上传成功 ${result.uploaded} 个认证文件`, `Uploaded ${result.uploaded} auth file(s)`))
       await loadAccounts()
       const uploadedNames = new Set(result.files)
@@ -2638,14 +2645,6 @@ onBeforeUnmount(() => {
           <RefreshCw v-else data-icon="inline-start" />
           {{ t('重新加载', 'Reload') }}
         </Button>
-        <input
-          ref="authFileInput"
-          class="auth-file-input"
-          type="file"
-          accept=".json,application/json"
-          multiple
-          @change="handleAuthFileUpload"
-        >
       </div>
     </div>
 
@@ -3335,6 +3334,36 @@ onBeforeUnmount(() => {
       </SheetContent>
     </Sheet>
 
+    <Dialog v-if="canManageAccounts" :open="uploadOpen" @update:open="!isUploadingAuthFiles && (uploadOpen = $event)">
+      <DialogContent class="max-h-[90vh] overflow-y-auto" :show-close-button="!isUploadingAuthFiles">
+        <DialogHeader>
+          <DialogTitle>{{ t('上传文件', 'Upload Files') }}</DialogTitle>
+          <DialogDescription>{{ t('填写的字段会覆盖本次所有选中文件中的对应值，留空则保留文件内容。', 'Values apply to all selected files. Leave a field blank to keep its file value.') }}</DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          <Field>
+            <FieldLabel for="upload-proxy">{{ t('代理 URL', 'Proxy URL') }}</FieldLabel>
+            <ProxyInput id="upload-proxy" v-model="uploadFields.proxy_url" :disabled="isUploadingAuthFiles" />
+          </Field>
+          <FieldGroup class="grid grid-cols-2 gap-3">
+            <Field><FieldLabel for="upload-prefix">{{ t('前缀', 'Prefix') }}</FieldLabel><Input id="upload-prefix" v-model="uploadFields.prefix" :disabled="isUploadingAuthFiles" /></Field>
+            <Field><FieldLabel for="upload-priority">{{ t('优先级', 'Priority') }}</FieldLabel><Input id="upload-priority" v-model="uploadFields.priority" type="number" step="1" :disabled="isUploadingAuthFiles" /></Field>
+          </FieldGroup>
+          <Field>
+            <FieldLabel for="upload-note">{{ t('备注', 'Note') }}</FieldLabel>
+            <Textarea id="upload-note" v-model="uploadFields.note" :disabled="isUploadingAuthFiles" rows="3" />
+          </Field>
+        </FieldGroup>
+        <input ref="authFileInput" class="auth-file-input" type="file" accept=".json,application/json" multiple @change="handleAuthFileUpload">
+        <DialogFooter>
+          <Button variant="outline" :disabled="isUploadingAuthFiles" @click="uploadOpen = false">{{ t('取消', 'Cancel') }}</Button>
+          <Button :disabled="isUploadingAuthFiles" @click="authFileInput?.click()">
+            <Spinner v-if="isUploadingAuthFiles" data-icon="inline-start" /><Upload v-else data-icon="inline-start" />{{ t('选择文件并上传', 'Choose files and upload') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-if="canManageAccounts" :open="oauthDialogOpen" @update:open="handleCodexOAuthDialogOpen">
       <DialogContent class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-[640px]">
         <DialogHeader>
@@ -3370,6 +3399,10 @@ onBeforeUnmount(() => {
                   </SelectGroup>
                 </SelectContent>
               </Select>
+            </Field>
+            <Field v-if="oauthFlow !== 'siwc'">
+              <FieldLabel for="oauth-proxy">{{ t('代理 URL', 'Proxy URL') }}</FieldLabel>
+              <ProxyInput id="oauth-proxy" v-model="oauthProxy" :disabled="oauthDialogStatus === 'waiting' || isStartingOAuth" />
             </Field>
             <Field v-if="oauthProvider === 'gemini-cli'">
               <FieldLabel>{{ t('项目 ID（可选）', 'Project ID (optional)') }}</FieldLabel>
@@ -3498,11 +3531,8 @@ onBeforeUnmount(() => {
                   <Input v-model="authFileEditor.prefix" />
                 </Field>
                 <Field>
-                  <FieldLabel>{{ t('代理 URL（proxy_url）', 'Proxy URL (proxy_url)') }}</FieldLabel>
-                  <Input
-                    v-model="authFileEditor.proxyUrl"
-                    :placeholder="t('socks5://username:password@proxy_ip:port/', 'socks5://username:password@proxy_ip:port/')"
-                  />
+                  <FieldLabel for="credential-proxy">{{ t('代理 URL（proxy_url）', 'Proxy URL (proxy_url)') }}</FieldLabel>
+                  <ProxyInput id="credential-proxy" v-model="authFileEditor.proxyUrl" />
                 </Field>
                 <Field>
                   <FieldLabel>{{ t('调度权重（weight）', 'Routing Weight (weight)') }}</FieldLabel>

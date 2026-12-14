@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProxyInput from '@/features/proxies/ProxyInput.vue'
 import type { Component } from 'vue'
 import { computed, reactive, ref } from 'vue'
 import { toast } from 'vue-sonner'
@@ -1134,7 +1135,7 @@ void loadUpstreams()
                 </Field>
                 <Field v-if="!isOpenAISection">
                   <FieldLabel for="upstream-proxy-url">{{ t('代理 URL', 'Proxy URL') }}</FieldLabel>
-                  <Input id="upstream-proxy-url" v-model="form.proxyUrl" placeholder="socks5://127.0.0.1:1080" />
+                  <ProxyInput id="upstream-proxy-url" v-model="form.proxyUrl" />
                 </Field>
                 <Field>
                   <FieldLabel for="upstream-prefix">{{ t('前缀', 'Prefix') }}</FieldLabel>
@@ -1206,7 +1207,7 @@ void loadUpstreams()
                     type="password"
                     :placeholder="t(`API 密钥 #${index + 1}`, `API key #${index + 1}`)"
                   />
-                  <Input v-model="entry.proxyUrl" :placeholder="t('代理 URL（可选）', 'Proxy URL (optional)')" />
+                  <ProxyInput v-model="entry.proxyUrl" :placeholder="t('代理 URL（可选）', 'Proxy URL (optional)')" />
                   <Input v-if="apiVersion === 8" v-model="entry.credentialId" :aria-label="t(`上游凭证 ID #${index + 1}`, `Upstream credential ID #${index + 1}`)" :placeholder="t('上游凭证 ID', 'Upstream credential ID')" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" />
                   <Button
                     type="button"

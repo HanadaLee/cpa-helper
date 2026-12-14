@@ -457,6 +457,11 @@ func (a *App) listUpstreamSections(w http.ResponseWriter, r *http.Request) error
 		sections[name] = items
 	}
 
+	var sources []any
+	for _, items := range sections {
+		sources = append(sources, items)
+	}
+	a.rememberProxies(r.Context(), sources...)
 	writeJSON(w, http.StatusOK, map[string]any{"sections": sections})
 	return nil
 }
@@ -495,6 +500,7 @@ func (a *App) getUpstreamSection(w http.ResponseWriter, r *http.Request, section
 	if err != nil {
 		return err
 	}
+	a.rememberProxies(r.Context(), items)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
 }
@@ -553,6 +559,7 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 		if err != nil {
 			return err
 		}
+		a.rememberProxies(r.Context(), items)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 		return nil
 	}
@@ -571,6 +578,7 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 	if err != nil {
 		return err
 	}
+	a.rememberProxies(r.Context(), items)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 	return nil
 }

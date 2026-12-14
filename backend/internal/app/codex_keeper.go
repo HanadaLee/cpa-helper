@@ -129,6 +129,7 @@ type keeperOAuthStartResponse struct {
 }
 
 type keeperOAuthStartRequest struct {
+	ProxyURL    string `json:"proxy_url"`
 	Provider    string `json:"provider"`
 	ProjectID   string `json:"project_id"`
 	Name        string `json:"name"`
@@ -2896,6 +2897,7 @@ func (a *App) listKeeperRemoteAuthFiles(ctx context.Context, cfg AppConfig) ([]m
 	for _, item := range items {
 		item["_helper_v8"] = native
 	}
+	a.rememberProxies(ctx, items)
 	return items, nil
 }
 
@@ -2997,16 +2999,27 @@ func (a *App) startKeeperOAuth(w http.ResponseWriter, r *http.Request) error {
 		query.Set("verify_model", strings.TrimSpace(request.VerifyModel))
 	}
 	legacyPath := "/v0/management/" + endpoint
+	method := http.MethodGet
+	var body any
+	request.ProxyURL = strings.TrimSpace(request.ProxyURL)
+	if request.ProxyURL != "" {
+		if !validProxyServer(request.ProxyURL) {
+			return validationError("OAuth 代理地址无效")
+		}
+		// V8 accepts session proxies only in POST JSON. Never downgrade to a login without the selected proxy.
+		method, legacyPath = http.MethodPost, ""
+		body = map[string]string{"proxy_url": request.ProxyURL}
+	}
 	if request.Name != "" || request.AuthIndex != "" || request.Verify || request.VerifyModel != "" {
 		legacyPath = ""
 	}
 	_, payload, err := a.keeperCompatibleRequest(
 		r.Context(),
 		cfg,
-		http.MethodGet,
+		method,
 		"/v8/management/oauth/auth-url", legacyPath,
 		query,
-		nil,
+		body,
 	)
 	if err != nil {
 		return err
@@ -3023,6 +3036,7 @@ func (a *App) startKeeperOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err := validateKeeperOAuthState(response.State); err != nil {
 		return validationError("启动 OAuth 失败：" + err.Error())
 	}
+	a.rememberProxies(r.Context(), request.ProxyURL)
 	writeJSON(w, http.StatusOK, response)
 	return nil
 }
@@ -3160,6 +3174,27 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 		return validationError("请选择要上传的认证文件")
 	}
 	defer r.MultipartForm.RemoveAll()
+	overrides := map[string]any{}
+	for _, key := range []string{"proxy_url", "note", "prefix", "priority"} {
+		value := strings.TrimSpace(r.PostFormValue(key))
+		if value == "" {
+			continue
+		}
+		switch key {
+		case "proxy_url":
+			if !validProxyServer(value) {
+				return validationError("代理地址无效")
+			}
+		case "priority":
+			priority, err := strconv.Atoi(value)
+			if err != nil || priority < -1000000 || priority > 1000000 {
+				return validationError("优先级无效")
+			}
+			overrides[key] = priority
+			continue
+		}
+		overrides[key] = value
+	}
 	fileHeaders := r.MultipartForm.File["file"]
 	if len(fileHeaders) == 0 {
 		fileHeaders = r.MultipartForm.File["files"]
@@ -3228,7 +3263,7 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 				failed = append(failed, keeperAuthFileUploadFailure{Name: candidate.Name, Error: "转换后的认证文件大小不能超过 10 MB"})
 				continue
 			}
-			content, note, err := keeperPreserveAuthFileUploadNote(candidate, previousNote)
+			content, note, err := keeperPrepareUpload(candidate, previousNote, overrides)
 			if err != nil {
 				failed = append(failed, keeperAuthFileUploadFailure{Name: candidate.Name, Error: err.Error()})
 				continue
@@ -3238,6 +3273,13 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 				continue
 			}
 			uploadedNotes[candidate.Name] = note
+			var proxy struct {
+				URL    string `json:"proxy_url"`
+				Legacy string `json:"proxy-url"`
+			}
+			if json.Unmarshal(content, &proxy) == nil {
+				a.rememberProxies(r.Context(), proxy.URL, proxy.Legacy)
+			}
 			uploaded = append(uploaded, candidate.Name)
 		}
 	}
@@ -3250,35 +3292,44 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-func keeperPreserveAuthFileUploadNote(candidate keeperAuthFileUploadCandidate, previousNote func(string) (string, error)) ([]byte, string, error) {
+func keeperPrepareUpload(candidate keeperAuthFileUploadCandidate, previousNote func(string) (string, error), overrides map[string]any) ([]byte, string, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(candidate.Content, &fields); err != nil || fields == nil {
-		// Leave credential validation to Core as usual.
-		return candidate.Content, "", nil
+		return nil, "", validationError("认证文件必须是 JSON 对象")
+	}
+	for key, value := range overrides {
+		if key == "proxy_url" {
+			delete(fields, "proxy-url")
+		}
+		fields[key], _ = json.Marshal(value)
 	}
 	var note string
 	if raw, ok := fields["note"]; ok && json.Unmarshal(raw, &note) != nil {
-		return candidate.Content, "", nil
+		return nil, "", validationError("备注必须是字符串")
 	}
-	if strings.TrimSpace(note) != "" {
+	changed := len(overrides) > 0
+	if strings.TrimSpace(note) == "" {
+		old, err := previousNote(candidate.Name)
+		if err != nil {
+			return nil, "", err
+		}
+		if strings.TrimSpace(old) != "" {
+			note = old
+			fields["note"], _ = json.Marshal(old)
+			changed = true
+		} else {
+			note = ""
+		}
+	}
+	if !changed {
 		return candidate.Content, note, nil
 	}
-	note, err := previousNote(candidate.Name)
-	if err != nil {
-		return nil, "", err
-	}
-	if strings.TrimSpace(note) == "" {
-		return candidate.Content, "", nil
-	}
-	// Include the note in the same upload, so Core never receives the replacement
-	// without it and no follow-up metadata write is necessary.
-	fields["note"], _ = json.Marshal(note)
 	content, err := json.Marshal(fields)
 	if err != nil {
 		return nil, "", validationError("无法回填认证文件备注")
 	}
 	if len(content) > keeperMaxAuthFileSize {
-		return nil, "", validationError("回填备注后的认证文件大小不能超过 10 MB")
+		return nil, "", validationError("填写字段后的认证文件大小不能超过 10 MB")
 	}
 	return content, note, nil
 }
@@ -3679,6 +3730,11 @@ func (a *App) getKeeperRemoteAuthFileEditorDetail(ctx context.Context, cfg AppCo
 	var raw any
 	if err := json.Unmarshal(payload, &raw); err == nil {
 		if object, ok := raw.(map[string]any); ok {
+			a.rememberProxies(ctx, object)
+			if _, ok := object["proxy_url"]; !ok && object["proxy-url"] != nil {
+				object["proxy_url"] = object["proxy-url"]
+				delete(object, "proxy-url")
+			}
 			// CPA stores note as auth-file metadata returned by the list API rather
 			// than in the downloadable JSON. Keep CPA as the only source of truth.
 			delete(object, "note")
@@ -3744,6 +3800,7 @@ func (a *App) getKeeperRemoteAuthFile(ctx context.Context, cfg AppConfig, name s
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		return nil, validationError("读取认证文件详情失败：响应不是有效 JSON")
 	}
+	a.rememberProxies(ctx, raw)
 	return raw, nil
 }
 
@@ -3803,6 +3860,9 @@ func (a *App) updateKeeperRemoteAuthFileFields(ctx context.Context, cfg AppConfi
 		return validationError("没有需要更新的认证文件字段")
 	}
 	_, _, err := a.keeperRequest(ctx, cfg, http.MethodPatch, "/v0/management/auth-files/fields", nil, payload, time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second)
+	if err == nil {
+		a.rememberProxies(ctx, payload)
+	}
 	return err
 }
 

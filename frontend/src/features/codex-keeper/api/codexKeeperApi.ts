@@ -19,8 +19,11 @@ import type {
   CredentialOAuthProvider,
 } from '@/shared/types/api'
 
-export function uploadCodexKeeperAuthFiles(files: File[]): Promise<CodexKeeperAuthFileUploadResponse> {
+export function uploadCodexKeeperAuthFiles(files: File[], fields: Record<string, string | number> = {}): Promise<CodexKeeperAuthFileUploadResponse> {
   const form = new FormData()
+  for (const [key, value] of Object.entries(fields)) {
+    if (String(value).trim()) form.append(key, String(value).trim())
+  }
   files.forEach((file) => form.append('file', file, file.name))
   return apiClient.postForm<CodexKeeperAuthFileUploadResponse>('/codex-keeper/auth-files', form)
 }
@@ -29,11 +32,13 @@ export function startCodexKeeperOAuth(
   provider: CredentialOAuthProvider,
   projectId?: string,
   target?: { name: string; auth_index?: string | null },
+  proxyUrl?: string,
 ): Promise<CodexKeeperOAuthStartResponse> {
   return apiClient.post<CodexKeeperOAuthStartResponse>('/codex-keeper/oauth/start', {
     provider,
     ...target,
     project_id: projectId?.trim() || undefined,
+    proxy_url: proxyUrl?.trim() || undefined,
   })
 }
 

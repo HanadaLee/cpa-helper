@@ -33,7 +33,7 @@ func TestKeeperPreserveAuthFileUploadNote(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
-			content, note, err := keeperPreserveAuthFileUploadNote(keeperAuthFileUploadCandidate{Name: "cred.json", Content: []byte(tc.content)}, func(name string) (string, error) {
+			content, note, err := keeperPrepareUpload(keeperAuthFileUploadCandidate{Name: "cred.json", Content: []byte(tc.content)}, func(name string) (string, error) {
 				called = true
 				if name != "cred.json" {
 					t.Fatalf("lookup name = %q", name)
@@ -42,7 +42,7 @@ func TestKeeperPreserveAuthFileUploadNote(t *testing.T) {
 					return "", lookupErr
 				}
 				return tc.previous, nil
-			})
+			}, nil)
 			if called != tc.lookup || note != tc.wantNote {
 				t.Fatalf("lookup = %t, note = %q", called, note)
 			}

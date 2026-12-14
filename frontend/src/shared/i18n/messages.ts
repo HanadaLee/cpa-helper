@@ -4,6 +4,18 @@ type MessagePair = readonly [zh: string, en: string]
 type ServerMessagePattern = readonly [RegExp, (match: RegExpMatchArray) => string]
 
 const exactServerMessages: MessagePair[] = [
+  ['代理编号无效', 'Invalid proxy ID'],
+  ['代理参数无效', 'Invalid proxy parameters'],
+  ['请填写有效的 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理地址', 'Enter a valid HTTP, HTTPS, SOCKS5 or SOCKS5H proxy URL'],
+  ['代理名称过长', 'Proxy name is too long'],
+  ['该代理地址已存在', 'This proxy URL already exists'],
+  ['代理不存在', 'Proxy not found'],
+  ['OAuth 代理地址无效', 'Invalid OAuth proxy URL'],
+  ['代理地址无效', 'Invalid proxy URL'],
+  ['优先级无效', 'Invalid priority'],
+  ['认证文件必须是 JSON 对象', 'The auth file must be a JSON object'],
+  ['备注必须是字符串', 'The note must be a string'],
+  ['填写字段后的认证文件大小不能超过 10 MB', 'The auth file with overrides cannot exceed 10 MB'],
   ['只有管理员可以补计费用', 'Only administrators can settle unpriced usage'],
   ['请指定补计起止时间', 'Specify a start and end time for settlement'],
   ['请先预览并选择待补计的记录', 'Preview and select records before confirming'],

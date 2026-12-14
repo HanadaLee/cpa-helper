@@ -125,6 +125,11 @@ func (a *App) loadUpstreamsV8(r *http.Request, cfg AppConfig) (*upstreamV8Snapsh
 	if err := json.Unmarshal(payload, &snapshot.Groups); err != nil {
 		return nil, validationError("CPA V8 上游配置响应格式无效")
 	}
+	var sources []any
+	for _, groups := range snapshot.Groups {
+		sources = append(sources, groups)
+	}
+	a.rememberProxies(r.Context(), sources...)
 	return snapshot, nil
 }
 

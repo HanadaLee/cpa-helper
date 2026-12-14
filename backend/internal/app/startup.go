@@ -243,6 +243,8 @@ func requireSchemaShape(ctx context.Context, db *database.DB) error {
 		{"usage_records", "cost_usd"},
 		{"usage_records", "unpriced"},
 		{"usage_repricing_audit", "usage_dedupe_key"},
+		{"proxy_servers", "url"},
+		{"proxy_servers", "name"},
 		{"usage_ingest_dedup", "dedupe_key"},
 		{"usage_hourly_rollups", "cost_usd"},
 		{"usage_hourly_rollups", "cache_creation_tokens"},

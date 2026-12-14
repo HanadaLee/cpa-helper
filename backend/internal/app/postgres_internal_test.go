@@ -156,6 +156,7 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 	id := seedQuotaTestUser(t, a, "migration-用户")
 	seedQuotaTestAPIKey(t, a, id, "sk-test-migrate")
 	seedQuotaTestPrice(t, a, "openai", "migrate-model", 2.12345678)
+	a.rememberProxies(ctx, "socks5://proxy.example:1080")
 	daily, weekly := 0.0, 0.0
 	if _, err := a.updateUserQuota(ctx, id, userQuotaPayload{DailyQuotaUSD: &daily, WeeklyQuotaUSD: &weekly}); err != nil {
 		t.Fatal(err)
@@ -215,6 +216,11 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer migrated.Close()
+	migrated.rememberProxies(ctx, "socks5://proxy.example:1080", "https://second.example")
+	var proxies int
+	if err := migrated.db.QueryRow("SELECT count(*) FROM proxy_servers").Scan(&proxies); err != nil || proxies != 2 {
+		t.Fatalf("proxy catalog after transfer: %d %v", proxies, err)
+	}
 	user, err := migrated.getUser(ctx, id)
 	if err != nil || user.QuotaCardsRemainingUSD != 97.87654322 {
 		t.Fatalf("balance %+v %v", user, err)

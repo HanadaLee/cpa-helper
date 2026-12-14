@@ -680,7 +680,8 @@ test('all migrated routes render and core controls remain interactive', async ({
   await page.getByRole('menuitem', { name: /详情|Details/ }).click()
   await page.getByRole('button', { name: /认证文件管理|Auth File Management/ }).click()
   const authFileDialog = page.getByRole('dialog', { name: /认证文件管理|Auth File Management/ })
-  await expect(authFileDialog.getByRole('textbox').last()).toHaveValue('E2E auth file note')
+  const noteField = authFileDialog.locator('.auth-file-editor-wide-field').filter({ hasText: /备注|Note/ })
+  await expect(noteField.getByRole('textbox')).toHaveValue('E2E auth file note')
   await expectPlainDialogFooter(authFileDialog)
   await authFileDialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: /关闭|Close/ }).click()
 

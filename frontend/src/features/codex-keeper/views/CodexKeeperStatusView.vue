@@ -3488,19 +3488,9 @@ onBeforeUnmount(() => {
               <AlertDescription>{{ authFileEditor.error }}</AlertDescription>
             </Alert>
             <FieldGroup>
-              <Field class="auth-file-editor-json-block">
-                <FieldLabel>
-                  {{ authFileEditor.json
-                    ? t('认证文件 JSON（预览）', 'Auth file JSON (preview)')
-                    : t('下载内容（已截断）', 'Downloaded content (truncated)') }}
-                </FieldLabel>
-                <Textarea
-                  v-if="authFileEditor.json"
-                  readonly
-                  :model-value="authFileEditorUpdatedText"
-                  rows="8"
-                />
-                <pre v-else class="auth-file-editor-invalid-preview">{{ authFileEditor.invalidContentPreview }}</pre>
+              <Field v-if="!authFileEditor.json && authFileEditor.invalidContentPreview" class="auth-file-editor-json-block">
+                <FieldLabel>{{ t('下载内容（已截断）', 'Downloaded content (truncated)') }}</FieldLabel>
+                <pre class="auth-file-editor-invalid-preview">{{ authFileEditor.invalidContentPreview }}</pre>
               </Field>
               <div v-if="authFileEditor.json" class="auth-file-editor-fields">
                 <Field>

@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -13,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +32,13 @@ type proxyServer struct {
 	CreatedAt string                    `json:"created_at"`
 	Accounts  []proxyAssociatedResource `json:"accounts"`
 	Upstreams []proxyAssociatedResource `json:"upstreams"`
+}
+
+type proxyCredentialCache struct {
+	mu        sync.Mutex
+	signature string
+	expires   time.Time
+	byName    map[string]string
 }
 
 var proxyLatencyTargetURL = "https://www.gstatic.com/generate_204"
@@ -274,11 +285,12 @@ func (a *App) collectProxyAssociations(ctx context.Context) (map[string][]proxyA
 	if err != nil {
 		return accounts, upstreams
 	}
+	globalProxy, _ := a.readGlobalProxyReference(ctx, cfg)
 	if groups, _, loadErr := a.loadResourceGroupUpstreamConfig(ctx, cfg); loadErr == nil {
 		if inventory, inventoryErr := inventoryResourceGroupsUpstreams(groups); inventoryErr == nil {
 			seen := map[string]bool{}
 			for _, entry := range inventory {
-				proxyURL := strings.TrimSpace(entry.proxyURL)
+				proxyURL := effectiveProxyBucket(entry.proxyURL, globalProxy)
 				if proxyURL == "" {
 					continue
 				}
@@ -304,8 +316,10 @@ func (a *App) collectProxyAssociations(ctx context.Context) (map[string][]proxyA
 		}
 	}
 	if files, filesErr := a.listKeeperRemoteAuthFiles(ctx, cfg); filesErr == nil {
-		for name, file := range keeperRemoteAuthFilesByName(files) {
-			proxyURL := strings.TrimSpace(keeperString(firstKeeperValue(file["proxy_url"], file["proxy-url"])))
+		grouped := keeperRemoteAuthFilesByName(files)
+		proxyByName := a.proxyCredentialMap(ctx, cfg, files, false)
+		for name, file := range grouped {
+			proxyURL := effectiveProxyBucket(proxyByName[name], globalProxy)
 			if proxyURL == "" {
 				continue
 			}
@@ -326,6 +340,117 @@ func (a *App) collectProxyAssociations(ctx context.Context) (map[string][]proxyA
 		sortProxyAssociations(upstreams[key])
 	}
 	return accounts, upstreams
+}
+
+func effectiveProxyBucket(explicitProxy, globalProxy string) string {
+	explicitProxy = strings.TrimSpace(explicitProxy)
+	if strings.EqualFold(explicitProxy, "direct") {
+		return ""
+	}
+	if explicitProxy != "" {
+		return explicitProxy
+	}
+	return strings.TrimSpace(globalProxy)
+}
+
+func proxyCredentialListSignature(files []map[string]any) string {
+	grouped := keeperRemoteAuthFilesByName(files)
+	parts := make([]string, 0, len(grouped))
+	for name, file := range grouped {
+		updated := keeperString(firstKeeperValue(file["updated_at"], file["modtime"], file["last_refresh"]))
+		parts = append(parts, name+"|"+updated+"|"+fmt.Sprint(file["size"]))
+	}
+	sort.Strings(parts)
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+func (a *App) invalidateProxyCredentialCache() {
+	a.proxyCredentials.mu.Lock()
+	a.proxyCredentials.signature = ""
+	a.proxyCredentials.expires = time.Time{}
+	a.proxyCredentials.byName = nil
+	a.proxyCredentials.mu.Unlock()
+}
+
+func (a *App) proxyCredentialMap(ctx context.Context, cfg AppConfig, files []map[string]any, force bool) map[string]string {
+	signature := proxyCredentialListSignature(files)
+	if !force {
+		a.proxyCredentials.mu.Lock()
+		if a.proxyCredentials.byName != nil && a.proxyCredentials.signature == signature && time.Now().Before(a.proxyCredentials.expires) {
+			cached := a.proxyCredentials.byName
+			a.proxyCredentials.mu.Unlock()
+			return cached
+		}
+		a.proxyCredentials.mu.Unlock()
+	}
+	grouped := keeperRemoteAuthFilesByName(files)
+	names := make([]string, 0, len(grouped))
+	for name := range grouped {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	result := map[string]string{}
+	var resultMu sync.Mutex
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, name := range names {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(name string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			payload, err := a.downloadKeeperRemoteAuthFile(ctx, cfg, name)
+			if err != nil || len(payload) == 0 {
+				return
+			}
+			var document map[string]any
+			if json.Unmarshal(payload, &document) != nil {
+				return
+			}
+			proxyURL := strings.TrimSpace(keeperString(firstKeeperValue(document["proxy_url"], document["proxy-url"])))
+			if proxyURL == "" {
+				return
+			}
+			resultMu.Lock()
+			result[name] = proxyURL
+			resultMu.Unlock()
+		}(name)
+	}
+	wg.Wait()
+
+	a.proxyCredentials.mu.Lock()
+	a.proxyCredentials.signature = signature
+	a.proxyCredentials.expires = time.Now().Add(30 * time.Second)
+	a.proxyCredentials.byName = result
+	a.proxyCredentials.mu.Unlock()
+	return result
+}
+
+func (a *App) readGlobalProxyReference(ctx context.Context, cfg AppConfig) (string, error) {
+	timeout := time.Duration(cfg.CodexKeeper.CPATimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	response, payload, err := a.keeperRawRequest(ctx, cfg, http.MethodGet, "/v8/management/config/requests/proxy-url", nil, nil, "", timeout, cpaConfigMaxBytes)
+	if response != nil && response.StatusCode == http.StatusNotFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if string(payload) == "null" {
+		return "", nil
+	}
+	var current string
+	if err := json.Unmarshal(payload, &current); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(current), nil
 }
 
 func sortProxyAssociations(items []proxyAssociatedResource) {
@@ -470,15 +595,15 @@ func (a *App) rewriteCredentialProxyReferences(ctx context.Context, cfg AppConfi
 		return err
 	}
 	grouped := keeperRemoteAuthFilesByName(files)
+	proxyByName := a.proxyCredentialMap(ctx, cfg, files, true)
+	defer a.invalidateProxyCredentialCache()
 	names := make([]string, 0, len(grouped))
 	for name := range grouped {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		file := grouped[name]
-		proxyURL := strings.TrimSpace(keeperString(firstKeeperValue(file["proxy_url"], file["proxy-url"])))
-		if proxyURL != oldURL {
+		if proxyByName[name] != oldURL {
 			continue
 		}
 		payload := map[string]any{"name": name, "proxy_url": newURL}

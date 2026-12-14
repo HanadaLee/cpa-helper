@@ -82,6 +82,7 @@ type App struct {
 	quotaMaintenanceCancel    context.CancelFunc
 	quotaMaintenanceDone      chan struct{}
 	resourceGroupMu           sync.Mutex
+	proxyCredentials          proxyCredentialCache
 }
 
 type AppError struct {

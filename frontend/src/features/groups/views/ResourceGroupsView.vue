@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { FolderKanban, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Users } from '@lucide/vue'
+import { FolderKanban, KeyRound, Network, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Users } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +19,6 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import {
   createResourceGroup,
@@ -58,7 +57,6 @@ const synchronizing = ref(false)
 const editorOpen = ref(false)
 const editingID = ref<number | null>(null)
 const editingOriginal = ref<ResourceGroup | null>(null)
-const activeTab = ref('users')
 const userSearch = ref('')
 const upstreamSearch = ref('')
 const credentialSearch = ref('')
@@ -146,7 +144,6 @@ function resetForm() {
   userSearch.value = ''
   upstreamSearch.value = ''
   credentialSearch.value = ''
-  activeTab.value = 'users'
 }
 
 async function loadGroups() {
@@ -251,7 +248,6 @@ async function saveGroup() {
   const name = formName.value.trim()
   if (!name) {
     toast.error(t('请输入分组名称', 'Group name is required'))
-    activeTab.value = 'users'
     return
   }
   if (saving.value) return
@@ -335,10 +331,7 @@ onMounted(loadGroups)
 
     <div class="panel">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
-        <div class="text-sm text-muted-foreground">
-          {{ t('同一用户名下的所有 API Key 使用相同授权；未加入任何分组的资源共享，已被分组引用的资源仅对组内用户开放。', 'All API keys of a user share the same policy. Unassigned resources are shared; grouped resources are available only to members.') }}
-        </div>
-        <div class="flex items-center gap-2 text-sm text-muted-foreground">
+        <div class="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
           <Badge variant="outline">{{ t(`${groups.length} 个分组`, `${groups.length} groups`) }}</Badge>
           <span v-if="sync.last_success_at">{{ t('最近同步', 'Last synced') }} {{ formatDateTime(sync.last_success_at) }}</span>
         </div>
@@ -402,82 +395,123 @@ onMounted(loadGroups)
     </div>
 
     <Dialog v-model:open="editorOpen">
-      <DialogContent class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-4xl">
+      <DialogContent class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-[1120px]">
         <form class="flex flex-col gap-5" @submit.prevent="saveGroup">
           <DialogHeader>
-            <DialogTitle>{{ editingID === null ? t('新增分组', 'New group') : t('编辑分组', 'Edit group') }}</DialogTitle>
+            <DialogTitle class="text-xl">{{ editingID === null ? t('新增分组', 'New group') : t('编辑分组', 'Edit group') }}</DialogTitle>
             <DialogDescription>
-              {{ t('选择用户、上游和认证文件。一个资源可属于多个分组，用户获得各分组权限的并集。', 'Select users, upstreams and auth files. Resources can belong to multiple groups; users receive the union of their groups.') }}
+              {{ t('填写分组信息，并选择允许访问的用户、上游和认证文件。', 'Enter group details and select the permitted users, upstreams and auth files.') }}
             </DialogDescription>
           </DialogHeader>
 
-          <FieldGroup class="grid gap-3 sm:grid-cols-2">
+          <FieldGroup class="grid gap-3 rounded-xl border border-border bg-muted/25 p-4 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.35fr)]">
             <Field>
               <FieldLabel for="group-name">{{ t('分组名称', 'Group name') }}</FieldLabel>
               <Input id="group-name" v-model="formName" maxlength="100" required :disabled="saving" />
             </Field>
             <Field>
               <FieldLabel for="group-description">{{ t('描述', 'Description') }}</FieldLabel>
-              <Textarea id="group-description" v-model="formDescription" maxlength="500" rows="2" :disabled="saving" />
+              <Textarea id="group-description" v-model="formDescription" maxlength="500" rows="2" :disabled="saving" class="min-h-10 resize-none" />
             </Field>
           </FieldGroup>
 
-          <Alert>
-            <AlertDescription>
-              {{ t('组内用户全部移除后，组内资源会生成空授权名单（[]），继续拒绝所有用户访问；手工维护的其他授权名单会保留。', 'When a group has no users, its resources receive an empty allowlist ([]) and remain denied to everyone. Manual rules are preserved.') }}
-            </AlertDescription>
-          </Alert>
-
-          <Tabs v-model="activeTab">
-            <TabsList class="w-full justify-start">
-              <TabsTrigger value="users">{{ t(`用户 ${selectedUsers.length}`, `Users ${selectedUsers.length}`) }}</TabsTrigger>
-              <TabsTrigger value="upstreams">{{ t(`上游 ${selectedUpstreams.length}`, `Upstreams ${selectedUpstreams.length}`) }}</TabsTrigger>
-              <TabsTrigger value="credentials">{{ t(`认证文件 ${selectedAuthFiles.length}`, `Auth files ${selectedAuthFiles.length}`) }}</TabsTrigger>
-            </TabsList>
-            <TabsContent value="users" class="mt-3 flex flex-col gap-2">
-              <Input v-model="userSearch" :placeholder="t('搜索用户', 'Search users')" />
-              <div class="max-h-72 overflow-y-auto rounded-lg border p-2">
-                <div v-if="!filteredUsers.length" class="p-4 text-center text-sm text-muted-foreground">{{ t('没有匹配的用户', 'No matching users') }}</div>
-                <label v-for="user in filteredUsers" :key="user.id" class="flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted/50">
-                  <Checkbox :model-value="selectedUsers.includes(user.id)" @update:model-value="toggleValue(selectedUsers, user.id, $event)" />
-                  <span class="flex min-w-0 flex-1 flex-col">
+          <div class="grid gap-3 lg:grid-cols-3">
+            <section data-group-panel="users" class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+              <div class="flex items-center gap-2.5 border-b border-border bg-muted/30 px-3 py-2.5">
+                <span class="flex size-7 items-center justify-center rounded-md bg-background text-primary shadow-sm"><Users class="size-4" /></span>
+                <span class="text-sm font-semibold">{{ t('用户', 'Users') }}</span>
+                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedUsers.length }} / {{ resources.users.length }}</Badge>
+              </div>
+              <div class="p-2 pb-1">
+                <Input v-model="userSearch" class="h-8 text-sm" :placeholder="t('搜索用户', 'Search users')" />
+              </div>
+              <div class="min-h-[220px] max-h-[320px] flex-1 space-y-1 overflow-y-auto p-2 pt-1">
+                <div v-if="!filteredUsers.length" class="flex min-h-[190px] items-center justify-center text-sm text-muted-foreground">{{ t('没有匹配的用户', 'No matching users') }}</div>
+                <label
+                  v-for="user in filteredUsers"
+                  :key="user.id"
+                  class="flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 transition-colors"
+                  :class="selectedUsers.includes(user.id) ? 'border-primary/25 bg-primary/[0.06]' : 'border-transparent hover:bg-muted/50'"
+                >
+                  <Checkbox class="mt-0.5" :model-value="selectedUsers.includes(user.id)" @update:model-value="toggleValue(selectedUsers, user.id, $event)" />
+                  <span class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{{ userLabel(user).slice(0, 1).toUpperCase() }}</span>
+                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span class="truncate text-sm font-medium">{{ userLabel(user) }} <span class="font-normal text-muted-foreground">@{{ user.username }}</span></span>
-                    <span class="text-xs text-muted-foreground">{{ t(`${user.api_key_count} 个 API Key`, `${user.api_key_count} API keys`) }}<template v-if="user.is_admin"> · {{ t('管理员', 'Admin') }}</template><template v-if="user.disabled"> · {{ t('已禁用', 'Disabled') }}</template></span>
+                    <span class="truncate text-xs text-muted-foreground">{{ t(`${user.api_key_count} 个 API Key`, `${user.api_key_count} API keys`) }}<template v-if="user.is_admin"> · {{ t('管理员', 'Admin') }}</template><template v-if="user.disabled"> · {{ t('已禁用', 'Disabled') }}</template></span>
                   </span>
                 </label>
               </div>
-            </TabsContent>
-            <TabsContent value="upstreams" class="mt-3 flex flex-col gap-2">
-              <Input v-model="upstreamSearch" :placeholder="t('搜索上游、地址或凭证 ID', 'Search upstreams, endpoints or credential IDs')" />
-              <div class="max-h-72 overflow-y-auto rounded-lg border p-2">
-                <div v-if="!filteredUpstreams.length" class="p-4 text-center text-sm text-muted-foreground">{{ t('没有匹配的上游', 'No matching upstreams') }}</div>
-                <label v-for="item in filteredUpstreams" :key="item.key" class="flex items-start gap-3 rounded-md px-2 py-2 hover:bg-muted/50" :class="{ 'opacity-70': !item.assignable }">
-                  <Checkbox :model-value="selectedUpstreams.includes(item.key)" @update:model-value="toggleValue(selectedUpstreams, item.key, $event)" />
-                  <span class="flex min-w-0 flex-1 flex-col">
+            </section>
+
+            <section data-group-panel="upstreams" class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+              <div class="flex items-center gap-2.5 border-b border-border bg-muted/30 px-3 py-2.5">
+                <span class="flex size-7 items-center justify-center rounded-md bg-background text-primary shadow-sm"><Network class="size-4" /></span>
+                <span class="text-sm font-semibold">{{ t('上游', 'Upstreams') }}</span>
+                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedUpstreams.length }} / {{ upstreamChoices.length }}</Badge>
+              </div>
+              <div class="p-2 pb-1">
+                <Input v-model="upstreamSearch" class="h-8 text-sm" :placeholder="t('搜索上游或地址', 'Search upstreams or URLs')" />
+              </div>
+              <div class="min-h-[220px] max-h-[320px] flex-1 space-y-1 overflow-y-auto p-2 pt-1">
+                <div v-if="!filteredUpstreams.length" class="flex min-h-[190px] items-center justify-center text-sm text-muted-foreground">{{ t('没有匹配的上游', 'No matching upstreams') }}</div>
+                <label
+                  v-for="item in filteredUpstreams"
+                  :key="item.key"
+                  class="flex items-start gap-2.5 rounded-lg border px-2.5 py-2 transition-colors"
+                  :class="[
+                    selectedUpstreams.includes(item.key) ? 'border-primary/25 bg-primary/[0.06]' : 'border-transparent hover:bg-muted/50',
+                    (!item.assignable && !item.unavailable) ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
+                  ]"
+                >
+                  <Checkbox
+                    class="mt-0.5"
+                    :model-value="selectedUpstreams.includes(item.key)"
+                    :disabled="!item.assignable && !item.unavailable && !selectedUpstreams.includes(item.key)"
+                    @update:model-value="toggleValue(selectedUpstreams, item.key, $event)"
+                  />
+                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span class="truncate text-sm font-medium">{{ upstreamTitle(item) }}</span>
                     <span class="truncate text-xs text-muted-foreground" :title="upstreamDetail(item)">{{ upstreamDetail(item) }}</span>
-                    <span v-if="item.credential_id" class="truncate text-xs text-muted-foreground">ID: {{ item.credential_id }}</span>
+                    <span v-if="item.credential_id" class="truncate font-mono text-[11px] text-muted-foreground/80">ID: {{ item.credential_id }}</span>
                   </span>
                 </label>
               </div>
-            </TabsContent>
-            <TabsContent value="credentials" class="mt-3 flex flex-col gap-2">
-              <Input v-model="credentialSearch" :placeholder="t('搜索认证文件', 'Search auth files')" />
-              <div class="max-h-72 overflow-y-auto rounded-lg border p-2">
-                <div v-if="!filteredCredentials.length" class="p-4 text-center text-sm text-muted-foreground">{{ t('没有匹配的认证文件', 'No matching auth files') }}</div>
-                <label v-for="item in filteredCredentials" :key="item.key" class="flex items-start gap-3 rounded-md px-2 py-2 hover:bg-muted/50">
-                  <Checkbox :model-value="selectedAuthFiles.includes(item.key)" @update:model-value="toggleValue(selectedAuthFiles, item.key, $event)" />
-                  <span class="flex min-w-0 flex-1 flex-col">
+            </section>
+
+            <section data-group-panel="credentials" class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+              <div class="flex items-center gap-2.5 border-b border-border bg-muted/30 px-3 py-2.5">
+                <span class="flex size-7 items-center justify-center rounded-md bg-background text-primary shadow-sm"><KeyRound class="size-4" /></span>
+                <span class="text-sm font-semibold">{{ t('认证文件', 'Auth files') }}</span>
+                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedAuthFiles.length }} / {{ credentialChoices.length }}</Badge>
+              </div>
+              <div class="p-2 pb-1">
+                <Input v-model="credentialSearch" class="h-8 text-sm" :placeholder="t('搜索认证文件', 'Search auth files')" />
+              </div>
+              <div class="min-h-[220px] max-h-[320px] flex-1 space-y-1 overflow-y-auto p-2 pt-1">
+                <div v-if="!filteredCredentials.length" class="flex min-h-[190px] items-center justify-center text-sm text-muted-foreground">{{ t('没有匹配的认证文件', 'No matching auth files') }}</div>
+                <label
+                  v-for="item in filteredCredentials"
+                  :key="item.key"
+                  class="flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 transition-colors"
+                  :class="selectedAuthFiles.includes(item.key) ? 'border-primary/25 bg-primary/[0.06]' : 'border-transparent hover:bg-muted/50'"
+                >
+                  <Checkbox class="mt-0.5" :model-value="selectedAuthFiles.includes(item.key)" @update:model-value="toggleValue(selectedAuthFiles, item.key, $event)" />
+                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span class="truncate text-sm font-medium">{{ item.name }}</span>
                     <span class="truncate text-xs text-muted-foreground">{{ item.unavailable ? t('当前 CPA 凭证中不存在，保存后将从分组移除。', 'Not present in CPA credentials. Save to remove it from this group.') : credentialDetail(item) || '—' }}</span>
                   </span>
                 </label>
               </div>
-            </TabsContent>
-          </Tabs>
+            </section>
+          </div>
 
           <DialogFooter>
-            <span class="mr-auto text-xs text-muted-foreground">{{ t(`已选择 ${selectedCount} 项资源关系`, `${selectedCount} selections`) }}</span>
+            <div class="mr-auto flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              <span>{{ t('已选择', 'Selected') }} {{ selectedCount }}</span>
+              <Badge variant="outline">{{ t(`用户 ${selectedUsers.length}`, `Users ${selectedUsers.length}`) }}</Badge>
+              <Badge variant="outline">{{ t(`上游 ${selectedUpstreams.length}`, `Upstreams ${selectedUpstreams.length}`) }}</Badge>
+              <Badge variant="outline">{{ t(`认证文件 ${selectedAuthFiles.length}`, `Auth files ${selectedAuthFiles.length}`) }}</Badge>
+            </div>
             <Button type="button" variant="outline" :disabled="saving" @click="editorOpen = false">{{ t('取消', 'Cancel') }}</Button>
             <Button type="submit" :disabled="saving || !formName.trim()">
               <Spinner v-if="saving" data-icon="inline-start" />

@@ -56,7 +56,7 @@ func TestProxyCatalogDiscoveryAndOverrides(t *testing.T) {
 			}
 			io.WriteString(w, `{"status":"ok"}`)
 		case "/v0/management/auth-files/download":
-			io.WriteString(w, `{"type":"codex","proxy_url":"https://detail.example"}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "codex", "name": "a.json", "proxy_url": authProxy})
 		case "/v8/management/oauth/auth-url":
 			var body map[string]string
 			if r.Method != "POST" || strings.Contains(r.URL.RawQuery, "proxy") || json.NewDecoder(r.Body).Decode(&body) != nil || body["proxy_url"] != proxy || r.URL.Query().Get("provider") != "codex" {
@@ -123,10 +123,10 @@ func TestProxyCatalogDiscoveryAndOverrides(t *testing.T) {
 		}
 	}
 	requestJSON(t, h, "GET", "/api/proxies", nil, cookies, &list)
-	if len(list.Items) != 5 || list.Items[4].Name != "Main" {
-		t.Fatalf("catalog has %d entries, want 5 with original name", len(list.Items))
+	if len(list.Items) != 4 || list.Items[3].Name != "Main" {
+		t.Fatalf("catalog has %d entries, want 4 with original name", len(list.Items))
 	}
-	if list.Items[4].CreatedAt == "" {
+	if list.Items[3].CreatedAt == "" {
 		t.Fatal("manual proxy has no creation time")
 	}
 	foundAccountAssociation := false
@@ -142,11 +142,11 @@ func TestProxyCatalogDiscoveryAndOverrides(t *testing.T) {
 	if !foundAccountAssociation || !foundUpstreamAssociation {
 		t.Fatalf("discovered proxy is missing accounts/upstream associations: %+v", list.Items)
 	}
-	path := fmt.Sprintf("/api/proxies/%d", list.Items[4].ID)
+	path := fmt.Sprintf("/api/proxies/%d", list.Items[3].ID)
 	requestJSON(t, h, "PUT", path, map[string]string{"name": "Edited", "url": "http://edited.example"}, cookies, nil)
 	requestJSON(t, h, "DELETE", path, nil, cookies, nil)
 	requestJSON(t, h, "GET", "/api/proxies", nil, cookies, &list)
-	if len(list.Items) != 4 {
+	if len(list.Items) != 3 {
 		t.Fatal("delete did not remove entry")
 	}
 }
@@ -167,8 +167,9 @@ func TestProxyEditAndDeleteSynchronizeGlobalUpstreamsAndCredentials(t *testing.T
 		}},
 	}
 	files := map[string]map[string]any{
-		"old.json":   {"name": "old.json", "provider": "codex", "proxy_url": oldProxy},
-		"other.json": {"name": "other.json", "provider": "codex", "proxy_url": otherProxy},
+		"old.json":      {"name": "old.json", "provider": "codex", "proxy_url": oldProxy},
+		"implicit.json": {"name": "implicit.json", "provider": "codex"},
+		"other.json":    {"name": "other.json", "provider": "codex", "proxy_url": otherProxy},
 	}
 	globalProxy := oldProxy
 	patches := []map[string]any{}
@@ -224,9 +225,19 @@ func TestProxyEditAndDeleteSynchronizeGlobalUpstreamsAndCredentials(t *testing.T
 			}
 			sort.Strings(names)
 			for _, name := range names {
-				list = append(list, files[name])
+				// Core's credential list intentionally omits proxy_url; only the raw
+				// download endpoint exposes it to management clients.
+				list = append(list, map[string]any{"name": name, "provider": "codex"})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"files": list})
+		case "/v0/management/auth-files/download":
+			name := r.URL.Query().Get("name")
+			file := files[name]
+			if file == nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(file)
 		case "/v0/management/auth-files/fields":
 			var payload map[string]any
 			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&payload) != nil {
@@ -287,7 +298,7 @@ func TestProxyEditAndDeleteSynchronizeGlobalUpstreamsAndCredentials(t *testing.T
 	foundNew := false
 	for _, item := range associations.Items {
 		if item.URL == newProxy {
-			foundNew = len(item.Accounts) == 1 && len(item.Upstreams) == 1
+			foundNew = len(item.Accounts) == 2 && len(item.Upstreams) == 1
 		}
 	}
 	if !foundNew {

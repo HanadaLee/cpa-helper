@@ -3097,6 +3097,7 @@ func (a *App) getKeeperOAuthStatus(w http.ResponseWriter, r *http.Request) error
 		return validationError("查询 OAuth 状态失败：响应缺少 status")
 	}
 	if response.Status == "ok" {
+		a.invalidateProxyCredentialCache()
 		if syncErr := a.completeResourceGroupOAuthPending(r.Context(), state, response.AuthID); syncErr != nil {
 			response.GroupSyncError = syncErr.Error()
 		}
@@ -3335,6 +3336,9 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 		} else if meta.LastError != "" {
 			groupSyncError = meta.LastError
 		}
+	}
+	if len(uploaded) > 0 {
+		a.invalidateProxyCredentialCache()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":           "ok",
@@ -3865,6 +3869,7 @@ func (a *App) setKeeperRemoteDisabled(ctx context.Context, cfg AppConfig, name s
 
 func (a *App) updateKeeperRemoteAuthFileFields(ctx context.Context, cfg AppConfig, name string, fields map[string]any) error {
 	payload := map[string]any{"name": name}
+	proxyChanged := false
 	for key, value := range fields {
 		switch key {
 		case "prefix", "proxy_url", "note":
@@ -3873,6 +3878,9 @@ func (a *App) updateKeeperRemoteAuthFileFields(ctx context.Context, cfg AppConfi
 				return validationError(fmt.Sprintf("认证文件字段 %s 必须是字符串", key))
 			}
 			payload[key] = text
+			if key == "proxy_url" {
+				proxyChanged = true
+			}
 		case "priority", "weight", "request_retry":
 			if value == nil && (key == "weight" || key == "request_retry") {
 				payload[key] = nil
@@ -3916,6 +3924,9 @@ func (a *App) updateKeeperRemoteAuthFileFields(ctx context.Context, cfg AppConfi
 	_, _, err := a.keeperRequest(ctx, cfg, http.MethodPatch, "/v0/management/auth-files/fields", nil, payload, time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second)
 	if err == nil {
 		a.rememberProxies(ctx, payload)
+		if proxyChanged {
+			a.invalidateProxyCredentialCache()
+		}
 	}
 	return err
 }

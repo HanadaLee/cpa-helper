@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,63 @@ import (
 	"testing"
 	"time"
 )
+
+func TestKeeperPreserveAuthFileUploadNote(t *testing.T) {
+	const oldNote = "原备注"
+	const largeNumber = "9007199254740993"
+	lookupErr := errors.New("lookup failed")
+	for _, tc := range []struct {
+		name, content, previous, wantNote string
+		lookup, fail                      bool
+	}{
+		{name: "missing", content: `{"number":9007199254740993}`, previous: oldNote, wantNote: oldNote, lookup: true},
+		{name: "empty", content: `{"note":""}`, previous: oldNote, wantNote: oldNote, lookup: true},
+		{name: "whitespace", content: `{"note":" \n "}`, previous: oldNote, wantNote: oldNote, lookup: true},
+		{name: "null", content: `{"note":null}`, previous: oldNote, wantNote: oldNote, lookup: true},
+		{name: "explicit note", content: `{"note":"新备注"}`, previous: oldNote, wantNote: "新备注"},
+		{name: "new file", content: `{"type":"codex"}`, lookup: true},
+		{name: "lookup fails", content: `{"type":"codex"}`, lookup: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			content, note, err := keeperPreserveAuthFileUploadNote(keeperAuthFileUploadCandidate{Name: "cred.json", Content: []byte(tc.content)}, func(name string) (string, error) {
+				called = true
+				if name != "cred.json" {
+					t.Fatalf("lookup name = %q", name)
+				}
+				if tc.fail {
+					return "", lookupErr
+				}
+				return tc.previous, nil
+			})
+			if called != tc.lookup || note != tc.wantNote {
+				t.Fatalf("lookup = %t, note = %q", called, note)
+			}
+			if tc.fail {
+				if !errors.Is(err, lookupErr) || content != nil {
+					t.Fatalf("expected upload to fail before writing; err = %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.lookup || tc.previous == "" {
+				if string(content) != tc.content {
+					t.Fatal("unmodified credential should be forwarded as-is")
+				}
+				return
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(content, &fields); err != nil || string(fields["note"]) != `"`+oldNote+`"` {
+				t.Fatalf("note not preserved in replacement: %v", err)
+			}
+			if tc.name == "missing" && string(fields["number"]) != largeNumber {
+				t.Fatal("rewriting the note lost precision in another field")
+			}
+		})
+	}
+}
 
 func TestKeeperUsageTimeoutDefaultIsThirtyButExistingValueIsPreserved(t *testing.T) {
 	cfg, err := defaultConfig()

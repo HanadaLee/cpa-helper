@@ -3173,6 +3173,25 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 	}
 	uploaded := make([]string, 0, len(fileHeaders))
 	failed := make([]keeperAuthFileUploadFailure, 0)
+	remoteFiles := sync.OnceValues(func() (map[string]map[string]any, error) {
+		files, err := a.listKeeperRemoteAuthFiles(r.Context(), cfg)
+		if err != nil {
+			return nil, err
+		}
+		return keeperRemoteAuthFilesByName(files), nil
+	})
+	uploadedNotes := make(map[string]string)
+	previousNote := func(name string) (string, error) {
+		if note, ok := uploadedNotes[name]; ok {
+			return note, nil
+		}
+		files, err := remoteFiles()
+		if err != nil {
+			return "", validationError("无法读取原备注，已取消覆盖上传")
+		}
+		note, _ := files[name]["note"].(string)
+		return note, nil
+	}
 	for _, header := range fileHeaders {
 		name := strings.TrimSpace(header.Filename)
 		if name == "" || strings.ContainsAny(name, `/\\`) {
@@ -3209,10 +3228,16 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 				failed = append(failed, keeperAuthFileUploadFailure{Name: candidate.Name, Error: "转换后的认证文件大小不能超过 10 MB"})
 				continue
 			}
-			if err := a.uploadKeeperRemoteAuthFile(r.Context(), cfg, candidate.Name, candidate.Content); err != nil {
+			content, note, err := keeperPreserveAuthFileUploadNote(candidate, previousNote)
+			if err != nil {
 				failed = append(failed, keeperAuthFileUploadFailure{Name: candidate.Name, Error: err.Error()})
 				continue
 			}
+			if err := a.uploadKeeperRemoteAuthFile(r.Context(), cfg, candidate.Name, content); err != nil {
+				failed = append(failed, keeperAuthFileUploadFailure{Name: candidate.Name, Error: err.Error()})
+				continue
+			}
+			uploadedNotes[candidate.Name] = note
 			uploaded = append(uploaded, candidate.Name)
 		}
 	}
@@ -3223,6 +3248,39 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 		"failed":   failed,
 	})
 	return nil
+}
+
+func keeperPreserveAuthFileUploadNote(candidate keeperAuthFileUploadCandidate, previousNote func(string) (string, error)) ([]byte, string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(candidate.Content, &fields); err != nil || fields == nil {
+		// Leave credential validation to Core as usual.
+		return candidate.Content, "", nil
+	}
+	var note string
+	if raw, ok := fields["note"]; ok && json.Unmarshal(raw, &note) != nil {
+		return candidate.Content, "", nil
+	}
+	if strings.TrimSpace(note) != "" {
+		return candidate.Content, note, nil
+	}
+	note, err := previousNote(candidate.Name)
+	if err != nil {
+		return nil, "", err
+	}
+	if strings.TrimSpace(note) == "" {
+		return candidate.Content, "", nil
+	}
+	// Include the note in the same upload, so Core never receives the replacement
+	// without it and no follow-up metadata write is necessary.
+	fields["note"], _ = json.Marshal(note)
+	content, err := json.Marshal(fields)
+	if err != nil {
+		return nil, "", validationError("无法回填认证文件备注")
+	}
+	if len(content) > keeperMaxAuthFileSize {
+		return nil, "", validationError("回填备注后的认证文件大小不能超过 10 MB")
+	}
+	return content, note, nil
 }
 
 func keeperAuthFileUploadCandidates(name string, content []byte, now time.Time) ([]keeperAuthFileUploadCandidate, []keeperAuthFileUploadFailure) {

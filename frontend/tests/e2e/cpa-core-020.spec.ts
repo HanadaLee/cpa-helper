@@ -38,6 +38,30 @@ async function openActions(page: Page) {
   await page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true }).click()
 }
 
+test('credential actions open file management and submit priority directly from the list', async ({ page }) => {
+  await mockCore(page)
+  await page.route('**/api/codex-keeper/auth-files/fixture.json', route => route.fulfill({ json: { json: { type: 'codex', note: '原备注' } } }))
+  await page.route('**/api/codex-keeper/accounts/fixture.json/priority', route => route.fulfill({ json: { ok: true } }))
+  await page.goto('/admin/credential-mgmt')
+
+  await openActions(page)
+  await page.getByRole('menuitem', { name: '认证文件管理', exact: true }).click()
+  const fileDialog = page.getByRole('dialog', { name: '认证文件管理 - fixture.json', exact: true })
+  await expect(fileDialog.locator('textarea:not([readonly])').last()).toHaveValue('原备注')
+  await expect(fileDialog.locator('textarea').last()).toHaveAttribute('readonly', '')
+  await expect(fileDialog.locator('textarea').last()).toHaveValue(/"name": "fixture.json"/)
+  await fileDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+  await openActions(page)
+  await page.getByRole('menuitem', { name: '修改优先级', exact: true }).click()
+  const priorityDialog = page.getByRole('dialog', { name: '修改优先级', exact: true })
+  await priorityDialog.getByRole('spinbutton').fill('-4')
+  const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/accounts/fixture.json/priority'))
+  await priorityDialog.getByRole('button', { name: '确认', exact: true }).click()
+  expect((await patch).postDataJSON()).toEqual({ priority: -4 })
+  await expect(priorityDialog).toBeHidden()
+})
+
 test('quota catch-up shows its latest snapshot time without blocking credential actions', async ({ page }) => {
   await mockCore(page, { pending: true, updated_at: '2026-12-11T11:40:28+08:00' })
   await page.goto('/admin/credential-mgmt')

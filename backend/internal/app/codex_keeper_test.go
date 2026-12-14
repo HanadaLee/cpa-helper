@@ -902,8 +902,15 @@ func TestKeeperAuthFileManagementUsesMultipartAndSupportsInvalidPreview(t *testi
 	if len(uploadedNames) != 4 || uploadedNames[0] != "valid.json" || uploadedNames[1] != "second.json" || uploadedNames[2] != "codex-first@example.com.json" || uploadedNames[3] != "codex-second@example.com.json" {
 		t.Fatalf("upstream uploaded names = %#v", uploadedNames)
 	}
-	if len(uploadedContents) != 4 || uploadedContents[0] != `{"type":"codex","access_token":"secret"}` || uploadedContents[1] != `{"type":"codex","access_token":"second-secret"}` {
+	if len(uploadedContents) != 4 || uploadedContents[1] != `{"type":"codex","access_token":"second-secret"}` {
 		t.Fatalf("upstream uploaded contents = %#v", uploadedContents)
+	}
+	var replacement map[string]any
+	if err := json.Unmarshal([]byte(uploadedContents[0]), &replacement); err != nil {
+		t.Fatalf("decode replacement: %v", err)
+	}
+	if replacement["note"] != remoteNote || replacement["access_token"] != "secret" || replacement["type"] != "codex" {
+		t.Fatalf("replacement did not preserve the existing note and new credential fields")
 	}
 	firstConverted := map[string]any{}
 	if err := json.Unmarshal([]byte(uploadedContents[2]), &firstConverted); err != nil {

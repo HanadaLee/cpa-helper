@@ -72,6 +72,7 @@ import {
   Copy,
   Eye,
   ExternalLink,
+  FileCog,
   Gauge,
   KeyRound,
   LogIn,
@@ -82,6 +83,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Users,
@@ -3026,6 +3028,14 @@ onBeforeUnmount(() => {
                       <DropdownMenuContent align="end" :side-offset="4" class="w-40">
                         <DropdownMenuGroup>
                           <DropdownMenuItem @select="openDetail(row)"><Eye /><span>{{ t('详情', 'Details') }}</span></DropdownMenuItem>
+                          <DropdownMenuItem v-if="isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openAuthFileEditor(row)">
+                            <FileCog data-icon="inline-start" />
+                            <span>{{ t('认证文件管理', 'Auth File Management') }}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem v-if="isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openPriorityDialog(row)">
+                            <SlidersHorizontal data-icon="inline-start" />
+                            <span>{{ t('修改优先级', 'Change Priority') }}</span>
+                          </DropdownMenuItem>
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator v-if="isCredentialMutable(row)" />
                         <DropdownMenuGroup v-if="isCredentialMutable(row)">
@@ -3479,14 +3489,6 @@ onBeforeUnmount(() => {
             </Alert>
             <FieldGroup>
               <Field class="auth-file-editor-json-block">
-                <FieldLabel>{{ t('认证文件信息（info）', 'Auth file info (info)') }}</FieldLabel>
-                <Textarea
-                  readonly
-                  :model-value="authFileEditor.fileInfoText"
-                  rows="6"
-                />
-              </Field>
-              <Field class="auth-file-editor-json-block">
                 <FieldLabel>
                   {{ authFileEditor.json
                     ? t('认证文件 JSON（预览）', 'Auth file JSON (preview)')
@@ -3579,6 +3581,14 @@ onBeforeUnmount(() => {
                   />
                 </Field>
               </div>
+              <Field class="auth-file-editor-json-block">
+                <FieldLabel>{{ t('认证文件信息（info）', 'Auth file info (info)') }}</FieldLabel>
+                <Textarea
+                  readonly
+                  :model-value="authFileEditor.fileInfoText"
+                  rows="6"
+                />
+              </Field>
             </FieldGroup>
           </template>
         </div>

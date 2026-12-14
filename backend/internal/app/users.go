@@ -25,6 +25,7 @@ type userPayload struct {
 	Password *string `json:"password"`
 	IsAdmin  bool    `json:"is_admin"`
 	Nickname string  `json:"nickname"`
+	GroupIDs *[]int  `json:"group_ids"`
 }
 
 type userAPIKeyBindPayload struct {
@@ -135,6 +136,7 @@ type UserSummaryResponse struct {
 	Providers             []string                `json:"providers"`
 	Models                []string                `json:"models"`
 	Quota                 UserQuotaStatusResponse `json:"quota"`
+	Groups                []resourceGroupRef      `json:"groups"`
 }
 
 func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) error {
@@ -365,6 +367,10 @@ func (a *App) listUsers(ctx context.Context) ([]UserSummaryResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	groups, err := a.listUserResourceGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
 	keysByUser := map[int][]UserApiKeySummary{}
 	for _, key := range keys {
 		if key.UserID != nil {
@@ -377,7 +383,7 @@ func (a *App) listUsers(ctx context.Context) ([]UserSummaryResponse, error) {
 		if err != nil {
 			return nil, err
 		}
-		responses = append(responses, userSummaryResponse(user, keysByUser[user.ID], usage[user.Username], quota))
+		responses = append(responses, userSummaryResponse(user, keysByUser[user.ID], usage[user.Username], quota, groups[user.ID]))
 	}
 	sort.Slice(responses, func(i, j int) bool { return responses[i].ID < responses[j].ID })
 	return responses, nil
@@ -397,6 +403,11 @@ func (a *App) createUser(ctx context.Context, payload userPayload) (UserSummaryR
 	}
 	if err := a.ensureUsernameAvailable(ctx, username, nil); err != nil {
 		return UserSummaryResponse{}, err
+	}
+	if payload.GroupIDs != nil {
+		if _, err := a.validateResourceGroupIDs(ctx, *payload.GroupIDs); err != nil {
+			return UserSummaryResponse{}, err
+		}
 	}
 	salt, err := createSalt()
 	if err != nil {
@@ -429,7 +440,17 @@ func (a *App) createUser(ctx context.Context, payload userPayload) (UserSummaryR
 	if err != nil {
 		return UserSummaryResponse{}, err
 	}
-	return userSummaryResponse(user, nil, emptyUserUsageSummary(), quotaStatusFromUser(user)), nil
+	if payload.GroupIDs != nil && len(*payload.GroupIDs) > 0 {
+		if err := a.replaceUserResourceGroups(ctx, int(id), *payload.GroupIDs); err != nil {
+			return UserSummaryResponse{}, err
+		}
+		a.notifyResourceGroupsChanged(ctx)
+	}
+	groups, err := a.listUserResourceGroups(ctx)
+	if err != nil {
+		return UserSummaryResponse{}, err
+	}
+	return userSummaryResponse(user, nil, emptyUserUsageSummary(), quotaStatusFromUser(user), groups[user.ID]), nil
 }
 
 func (a *App) updateUser(ctx context.Context, id int, payload userPayload) (UserSummaryResponse, error) {
@@ -452,6 +473,11 @@ func (a *App) updateUser(ctx context.Context, id int, payload userPayload) (User
 	if nickname == "" {
 		return UserSummaryResponse{}, validationError("昵称不能为空")
 	}
+	if payload.GroupIDs != nil {
+		if _, err := a.validateResourceGroupIDs(ctx, *payload.GroupIDs); err != nil {
+			return UserSummaryResponse{}, err
+		}
+	}
 	if payload.Password != nil && strings.TrimSpace(*payload.Password) != "" {
 		salt, err := createSalt()
 		if err != nil {
@@ -466,6 +492,12 @@ func (a *App) updateUser(ctx context.Context, id int, payload userPayload) (User
 		if err != nil {
 			return UserSummaryResponse{}, err
 		}
+	}
+	if payload.GroupIDs != nil {
+		if err := a.replaceUserResourceGroups(ctx, id, *payload.GroupIDs); err != nil {
+			return UserSummaryResponse{}, err
+		}
+		a.notifyResourceGroupsChanged(ctx)
 	}
 	a.invalidateUsageUsers()
 	users, err := a.listUsers(ctx)
@@ -596,6 +628,7 @@ func (a *App) bindUserAPIKey(ctx context.Context, userID int, payload userAPIKey
 	if err := a.upsertUserAPIKey(ctx, user.ID, apiKeyHash, *apiKey, description); err != nil {
 		return UserApiKeySummary{}, err
 	}
+	a.notifyResourceGroupsChanged(ctx)
 	return a.keySummaryByHash(ctx, apiKeyHash, nil)
 }
 
@@ -611,6 +644,7 @@ func (a *App) unbindUserAPIKey(ctx context.Context, userID int, apiKeyHash strin
 	if affected == 0 {
 		return notFoundError("API KEY 绑定不存在")
 	}
+	a.notifyResourceGroupsChanged(ctx)
 	return nil
 }
 
@@ -658,6 +692,7 @@ func (a *App) createGeneratedAPIKeyForUser(ctx context.Context, userID int, user
 	if err != nil {
 		return UserApiKeySummary{}, err
 	}
+	a.notifyResourceGroupsChanged(ctx)
 	summary.UserName = &username
 	return summary, nil
 }
@@ -733,6 +768,7 @@ func (a *App) setCurrentUserAPIKeyDisabled(ctx context.Context, user *AuthUser, 
 		}
 		return UserApiKeySummary{}, notFoundError("API KEY 不存在")
 	}
+	a.notifyResourceGroupsChanged(ctx)
 
 	return a.keySummaryByHash(ctx, apiKeyHash, nil)
 }
@@ -746,7 +782,11 @@ func (a *App) deleteCurrentUserAPIKey(ctx context.Context, user *AuthUser, apiKe
 	if affected == 0 {
 		return notFoundError("API KEY 不存在")
 	}
-	return a.removeRemoteAPIKeyHash(ctx, apiKeyHash)
+	if err := a.removeRemoteAPIKeyHash(ctx, apiKeyHash); err != nil {
+		return err
+	}
+	a.notifyResourceGroupsChanged(ctx)
+	return nil
 }
 
 func (a *App) upsertUserAPIKey(ctx context.Context, userID int, apiKeyHash, apiKey, description string) error {
@@ -1121,9 +1161,12 @@ func displayUserName(user UserRecord) string {
 	return "未知用户"
 }
 
-func userSummaryResponse(user UserRecord, keys []UserApiKeySummary, usage userUsageSummary, quota UserQuotaStatusResponse) UserSummaryResponse {
+func userSummaryResponse(user UserRecord, keys []UserApiKeySummary, usage userUsageSummary, quota UserQuotaStatusResponse, groups []resourceGroupRef) UserSummaryResponse {
 	if usage.Providers == nil {
 		usage = emptyUserUsageSummary()
+	}
+	if groups == nil {
+		groups = []resourceGroupRef{}
 	}
 	return UserSummaryResponse{
 		ID:                    user.ID,
@@ -1157,5 +1200,6 @@ func userSummaryResponse(user UserRecord, keys []UserApiKeySummary, usage userUs
 		Providers:             usage.Providers,
 		Models:                usage.Models,
 		Quota:                 quota,
+		Groups:                groups,
 	}
 }

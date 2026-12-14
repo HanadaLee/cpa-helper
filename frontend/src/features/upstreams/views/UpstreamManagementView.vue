@@ -100,6 +100,7 @@ import {
   type UpstreamItem,
   type UpstreamSection,
 } from '@/features/upstreams/api/upstreamApi'
+import { listResourceGroups } from '@/features/groups/api/groupsApi'
 import { useI18n } from '@/shared/i18n'
 import { formatDateTime } from '@/shared/utils/format'
 
@@ -192,6 +193,7 @@ const sections = reactive<Record<UpstreamSection, UpstreamItem[]>>({
   'vertex-api-key': [],
   'openai-compatibility': [],
 })
+const groupNamesByCredential = ref<Record<string, string[]>>({})
 const form = reactive<UpstreamForm>(emptyForm())
 
 const sectionDefinitions = computed<SectionDefinition[]>(() => [
@@ -394,6 +396,35 @@ async function loadUpstreams(showSuccess = false) {
   } finally {
     isLoading.value = false
   }
+}
+
+async function loadGroupMemberships() {
+  try {
+    const response = await listResourceGroups()
+    const next: Record<string, string[]> = {}
+    for (const group of Array.isArray(response.items) ? response.items : []) {
+      for (const upstream of group.upstreams ?? []) {
+        const credentialID = upstream.credential_id || upstream.key
+        if (!credentialID) continue
+        next[credentialID] = [...(next[credentialID] ?? []), group.name]
+      }
+    }
+    groupNamesByCredential.value = next
+  } catch {
+    groupNamesByCredential.value = {}
+  }
+}
+
+function upstreamGroupNames(section: UpstreamSection, item: UpstreamItem): string[] {
+  if (section === 'openai-compatibility') {
+    const names = new Set<string>()
+    for (const entry of readObjectArray(item, 'api-key-entries')) {
+      const credentialID = readString(entry, 'credential-id').toLowerCase()
+      for (const name of groupNamesByCredential.value[credentialID] ?? []) names.add(name)
+    }
+    return [...names]
+  }
+  return groupNamesByCredential.value[readString(item, 'credential-id').toLowerCase()] ?? []
 }
 
 function formFromItem(item: UpstreamItem): UpstreamForm {
@@ -806,6 +837,7 @@ function formatUpdatedAt(): string {
 }
 
 void loadUpstreams()
+void loadGroupMemberships()
 </script>
 
 <template>
@@ -967,6 +999,9 @@ void loadUpstreams()
                         {{ upstreamTitle(activeSection, row.item, row.index) }}
                       </strong>
                       <code>{{ maskSecret(primaryAPIKey(activeSection, row.item)) }}</code>
+                      <div v-if="upstreamGroupNames(activeSection, row.item).length" class="flex flex-wrap gap-1">
+                        <Badge v-for="groupName in upstreamGroupNames(activeSection, row.item)" :key="groupName" variant="outline">{{ groupName }}</Badge>
+                      </div>
                     </div>
                   </TableCell>
                   <TableCell>

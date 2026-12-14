@@ -81,6 +81,7 @@ type App struct {
 	remoteAPIKeysMu           sync.Mutex
 	quotaMaintenanceCancel    context.CancelFunc
 	quotaMaintenanceDone      chan struct{}
+	resourceGroupMu           sync.Mutex
 }
 
 type AppError struct {
@@ -334,7 +335,13 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/card-shops/tags", a.wrap(a.handleCardShopTags))
 	mux.HandleFunc("/api/card-shops", a.wrap(a.handleCardShops))
 	mux.HandleFunc("/api/proxies", a.wrap(a.handleProxies))
+	mux.HandleFunc("/api/proxies/test", a.wrap(a.handleProxies))
 	mux.HandleFunc("/api/proxies/{id}", a.wrap(a.handleProxies))
+	mux.HandleFunc("/api/proxies/{id}/test", a.wrap(a.handleProxies))
+	mux.HandleFunc("/api/groups", a.wrap(a.handleResourceGroups))
+	mux.HandleFunc("/api/groups/resources", a.wrap(a.handleResourceGroups))
+	mux.HandleFunc("/api/groups/sync", a.wrap(a.handleResourceGroups))
+	mux.HandleFunc("/api/groups/{id}", a.wrap(a.handleResourceGroups))
 	mux.HandleFunc("/api/upstreams", a.wrap(a.handleUpstreams))
 	mux.HandleFunc("/api/upstreams/", a.wrap(a.handleUpstreams))
 	mux.HandleFunc("/api/codex-keeper/", a.wrap(a.handleCodexKeeper))

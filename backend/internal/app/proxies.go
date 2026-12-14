@@ -2,18 +2,37 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
-type proxyServer struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	URL  string `json:"url"`
+type proxyAssociatedResource struct {
+	Name   string `json:"name"`
+	Detail string `json:"detail"`
 }
+
+type proxyServer struct {
+	ID        int64                     `json:"id"`
+	Name      string                    `json:"name"`
+	URL       string                    `json:"url"`
+	CreatedAt string                    `json:"created_at"`
+	Accounts  []proxyAssociatedResource `json:"accounts"`
+	Upstreams []proxyAssociatedResource `json:"upstreams"`
+}
+
+var proxyLatencyTargetURL = "https://www.gstatic.com/generate_204"
+
+const proxyLatencyTimeout = 10 * time.Second
 
 func validProxyServer(raw string) bool {
 	u, err := url.Parse(raw)
@@ -41,28 +60,72 @@ func (a *App) handleProxies(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/api/proxies/test" {
+		if err := requireMethod(r, http.MethodPost); err != nil {
+			return err
+		}
+		var payload struct {
+			URL string `json:"url"`
+		}
+		if err := decodeJSON(r, &payload); err != nil {
+			return validationError("代理参数无效")
+		}
+		latency, err := testProxyLatency(ctx, strings.TrimSpace(payload.URL))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"latency_ms": latency, "target": proxyLatencyTargetURL})
+		return nil
+	}
 	rawID := r.PathValue("id")
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if rawID != "" && (err != nil || id < 1) {
 		return validationError("代理编号无效")
 	}
 	var item proxyServer
+	oldURL := ""
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/test") && id > 0:
+		if err := requireMethod(r, http.MethodPost); err != nil {
+			return err
+		}
+		var rawURL string
+		if err := a.db.QueryRowContext(ctx, `SELECT url FROM proxy_servers WHERE id = ?`, id).Scan(&rawURL); err != nil {
+			return notFoundError("代理不存在")
+		}
+		latency, err := testProxyLatency(ctx, rawURL)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"latency_ms": latency, "target": proxyLatencyTargetURL})
+		return nil
 	case r.Method == http.MethodGet && rawID == "":
-		rows, err := a.db.QueryContext(ctx, `SELECT id,name,url FROM proxy_servers ORDER BY id DESC`)
+		rows, err := a.db.QueryContext(ctx, `SELECT id,name,url,created_at FROM proxy_servers ORDER BY id DESC`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		items := []proxyServer{}
 		for rows.Next() {
-			if err := rows.Scan(&item.ID, &item.Name, &item.URL); err != nil {
+			if err := rows.Scan(&item.ID, &item.Name, &item.URL, &item.CreatedAt); err != nil {
 				return err
 			}
+			item.Accounts = []proxyAssociatedResource{}
+			item.Upstreams = []proxyAssociatedResource{}
 			items = append(items, item)
 		}
 		if err := rows.Err(); err != nil {
 			return err
+		}
+		accounts, upstreams := a.collectProxyAssociations(ctx)
+		for index := range items {
+			url := strings.TrimSpace(items[index].URL)
+			if values := accounts[url]; len(values) > 0 {
+				items[index].Accounts = values
+			}
+			if values := upstreams[url]; len(values) > 0 {
+				items[index].Upstreams = values
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 		return nil
@@ -78,15 +141,55 @@ func (a *App) handleProxies(w http.ResponseWriter, r *http.Request) error {
 		if len([]rune(item.Name)) > 128 {
 			return validationError("代理名称过长")
 		}
+		if r.Method == http.MethodPut {
+			if err := a.db.QueryRowContext(ctx, `SELECT url FROM proxy_servers WHERE id = ?`, id).Scan(&oldURL); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return notFoundError("代理不存在")
+				}
+				return err
+			}
+			if oldURL != item.URL {
+				var conflictID int64
+				err := a.db.QueryRowContext(ctx, `SELECT id FROM proxy_servers WHERE url = ? AND id <> ?`, item.URL, id).Scan(&conflictID)
+				if err == nil {
+					return conflictError("该代理地址已存在")
+				}
+				if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+		}
 	case r.Method == http.MethodDelete && id > 0:
+		if err := a.db.QueryRowContext(ctx, `SELECT url FROM proxy_servers WHERE id = ?`, id).Scan(&oldURL); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return notFoundError("代理不存在")
+			}
+			return err
+		}
 	default:
 		return methodNotAllowed()
 	}
-	query := `INSERT INTO proxy_servers(name,url) VALUES (?,?)`
-	args := []any{item.Name, item.URL}
+	if r.Method == http.MethodPut || r.Method == http.MethodDelete {
+		nextURL := item.URL
+		if r.Method == http.MethodDelete {
+			nextURL = ""
+		}
+		if oldURL != "" && oldURL != nextURL {
+			cfg, err := a.loadConfig(ctx)
+			if err != nil {
+				return err
+			}
+			if err := a.rewriteProxyReferences(ctx, cfg, oldURL, nextURL); err != nil {
+				return err
+			}
+		}
+	}
+	now := dbTime(time.Now())
+	query := `INSERT INTO proxy_servers(name,url,created_at) VALUES (?,?,?)`
+	args := []any{item.Name, item.URL, now}
 	if r.Method == http.MethodPut {
 		query = `UPDATE proxy_servers SET name=?,url=? WHERE id=?`
-		args = append(args, id)
+		args = []any{item.Name, item.URL, id}
 	}
 	if r.Method == http.MethodDelete {
 		query = `DELETE FROM proxy_servers WHERE id=?`
@@ -151,13 +254,245 @@ func (a *App) rememberProxies(ctx context.Context, sources ...any) {
 	for len(args) > 0 {
 		batch := args[:min(200, len(args))]
 		args = args[len(batch):]
+		now := dbTime(time.Now())
+		batchArgs := append(append([]any(nil), batch...), now)
 		query := `WITH discovered(url) AS (VALUES ` + strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",") + `)
-            INSERT INTO proxy_servers(url) SELECT url FROM discovered
+            INSERT INTO proxy_servers(url, created_at) SELECT url, ? FROM discovered
             WHERE NOT EXISTS (SELECT 1 FROM proxy_servers p WHERE p.url=discovered.url)
             ON CONFLICT(url) DO NOTHING`
-		if _, err := a.db.ExecContext(ctx, query, batch...); err != nil {
+		if _, err := a.db.ExecContext(ctx, query, batchArgs...); err != nil {
 			log.Print("proxy discovery failed; catalog may be incomplete")
 			return
 		}
 	}
+}
+
+func (a *App) collectProxyAssociations(ctx context.Context) (map[string][]proxyAssociatedResource, map[string][]proxyAssociatedResource) {
+	accounts := map[string][]proxyAssociatedResource{}
+	upstreams := map[string][]proxyAssociatedResource{}
+	cfg, err := a.loadConfig(ctx)
+	if err != nil {
+		return accounts, upstreams
+	}
+	if groups, _, loadErr := a.loadResourceGroupUpstreamConfig(ctx, cfg); loadErr == nil {
+		if inventory, inventoryErr := inventoryResourceGroupsUpstreams(groups); inventoryErr == nil {
+			seen := map[string]bool{}
+			for _, entry := range inventory {
+				proxyURL := strings.TrimSpace(entry.proxyURL)
+				if proxyURL == "" {
+					continue
+				}
+				name := entry.GroupName
+				if name == "" {
+					name = entry.Section
+				}
+				detailParts := []string{entry.Section}
+				if entry.KeyHint != "" {
+					detailParts = append(detailParts, entry.KeyHint)
+				}
+				if entry.CredentialID != "" {
+					detailParts = append(detailParts, entry.CredentialID)
+				}
+				detail := strings.Join(detailParts, " · ")
+				key := proxyURL + "\x00" + name + "\x00" + detail
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				upstreams[proxyURL] = append(upstreams[proxyURL], proxyAssociatedResource{Name: name, Detail: detail})
+			}
+		}
+	}
+	if files, filesErr := a.listKeeperRemoteAuthFiles(ctx, cfg); filesErr == nil {
+		for name, file := range keeperRemoteAuthFilesByName(files) {
+			proxyURL := strings.TrimSpace(keeperString(firstKeeperValue(file["proxy_url"], file["proxy-url"])))
+			if proxyURL == "" {
+				continue
+			}
+			detailParts := []string{}
+			if provider := keeperCredentialProvider(file); provider != "" && provider != "unknown" {
+				detailParts = append(detailParts, provider)
+			}
+			if email := keeperString(file["email"]); email != "" {
+				detailParts = append(detailParts, email)
+			}
+			accounts[proxyURL] = append(accounts[proxyURL], proxyAssociatedResource{Name: name, Detail: strings.Join(detailParts, " · ")})
+		}
+	}
+	for key := range accounts {
+		sortProxyAssociations(accounts[key])
+	}
+	for key := range upstreams {
+		sortProxyAssociations(upstreams[key])
+	}
+	return accounts, upstreams
+}
+
+func sortProxyAssociations(items []proxyAssociatedResource) {
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Name == items[j].Name {
+			return items[i].Detail < items[j].Detail
+		}
+		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+	})
+}
+
+func testProxyLatency(ctx context.Context, rawURL string) (int64, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if !validProxyServer(rawURL) {
+		return 0, validationError("请填写有效的 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理地址")
+	}
+	proxyURL, err := url.Parse(rawURL)
+	if err != nil {
+		return 0, validationError("代理地址无效")
+	}
+	transport := &http.Transport{
+		Proxy:                 http.ProxyURL(proxyURL),
+		DialContext:           (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   8 * time.Second,
+		ResponseHeaderTimeout: 8 * time.Second,
+		ForceAttemptHTTP2:     true,
+		DisableKeepAlives:     true,
+	}
+	defer transport.CloseIdleConnections()
+	requestCtx, cancel := context.WithTimeout(ctx, proxyLatencyTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, proxyLatencyTargetURL, nil)
+	if err != nil {
+		return 0, validationError("无法创建代理测试请求")
+	}
+	client := &http.Client{Transport: transport, Timeout: proxyLatencyTimeout}
+	started := time.Now()
+	response, err := client.Do(request)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return 0, appError("proxy_test_failed", http.StatusBadGateway, "代理延迟测试超时")
+		}
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return 0, appError("proxy_test_failed", http.StatusBadGateway, "代理延迟测试超时")
+		}
+		return 0, appError("proxy_test_failed", http.StatusBadGateway, "代理连接失败，请检查代理地址、认证和网络")
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	_ = response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return 0, appError("proxy_test_failed", http.StatusBadGateway, "代理测试目标返回 HTTP "+strconv.Itoa(response.StatusCode))
+	}
+	return time.Since(started).Milliseconds(), nil
+}
+
+func (a *App) rewriteProxyReferences(ctx context.Context, cfg AppConfig, oldURL, newURL string) error {
+	if err := a.rewriteUpstreamProxyReferences(ctx, cfg, oldURL, newURL); err != nil {
+		return err
+	}
+	if err := a.rewriteGlobalProxyReference(ctx, cfg, oldURL, newURL); err != nil {
+		return err
+	}
+	return a.rewriteCredentialProxyReferences(ctx, cfg, oldURL, newURL)
+}
+
+func (a *App) rewriteUpstreamProxyReferences(ctx context.Context, cfg AppConfig, oldURL, newURL string) error {
+	for attempt := 0; attempt < 3; attempt++ {
+		groups, revision, err := a.loadResourceGroupUpstreamConfig(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		changed := false
+		for _, family := range groups {
+			for _, group := range family {
+				if strings.TrimSpace(keeperString(group["proxy-url"])) == oldURL {
+					group["proxy-url"] = newURL
+					changed = true
+				}
+				for _, key := range inventoryUpstreamKeys(group) {
+					if strings.TrimSpace(keeperString(key["proxy-url"])) == oldURL {
+						key["proxy-url"] = newURL
+						changed = true
+					}
+				}
+			}
+		}
+		if !changed {
+			return nil
+		}
+		if err := a.putResourceGroupUpstreamConfig(ctx, cfg, groups, revision); err != nil {
+			if errors.Is(err, errResourceGroupRevisionConflict) {
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return conflictError("CPA 上游配置正在被修改，请刷新后重试")
+}
+
+func (a *App) rewriteGlobalProxyReference(ctx context.Context, cfg AppConfig, oldURL, newURL string) error {
+	timeout := time.Duration(cfg.CodexKeeper.CPATimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	path := "/v8/management/config/requests/proxy-url"
+	for attempt := 0; attempt < 3; attempt++ {
+		response, payload, err := a.keeperRawRequest(ctx, cfg, http.MethodGet, path, nil, nil, "", timeout, cpaConfigMaxBytes)
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		revision := cpaConfigRevisionFromETag(response.Header.Get("ETag"))
+		if revision == "" {
+			return validationError("CPA V8 配置响应缺少有效版本，请检查 CPA Core 或反向代理配置")
+		}
+		var current string
+		if string(payload) != "null" {
+			if err := json.Unmarshal(payload, &current); err != nil {
+				return validationError("CPA 全局代理配置响应格式无效")
+			}
+		}
+		if strings.TrimSpace(current) != oldURL {
+			return nil
+		}
+		body, _ := json.Marshal(newURL)
+		response, _, err = a.keeperRawRequest(ctx, cfg, http.MethodPut, path, nil, body, "application/json", timeout, cpaConfigMaxBytes, http.Header{"If-Match": {revision}})
+		if response != nil && (response.StatusCode == http.StatusPreconditionFailed || response.StatusCode == http.StatusPreconditionRequired) {
+			continue
+		}
+		return err
+	}
+	return conflictError("CPA 配置正在被修改，请刷新后重试")
+}
+
+func (a *App) rewriteCredentialProxyReferences(ctx context.Context, cfg AppConfig, oldURL, newURL string) error {
+	files, err := a.listKeeperRemoteAuthFiles(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	grouped := keeperRemoteAuthFilesByName(files)
+	names := make([]string, 0, len(grouped))
+	for name := range grouped {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		file := grouped[name]
+		proxyURL := strings.TrimSpace(keeperString(firstKeeperValue(file["proxy_url"], file["proxy-url"])))
+		if proxyURL != oldURL {
+			continue
+		}
+		payload := map[string]any{"name": name, "proxy_url": newURL}
+		if _, _, err := a.keeperRequest(
+			ctx,
+			cfg,
+			http.MethodPatch,
+			"/v0/management/auth-files/fields",
+			nil,
+			payload,
+			time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }

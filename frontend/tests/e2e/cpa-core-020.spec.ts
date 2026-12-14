@@ -29,6 +29,7 @@ async function mockCore(page: Page, windowStatus?: { pending: boolean; updated_a
     }
     if (path === '/api/codex-keeper/oauth/status') return route.fulfill({ json: { status: 'wait' } })
     if (path === '/api/codex-keeper/oauth/session') return route.fulfill({ status: 204 })
+    if (path === '/api/groups') return route.fulfill({ json: { items: [{ id: 7, name: 'VIP', description: '', created_at: '', updated_at: '', user_ids: [], upstreams: [], auth_files: [] }], sync: { last_success_at: null, last_error: '', updated_at: null } } })
     return route.fulfill({ json: {} })
   })
   return { actions, oauthRequests }
@@ -48,15 +49,54 @@ test('proxy catalog changes only the global proxy in the current config revision
     return route.fulfill({ json: config })
   })
   await page.goto('/admin/proxies')
-  await page.getByRole('button', { name: '设为全局代理' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: '确认' }).click()
-  await expect(page.getByRole('button', { name: '取消全局代理' })).toBeVisible()
+  const globalSwitch = page.getByRole('switch').first()
+  await globalSwitch.click()
+  await expect(globalSwitch).toBeChecked()
   expect(config.content).toContain(`  proxy-url: ${url}`)
   expect(config.content).toContain('  request-retry: 3')
   expect(config.revision).toBe('original')
 })
 
-test('upload and OAuth allow selecting a saved proxy or entering a custom URL', async ({ page }) => {
+test('proxy catalog shows protocol, authentication, associations, creation time and latency test', async ({ page }) => {
+  await mockCore(page)
+  let testedPath = ''
+  await page.route('**/api/proxies', route => route.fulfill({
+    json: {
+      items: [{
+        id: 1, name: 'Tokyo', url: 'socks5://user:pass@127.0.0.1:1080',
+        created_at: '2026-12-15T00:00:00+08:00',
+        accounts: [{ name: 'fixture.json', detail: 'codex · fixture@example.invalid' }],
+        upstreams: [{ name: 'production', detail: 'codex-api-key · example' }],
+      }],
+    },
+  }))
+  await page.route('**/api/proxies/1/test', route => {
+    testedPath = new URL(route.request().url()).pathname
+    return route.fulfill({ json: { latency_ms: 123, target: 'https://www.gstatic.com/generate_204' } })
+  })
+  await page.route('**/api/settings/cpa-config', route => route.fulfill({
+    json: { content: 'requests:\n  proxy-url: ""\n', api_version: 8, revision: 'original' },
+  }))
+  await page.goto('/admin/proxies')
+  await expect(page.getByText('SOCKS5', { exact: true })).toBeVisible()
+  await expect(page.getByText('127.0.0.1:1080', { exact: true })).toBeVisible()
+  await expect(page.getByText('user · ••••••', { exact: true })).toBeVisible()
+  await expect(page.getByText('账号 1 · 上游 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('2026-12-15 00:00:00', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '测试 Tokyo 延迟' }).click()
+  await expect(page.getByText('123 ms', { exact: true })).toBeVisible()
+  expect(testedPath).toBe('/api/proxies/1/test')
+
+  await page.getByRole('button', { name: '新增代理' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('#proxy-name').fill('Local')
+  await dialog.locator('#proxy-host').fill('127.0.0.1')
+  await dialog.locator('#proxy-port').fill('1081')
+  await dialog.locator('#proxy-username').fill('alice')
+  await expect(dialog.getByText('socks5://alice@127.0.0.1:1081', { exact: true })).toBeVisible()
+})
+
+test('upload and OAuth select a saved proxy from the dropdown', async ({ page }) => {
   const { oauthRequests } = await mockCore(page)
   const url = 'socks5://proxy.example:1080'
   await page.route('**/api/proxies', route => route.fulfill({ json: { items: [{ id: 1, name: 'Tokyo', url }] } }))
@@ -66,23 +106,37 @@ test('upload and OAuth allow selecting a saved proxy or entering a custom URL', 
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: '选择代理' }).click()
   await page.getByRole('menuitem', { name: /Tokyo/ }).click()
-  await expect(dialog.locator('#upload-proxy')).toHaveValue(url)
+  await expect(dialog.locator('#upload-proxy')).toContainText(url)
   await dialog.locator('#upload-note').fill('override')
+  await dialog.getByRole('checkbox').first().click()
   const upload = page.waitForRequest(req => req.url().endsWith('/codex-keeper/auth-files'))
   await dialog.locator('input[type=file]').setInputFiles({ name: 'new.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
   const body = (await upload).postDataBuffer()?.toString()
   expect(body).toContain(url)
   expect(body).toContain('override')
+  expect(body).toContain('group_ids')
+  expect(body).toContain('[7]')
   await page.getByRole('button', { name: 'OAuth 登录' }).click()
-  await dialog.locator('#oauth-proxy').fill('http://custom.example:8080')
+  await dialog.locator('#oauth-proxy').click()
+  await page.getByRole('menuitem', { name: /Tokyo/ }).click()
+  await dialog.getByRole('checkbox').first().click()
   await dialog.getByRole('button', { name: /开始 .* 登录/ }).click()
-  await expect.poll(() => oauthRequests[0]?.proxy_url).toBe('http://custom.example:8080')
+  await expect.poll(() => oauthRequests[0]?.proxy_url).toBe(url)
+  await expect.poll(() => oauthRequests[0]?.group_ids).toEqual([7])
 })
 
-test('credential editor can replace a chosen proxy with a manually entered URL', async ({ page }) => {
+test('proxy dropdown offers clear, create and no manual input', async ({ page }) => {
   await mockCore(page)
   const url = 'https://proxy.example:8888'
-  await page.route('**/api/proxies', route => route.fulfill({ json: { items: [{ id: 1, name: 'Tokyo', url }] } }))
+  const proxies = [{ id: 1, name: 'Tokyo', url }]
+  await page.route('**/api/proxies', route => {
+    if (route.request().method() === 'POST') {
+      const created = route.request().postDataJSON() as { name: string; url: string }
+      proxies.push({ id: 2, ...created })
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ json: { items: proxies } })
+  })
   const updates: unknown[] = []
   await page.route('**/api/codex-keeper/auth-files/fixture.json', route => {
     if (route.request().method() === 'PATCH') updates.push(route.request().postDataJSON())
@@ -92,13 +146,23 @@ test('credential editor can replace a chosen proxy with a manually entered URL',
   await openActions(page)
   await page.getByRole('menuitem', { name: '认证文件管理', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: '选择代理' }).click()
-  await page.getByRole('menuitem', { name: /Tokyo/ }).click()
-  const input = dialog.locator('#credential-proxy')
-  await expect(input).toHaveValue(url)
-  await input.fill('http://manual.example:8080')
+  const trigger = dialog.locator('#credential-proxy')
+  await expect(trigger).toHaveJSProperty('tagName', 'BUTTON')
+  await trigger.click()
+  const menuItems = page.getByRole('menuitem')
+  await expect(menuItems.nth(0)).toContainText('清空选择')
+  await expect(menuItems.nth(1)).toContainText('创建新代理')
+  await menuItems.nth(1).click()
+  const createDialog = page.getByRole('dialog').filter({ has: page.locator('#proxy-name') })
+  await createDialog.locator('#proxy-name').fill('Local')
+  await createDialog.locator('#proxy-host').fill('127.0.0.1')
+  await createDialog.locator('#proxy-port').fill('1080')
+  await createDialog.locator('#proxy-username').fill('alice')
+  await createDialog.locator('#proxy-password').fill('secret')
+  await createDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(trigger).toContainText('socks5://alice@127.0.0.1:1080')
   await dialog.getByRole('button', { name: '保存' }).click()
-  await expect.poll(() => updates).toEqual([{ proxy_url: 'http://manual.example:8080' }])
+  await expect.poll(() => updates).toEqual([{ proxy_url: 'socks5://alice:secret@127.0.0.1:1080' }])
 })
 
 test('credential actions open file management and submit priority directly from the list', async ({ page }) => {

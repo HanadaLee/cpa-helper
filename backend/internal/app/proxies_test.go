@@ -8,20 +8,53 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
 func TestProxyCatalogDiscoveryAndOverrides(t *testing.T) {
 	const proxy = "socks5://proxy.example:1080"
 	var uploaded map[string]any
+	upstreamConfig := map[string]any{
+		"codex": []any{
+			map[string]any{
+				"proxy-url": "https://group.example",
+				"keys": []any{
+					map[string]any{"api-key": "example", "proxy-url": "http://key.example"},
+				},
+			},
+		},
+	}
+	authProxy := "https://group.example"
 	h, cookies := cpaManagementTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v8/management/config/api-keys":
 			w.Header().Set("ETag", `"`+strings.Repeat("a", 64)+`"`)
-			io.WriteString(w, `{"codex":[{"proxy-url":"https://group.example","keys":[{"proxy-url":"http://key.example","api-key":"example"}]}]}`)
+			if r.Method == http.MethodPut {
+				_ = json.NewDecoder(r.Body).Decode(&upstreamConfig)
+				io.WriteString(w, `{"status":"ok"}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(upstreamConfig)
+		case "/v8/management/config/requests/proxy-url":
+			w.Header().Set("ETag", `"`+strings.Repeat("a", 64)+`"`)
+			if r.Method == http.MethodPut {
+				_, _ = io.Copy(io.Discard, r.Body)
+				io.WriteString(w, `{}`)
+				return
+			}
+			io.WriteString(w, `""`)
 		case "/v8/management/credentials":
-			io.WriteString(w, `{"files":[{"name":"a.json","proxy_url":"https://group.example"}]}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": []map[string]any{{"name": "a.json", "proxy_url": authProxy}}})
+		case "/v0/management/auth-files/fields":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if value, ok := payload["proxy_url"].(string); ok {
+				authProxy = value
+			}
+			io.WriteString(w, `{"status":"ok"}`)
 		case "/v0/management/auth-files/download":
 			io.WriteString(w, `{"type":"codex","proxy_url":"https://detail.example"}`)
 		case "/v8/management/oauth/auth-url":
@@ -81,13 +114,33 @@ func TestProxyCatalogDiscoveryAndOverrides(t *testing.T) {
 	}
 	var list struct {
 		Items []struct {
-			ID        int
-			Name, URL string
+			ID                  int
+			Name, URL           string
+			CreatedAt           string `json:"created_at"`
+			Accounts, Upstreams []struct {
+				Name, Detail string
+			}
 		}
 	}
 	requestJSON(t, h, "GET", "/api/proxies", nil, cookies, &list)
 	if len(list.Items) != 5 || list.Items[4].Name != "Main" {
 		t.Fatalf("catalog has %d entries, want 5 with original name", len(list.Items))
+	}
+	if list.Items[4].CreatedAt == "" {
+		t.Fatal("manual proxy has no creation time")
+	}
+	foundAccountAssociation := false
+	foundUpstreamAssociation := false
+	for _, item := range list.Items {
+		if len(item.Accounts) > 0 {
+			foundAccountAssociation = true
+		}
+		if len(item.Upstreams) > 0 {
+			foundUpstreamAssociation = true
+		}
+	}
+	if !foundAccountAssociation || !foundUpstreamAssociation {
+		t.Fatalf("discovered proxy is missing accounts/upstream associations: %+v", list.Items)
 	}
 	path := fmt.Sprintf("/api/proxies/%d", list.Items[4].ID)
 	requestJSON(t, h, "PUT", path, map[string]string{"name": "Edited", "url": "http://edited.example"}, cookies, nil)
@@ -95,5 +148,170 @@ func TestProxyCatalogDiscoveryAndOverrides(t *testing.T) {
 	requestJSON(t, h, "GET", "/api/proxies", nil, cookies, &list)
 	if len(list.Items) != 4 {
 		t.Fatal("delete did not remove entry")
+	}
+}
+
+func TestProxyEditAndDeleteSynchronizeGlobalUpstreamsAndCredentials(t *testing.T) {
+	const oldProxy = "socks5://old.example:1080"
+	const newProxy = "socks5://new.example:1080"
+	const otherProxy = "http://other.example:8080"
+	var mu sync.Mutex
+	revision := 1
+	groups := map[string][]map[string]any{
+		"codex": {{
+			"name": "team", "proxy-url": oldProxy,
+			"keys": []any{
+				map[string]any{"api-key": "first", "proxy-url": oldProxy},
+				map[string]any{"api-key": "second", "proxy-url": otherProxy},
+			},
+		}},
+	}
+	files := map[string]map[string]any{
+		"old.json":   {"name": "old.json", "provider": "codex", "proxy_url": oldProxy},
+		"other.json": {"name": "other.json", "provider": "codex", "proxy_url": otherProxy},
+	}
+	globalProxy := oldProxy
+	patches := []map[string]any{}
+	etag := func() string {
+		return fmt.Sprintf(`"%064x"`, revision)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer test-management-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/config/api-keys":
+			w.Header().Set("ETag", etag())
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(groups)
+				return
+			}
+			if r.Header.Get("If-Match") != etag() {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			if err := json.NewDecoder(r.Body).Decode(&groups); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			revision++
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/v8/management/config/requests/proxy-url":
+			w.Header().Set("ETag", etag())
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(globalProxy)
+				return
+			}
+			if r.Header.Get("If-Match") != etag() {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			if err := json.NewDecoder(r.Body).Decode(&globalProxy); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			revision++
+			_, _ = w.Write([]byte(`{}`))
+		case "/v8/management/credentials":
+			list := make([]map[string]any, 0, len(files))
+			names := make([]string, 0, len(files))
+			for name := range files {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				list = append(list, files[name])
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": list})
+		case "/v0/management/auth-files/fields":
+			var payload map[string]any
+			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&payload) != nil {
+				http.Error(w, "bad patch", http.StatusBadRequest)
+				return
+			}
+			name, _ := payload["name"].(string)
+			proxyURL, _ := payload["proxy_url"].(string)
+			file := files[name]
+			if file == nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			file["proxy_url"] = proxyURL
+			delete(file, "proxy-url")
+			patches = append(patches, payload)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	h, cookies := cpaManagementTestClient(t, handler)
+	requestJSON(t, h, http.MethodPost, "/api/proxies", map[string]string{"name": "Old", "url": oldProxy}, cookies, nil)
+	var listed struct {
+		Items []struct {
+			ID int
+		}
+	}
+	requestJSON(t, h, http.MethodGet, "/api/proxies", nil, cookies, &listed)
+	if len(listed.Items) == 0 {
+		t.Fatal("proxy was not created")
+	}
+	proxyID := listed.Items[0].ID
+
+	requestJSON(t, h, http.MethodPut, fmt.Sprintf("/api/proxies/%d", proxyID), map[string]string{"name": "New", "url": newProxy}, cookies, nil)
+	mu.Lock()
+	if globalProxy != newProxy {
+		t.Errorf("global proxy = %q, want %q", globalProxy, newProxy)
+	}
+	codexKeys, _ := groups["codex"][0]["keys"].([]any)
+	if groups["codex"][0]["proxy-url"] != newProxy || codexKeys[0].(map[string]any)["proxy-url"] != newProxy || codexKeys[1].(map[string]any)["proxy-url"] != otherProxy {
+		t.Errorf("upstream references after edit = %#v", groups)
+	}
+	if files["old.json"]["proxy_url"] != newProxy || files["other.json"]["proxy_url"] != otherProxy || len(patches) != 1 {
+		t.Errorf("credential references after edit = %#v patches=%#v", files, patches)
+	}
+	mu.Unlock()
+
+	var associations struct {
+		Items []struct {
+			URL       string `json:"url"`
+			Accounts  []any  `json:"accounts"`
+			Upstreams []any  `json:"upstreams"`
+		} `json:"items"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/proxies", nil, cookies, &associations)
+	foundNew := false
+	for _, item := range associations.Items {
+		if item.URL == newProxy {
+			foundNew = len(item.Accounts) == 1 && len(item.Upstreams) == 1
+		}
+	}
+	if !foundNew {
+		t.Fatalf("updated proxy associations = %+v", associations.Items)
+	}
+
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/proxies/%d", proxyID), nil, cookies, nil)
+	mu.Lock()
+	if globalProxy != "" {
+		t.Errorf("global proxy after delete = %q, want empty", globalProxy)
+	}
+	codexKeys, _ = groups["codex"][0]["keys"].([]any)
+	if groups["codex"][0]["proxy-url"] != "" || codexKeys[0].(map[string]any)["proxy-url"] != "" || codexKeys[1].(map[string]any)["proxy-url"] != otherProxy {
+		t.Errorf("upstream references after delete = %#v", groups)
+	}
+	if files["old.json"]["proxy_url"] != "" || files["other.json"]["proxy_url"] != otherProxy || len(patches) != 2 {
+		t.Errorf("credential references after delete = %#v patches=%#v", files, patches)
+	}
+	mu.Unlock()
+
+	requestJSON(t, h, http.MethodGet, "/api/proxies", nil, cookies, &associations)
+	for _, item := range associations.Items {
+		if item.URL == oldProxy || item.URL == newProxy {
+			t.Fatalf("deleted proxy still in catalog: %+v", associations.Items)
+		}
 	}
 }

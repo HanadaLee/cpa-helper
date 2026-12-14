@@ -136,11 +136,14 @@ type keeperOAuthStartRequest struct {
 	AuthIndex   string `json:"auth_index"`
 	Verify      bool   `json:"verify"`
 	VerifyModel string `json:"verify_model"`
+	GroupIDs    []int  `json:"group_ids"`
 }
 
 type keeperOAuthStatusResponse struct {
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
+	Status         string `json:"status"`
+	Error          string `json:"error,omitempty"`
+	AuthID         string `json:"auth_id,omitempty"`
+	GroupSyncError string `json:"group_sync_error,omitempty"`
 }
 
 type keeperOAuthCallbackRequest struct {
@@ -1060,6 +1063,7 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		a.discardResourceGroupOAuthPending(r.Context(), state)
 		writeNoContent(w)
 		return nil
 	case len(parts) == 2 && parts[0] == "oauth" && parts[1] == "callback":
@@ -2978,6 +2982,21 @@ func (a *App) startKeeperOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	oauthGroupIDs := []int{}
+	oauthKnownFiles := []string{}
+	if len(request.GroupIDs) > 0 {
+		oauthGroupIDs, err = a.validateResourceGroupIDs(r.Context(), request.GroupIDs)
+		if err != nil {
+			return err
+		}
+		files, listErr := a.listKeeperRemoteAuthFiles(r.Context(), cfg)
+		if listErr != nil {
+			return validationError("无法读取当前凭证列表，已取消按分组启动 OAuth：" + listErr.Error())
+		}
+		for name := range keeperRemoteAuthFilesByName(files) {
+			oauthKnownFiles = append(oauthKnownFiles, name)
+		}
+	}
 	query := url.Values{}
 	if keeperOAuthSupportsWebUI(provider) {
 		query.Set("is_webui", "true")
@@ -3036,6 +3055,12 @@ func (a *App) startKeeperOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err := validateKeeperOAuthState(response.State); err != nil {
 		return validationError("启动 OAuth 失败：" + err.Error())
 	}
+	if len(oauthGroupIDs) > 0 {
+		if err := a.storeResourceGroupOAuthPending(r.Context(), response.State, oauthGroupIDs, oauthKnownFiles); err != nil {
+			_, _, _ = a.keeperRequest(r.Context(), cfg, http.MethodDelete, "/v8/management/oauth/session", url.Values{"state": []string{response.State}}, nil, time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second)
+			return err
+		}
+	}
 	a.rememberProxies(r.Context(), request.ProxyURL)
 	writeJSON(w, http.StatusOK, response)
 	return nil
@@ -3070,6 +3095,11 @@ func (a *App) getKeeperOAuthStatus(w http.ResponseWriter, r *http.Request) error
 	response.Error = strings.TrimSpace(response.Error)
 	if response.Status == "" {
 		return validationError("查询 OAuth 状态失败：响应缺少 status")
+	}
+	if response.Status == "ok" {
+		if syncErr := a.completeResourceGroupOAuthPending(r.Context(), state, response.AuthID); syncErr != nil {
+			response.GroupSyncError = syncErr.Error()
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 	return nil
@@ -3175,6 +3205,20 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 	}
 	defer r.MultipartForm.RemoveAll()
 	overrides := map[string]any{}
+	groupIDs := []int{}
+	if raw := strings.TrimSpace(r.PostFormValue("group_ids")); raw != "" {
+		if !strings.HasPrefix(raw, "[") {
+			raw = "[" + raw + "]"
+		}
+		if err := json.Unmarshal([]byte(raw), &groupIDs); err != nil {
+			return validationError("分组参数无效")
+		}
+		normalized, validateErr := a.validateResourceGroupIDs(r.Context(), groupIDs)
+		if validateErr != nil {
+			return validateErr
+		}
+		groupIDs = normalized
+	}
 	for _, key := range []string{"proxy_url", "note", "prefix", "priority"} {
 		value := strings.TrimSpace(r.PostFormValue(key))
 		if value == "" {
@@ -3283,11 +3327,21 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 			uploaded = append(uploaded, candidate.Name)
 		}
 	}
+	groupSyncError := ""
+	if len(groupIDs) > 0 && len(uploaded) > 0 {
+		meta, groupErr := a.addAuthFilesToResourceGroups(r.Context(), groupIDs, uploaded)
+		if groupErr != nil {
+			groupSyncError = groupErr.Error()
+		} else if meta.LastError != "" {
+			groupSyncError = meta.LastError
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":   "ok",
-		"uploaded": len(uploaded),
-		"files":    uploaded,
-		"failed":   failed,
+		"status":           "ok",
+		"uploaded":         len(uploaded),
+		"files":            uploaded,
+		"failed":           failed,
+		"group_sync_error": groupSyncError,
 	})
 	return nil
 }

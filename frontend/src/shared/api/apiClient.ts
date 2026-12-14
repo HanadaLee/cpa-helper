@@ -112,7 +112,7 @@ export const apiClient = {
   postForm<T>(path: string, body: FormData) {
     return request<T>(path, { method: 'POST', body })
   },
-  delete(path: string) {
-    return request<void>(path, { method: 'DELETE' })
+  delete<T = void>(path: string) {
+    return request<T>(path, { method: 'DELETE' })
   },
 }

@@ -115,6 +115,7 @@ import {
   uploadCodexKeeperAuthFiles,
 } from '@/features/codex-keeper/api/codexKeeperApi'
 import CodexKeeperLogsPanel from '@/features/codex-keeper/components/CodexKeeperLogsPanel.vue'
+import { listResourceGroups, type ResourceGroup } from '@/features/groups/api/groupsApi'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import type {
   CodexKeeperAccount,
@@ -246,7 +247,20 @@ const detailOpen = ref(false)
 const authFileInput = ref<HTMLInputElement | null>(null)
 const uploadOpen = ref(false)
 const uploadFields = reactive({ proxy_url: '', note: '', prefix: '', priority: '' as string | number })
+const resourceGroups = ref<ResourceGroup[]>([])
+const uploadGroupIds = ref<number[]>([])
+const groupNamesByAuthFile = computed(() => {
+  const names: Record<string, string[]> = {}
+  for (const group of resourceGroups.value) {
+    for (const authFile of group.auth_files ?? []) {
+      const key = authFile.toLowerCase()
+      names[key] = [...(names[key] ?? []), group.name]
+    }
+  }
+  return names
+})
 const oauthProxy = ref('')
+const oauthGroupIds = ref<number[]>([])
 const isUploadingAuthFiles = ref(false)
 const isStartingAccountInspection = ref(false)
 const authFileEditor = ref<AuthFileEditorState | null>(null)
@@ -1785,9 +1799,33 @@ function openCodexOAuthDialog() {
   oauthTarget.value = null
   oauthFlow.value = 'login'
   oauthProxy.value = ''
+  oauthGroupIds.value = []
   oauthProvider.value = 'codex'
   oauthProjectId.value = ''
   oauthDialogOpen.value = true
+  void loadResourceGroupsForPicker()
+}
+
+async function loadResourceGroupsForPicker() {
+  try {
+    const response = await listResourceGroups()
+    resourceGroups.value = Array.isArray(response.items) ? response.items : []
+  } catch {
+    resourceGroups.value = []
+  }
+}
+
+function toggleGroupID(target: number[], groupID: number, checked: boolean | 'indeterminate') {
+  if (checked === true) {
+    if (!target.includes(groupID)) target.push(groupID)
+  } else {
+    const index = target.indexOf(groupID)
+    if (index >= 0) target.splice(index, 1)
+  }
+}
+
+function accountGroupNames(account: CodexKeeperAccount): string[] {
+  return groupNamesByAuthFile.value[account.name.toLowerCase()] ?? []
 }
 
 function closeCodexOAuthDialog() {
@@ -1821,6 +1859,9 @@ async function pollCodexOAuthStatus(state: string, token: number) {
       if (status === 'ok') {
         oauthDialogStatus.value = 'success'
         oauthError.value = ''
+        if (response.group_sync_error) {
+          message.error(t(`OAuth 认证成功，但自动加入分组失败：${response.group_sync_error}`, `OAuth succeeded, but group assignment failed: ${response.group_sync_error}`))
+        }
         oauthPollToken += 1
         message.success(t(`${oauthProviderLabel.value} OAuth 认证成功`, `${oauthProviderLabel.value} OAuth authentication successful`))
         void reloadAccountsAfterOAuth()
@@ -1859,7 +1900,13 @@ async function startCodexOAuth() {
   try {
     const response = oauthFlow.value === 'siwc' && oauthTarget.value
       ? await bindCredentialSIWC(oauthTarget.value.name)
-      : await startCodexKeeperOAuth(oauthProvider.value, oauthProjectId.value, oauthTarget.value ? { name: oauthTarget.value.name, auth_index: oauthTarget.value.auth_index } : undefined, oauthProxy.value)
+      : await startCodexKeeperOAuth(
+          oauthProvider.value,
+          oauthProjectId.value,
+          oauthTarget.value ? { name: oauthTarget.value.name, auth_index: oauthTarget.value.auth_index } : undefined,
+          oauthProxy.value,
+          oauthGroupIds.value,
+        )
     if (token !== oauthPollToken || !oauthDialogOpen.value) {
       return
     }
@@ -1918,7 +1965,9 @@ async function submitCodexOAuthCallbackURL() {
 function triggerAuthFileUpload() {
   if (canManageAccounts.value && !isUploadingAuthFiles.value) {
     Object.assign(uploadFields, { proxy_url: '', note: '', prefix: '', priority: '' })
+    uploadGroupIds.value = []
     uploadOpen.value = true
+    void loadResourceGroupsForPicker()
   }
 }
 
@@ -1969,10 +2018,16 @@ async function handleAuthFileUpload(event: Event) {
   }
   isUploadingAuthFiles.value = true
   try {
-    const result = await uploadCodexKeeperAuthFiles(validFiles, uploadFields)
+    const result = await uploadCodexKeeperAuthFiles(validFiles, {
+      ...uploadFields,
+      ...(uploadGroupIds.value.length ? { group_ids: JSON.stringify(uploadGroupIds.value) } : {}),
+    })
     if (result.uploaded > 0) {
       uploadOpen.value = false
       message.success(t(`上传成功 ${result.uploaded} 个认证文件`, `Uploaded ${result.uploaded} auth file(s)`))
+      if (result.group_sync_error) {
+        message.error(t(`认证文件已上传，但分组同步失败：${result.group_sync_error}`, `Auth files uploaded, but group sync failed: ${result.group_sync_error}`))
+      }
       await loadAccounts()
       const uploadedNames = new Set(result.files)
       const uploadedCodexNames = accounts.value
@@ -2596,6 +2651,7 @@ watch(visibleListAccounts, pruneSelectedAccountKeys)
 
 onMounted(() => {
   void loadAccounts()
+  void loadResourceGroupsForPicker()
   keeperStatusTimer = window.setInterval(() => {
     relativeTimeNow.value = Date.now()
     void loadKeeperStatus()
@@ -2943,6 +2999,9 @@ onBeforeUnmount(() => {
                         <span v-for="tag in accountStatusTags(row)" :key="tag.label" class="account-table-chip" :class="tag.tone">
                           {{ tag.label }}
                         </span>
+                      </span>
+                      <span v-if="accountGroupNames(row).length" class="flex flex-wrap gap-1">
+                        <Badge v-for="groupName in accountGroupNames(row)" :key="groupName" variant="outline">{{ groupName }}</Badge>
                       </span>
                     </div>
                   </TableCell>
@@ -3353,6 +3412,17 @@ onBeforeUnmount(() => {
             <FieldLabel for="upload-note">{{ t('备注', 'Note') }}</FieldLabel>
             <Textarea id="upload-note" v-model="uploadFields.note" :disabled="isUploadingAuthFiles" rows="3" />
           </Field>
+          <Field>
+            <FieldLabel>{{ t('资源分组（可选）', 'Resource groups (optional)') }}</FieldLabel>
+            <div v-if="resourceGroups.length" class="grid max-h-36 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2">
+              <label v-for="group in resourceGroups" :key="group.id" class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
+                <Checkbox :model-value="uploadGroupIds.includes(group.id)" :disabled="isUploadingAuthFiles" @update:model-value="toggleGroupID(uploadGroupIds, group.id, $event)" />
+                <span class="truncate text-sm">{{ group.name }}</span>
+              </label>
+            </div>
+            <FieldDescription v-else>{{ t('暂无分组，可在「分组管理」中创建。', 'No groups yet. Create one in Resource Groups.') }}</FieldDescription>
+            <FieldDescription v-if="resourceGroups.length">{{ t('上传成功后，认证文件将自动加入所选分组。', 'Uploaded auth files will be added to the selected groups automatically.') }}</FieldDescription>
+          </Field>
         </FieldGroup>
         <input ref="authFileInput" class="auth-file-input" type="file" accept=".json,application/json" multiple @change="handleAuthFileUpload">
         <DialogFooter>
@@ -3403,6 +3473,16 @@ onBeforeUnmount(() => {
             <Field v-if="oauthFlow !== 'siwc'">
               <FieldLabel for="oauth-proxy">{{ t('代理 URL', 'Proxy URL') }}</FieldLabel>
               <ProxyInput id="oauth-proxy" v-model="oauthProxy" :disabled="oauthDialogStatus === 'waiting' || isStartingOAuth" />
+            </Field>
+            <Field v-if="oauthFlow !== 'siwc' && resourceGroups.length">
+              <FieldLabel>{{ t('登录后加入分组（可选）', 'Add to groups after login (optional)') }}</FieldLabel>
+              <div class="grid max-h-36 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2">
+                <label v-for="group in resourceGroups" :key="group.id" class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
+                  <Checkbox :model-value="oauthGroupIds.includes(group.id)" :disabled="oauthDialogStatus === 'waiting' || isStartingOAuth" @update:model-value="toggleGroupID(oauthGroupIds, group.id, $event)" />
+                  <span class="truncate text-sm">{{ group.name }}</span>
+                </label>
+              </div>
+              <FieldDescription>{{ t('OAuth 成功后自动将新增认证文件加入所选分组。', 'The new auth file is added to the selected groups after OAuth succeeds.') }}</FieldDescription>
             </Field>
             <Field v-if="oauthProvider === 'gemini-cli'">
               <FieldLabel>{{ t('项目 ID（可选）', 'Project ID (optional)') }}</FieldLabel>

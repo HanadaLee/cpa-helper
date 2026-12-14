@@ -413,6 +413,7 @@ export interface CodexKeeperAuthFileUploadResponse {
   uploaded: number
   files: string[]
   failed: CodexKeeperAuthFileUploadFailure[]
+  group_sync_error?: string
 }
 
 export interface CodexKeeperOAuthStartResponse {
@@ -425,6 +426,8 @@ export type CredentialOAuthProvider = 'codex' | 'anthropic' | 'antigravity' | 'g
 export interface CodexKeeperOAuthStatusResponse {
   status: string
   error?: string
+  auth_id?: string
+  group_sync_error?: string
 }
 
 export interface CodexKeeperAccountsResponse {
@@ -932,6 +935,7 @@ export interface UserSummary {
   providers: string[]
   models: string[]
   quota: UserQuotaStatus
+  groups?: Array<{ id: number; name: string }>
 }
 
 export interface UserPayload {
@@ -939,6 +943,7 @@ export interface UserPayload {
   password?: string | undefined
   is_admin: boolean
   nickname: string
+  group_ids?: number[]
 }
 
 export interface UserQuotaPayload {

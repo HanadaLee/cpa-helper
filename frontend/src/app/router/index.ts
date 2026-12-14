@@ -81,6 +81,12 @@ export const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          path: 'admin/groups',
+          name: 'admin-groups',
+          component: () => import('@/features/groups/views/ResourceGroupsView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'admin/credential-mgmt',
           name: 'admin-credential-mgmt',
           component: () => import('@/features/codex-keeper/views/CodexKeeperStatusView.vue'),

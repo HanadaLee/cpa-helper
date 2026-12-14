@@ -4,6 +4,7 @@ const adminRoutes = [
   ['/admin/usage', /用量分析|Usage Analytics/i],
   ['/admin/records', /请求明细|Request Records/i],
   ['/admin/users', /用户管理|Users/i],
+  ['/admin/groups', /分组管理|Resource Groups/i],
   ['/admin/models', /模型管理|Model Management/i],
   ['/admin/upstreams', /上游管理|Upstreams/i],
   ['/admin/credential-mgmt', /凭证管理|Credential Management/i],

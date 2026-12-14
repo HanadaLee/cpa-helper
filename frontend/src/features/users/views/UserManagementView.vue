@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/field'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
@@ -46,6 +47,7 @@ import {
 import {
   AlertTriangle,
   CircleDollarSign,
+  FolderKanban,
   KeyRound,
   Pencil,
   Plus,
@@ -69,6 +71,7 @@ import QuotaCardsPanel from '@/features/quota/components/QuotaCardsPanel.vue'
 import QuotaProgress from '@/features/quota/components/QuotaProgress.vue'
 import { getSettings } from '@/features/settings/api/settingsApi'
 import { resetQuotas, revokeQuotaCards } from '@/features/quota/api/quotaApi'
+import { listResourceGroups, type ResourceGroup } from '@/features/groups/api/groupsApi'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
 import type { UserSummary } from '@/shared/types/api'
@@ -86,6 +89,7 @@ const { errorText, t } = useI18n()
 const isLoading = ref(false)
 const isSavingUser = ref(false)
 const users = ref<UserSummary[]>([])
+const resourceGroups = ref<ResourceGroup[]>([])
 const editorVisible = ref(false)
 const editingUserId = ref<number | null>(null)
 const userAccount = ref('')
@@ -98,6 +102,8 @@ const quotaDailyEnabled = ref(true)
 const quotaWeeklyEnabled = ref(true)
 const quotaWeeklyUsd = ref(0)
 const quotaDailyUsd = ref(0)
+const userGroupIds = ref<number[]>([])
+const groupFilter = ref('all')
 const page = ref(1)
 const pageSize = ref(10)
 const pageSizeOptions = [10, 20, 50, 100]
@@ -211,9 +217,15 @@ function setQuotaDailyUsd(value: string | number) {
   quotaDailyUsd.value = normalizeQuotaInput(value)
 }
 
+const filteredUsers = computed(() => {
+  if (groupFilter.value === 'all') return users.value
+  const groupID = Number(groupFilter.value)
+  return users.value.filter(user => (user.groups ?? []).some(group => group.id === groupID))
+})
+
 const pagedUsers = computed(() => {
   const start = (page.value - 1) * pageSize.value
-  return users.value.slice(start, start + pageSize.value)
+  return filteredUsers.value.slice(start, start + pageSize.value)
 })
 
 function handlePageChange(value: number) {
@@ -237,6 +249,7 @@ function resetEditor() {
   quotaWeeklyEnabled.value = true
   quotaWeeklyUsd.value = 0
   quotaDailyUsd.value = 0
+  userGroupIds.value = []
 }
 
 async function openCreateUser() {
@@ -267,14 +280,20 @@ function editUser(row: UserSummary) {
   quotaWeeklyEnabled.value = row.quota.weekly_quota_usd !== null
   quotaWeeklyUsd.value = row.quota.weekly_quota_usd ?? 0
   quotaDailyUsd.value = row.quota.daily_quota_usd ?? 0
+  userGroupIds.value = row.groups?.map(group => group.id) ?? []
   editorVisible.value = true
 }
 
 async function refresh() {
   isLoading.value = true
   try {
-    users.value = await listUsers()
-    const lastPage = Math.max(1, Math.ceil(users.value.length / pageSize.value))
+    const [userList, groupResponse] = await Promise.all([
+      listUsers(),
+      listResourceGroups().catch(() => ({ items: [], sync: { last_success_at: null, last_error: '', updated_at: null } })),
+    ])
+    users.value = userList
+    resourceGroups.value = Array.isArray(groupResponse.items) ? groupResponse.items : []
+    const lastPage = Math.max(1, Math.ceil(filteredUsers.value.length / pageSize.value))
     page.value = Math.min(page.value, lastPage)
   } catch (error) {
     message.error(errorText(error, '加载用户列表失败', 'Failed to load users'))
@@ -311,6 +330,7 @@ async function saveUser() {
       password: password || undefined,
       is_admin: isEditingFirstUser.value ? true : isUserAdmin.value,
       nickname,
+      group_ids: [...userGroupIds.value],
     }
     const saved =
       editingUserId.value !== null
@@ -337,6 +357,14 @@ async function saveUser() {
 
 function selectUser(id: number, checked: boolean | 'indeterminate') {
   selectedUsers.value = checked === true ? [...new Set([...selectedUsers.value, id])] : selectedUsers.value.filter(value => value !== id)
+}
+
+function toggleUserGroup(groupID: number, checked: boolean | 'indeterminate') {
+  if (checked === true) {
+    if (!userGroupIds.value.includes(groupID)) userGroupIds.value.push(groupID)
+  } else {
+    userGroupIds.value = userGroupIds.value.filter(id => id !== groupID)
+  }
 }
 
 function selectPage(checked: boolean | 'indeterminate') {
@@ -417,6 +445,17 @@ onMounted(refresh)
 
     <section class="panel table-panel user-table-panel">
       <div class="flex flex-wrap items-center gap-2 p-4">
+        <Select v-model="groupFilter" @update:model-value="page = 1">
+          <SelectTrigger class="w-44" :aria-label="t('按分组筛选', 'Filter by group')">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="all">{{ t('全部分组', 'All groups') }}</SelectItem>
+              <SelectItem v-for="group in resourceGroups" :key="group.id" :value="String(group.id)">{{ group.name }}</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         <span class="mr-auto text-sm text-muted-foreground">{{ t(`已选择 ${selectedUsers.length} 位用户`, `${selectedUsers.length} users selected`) }}</span>
         <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="manageCards()"><WalletCards data-icon="inline-start" />{{ t('发放卡片', 'Issue cards') }}</Button>
         <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="revokeUsersCards"><Ban data-icon="inline-start" />{{ t('吊销额度卡', 'Revoke credit cards') }}</Button>
@@ -427,30 +466,31 @@ onMounted(refresh)
           <TableHeader>
             <TableRow>
               <TableHead class="w-[4%]"><Checkbox :model-value="allUsersSelected" :aria-label="t('选择本页用户', 'Select users on this page')" @update:model-value="selectPage" /></TableHead>
-              <TableHead class="w-[17%]">{{ t('用户', 'User') }}</TableHead>
-              <TableHead class="w-[10%]">{{ t('角色 / 状态', 'Role / status') }}</TableHead>
-              <TableHead class="w-[14%]">{{ t('配额 / 额度卡', 'Quotas / Cards') }}</TableHead>
+              <TableHead class="w-[14%]">{{ t('用户', 'User') }}</TableHead>
+              <TableHead class="w-[9%]">{{ t('角色 / 状态', 'Role / status') }}</TableHead>
+              <TableHead class="w-[11%]">{{ t('分组', 'Groups') }}</TableHead>
+              <TableHead class="w-[13%]">{{ t('配额 / 额度卡', 'Quotas / Cards') }}</TableHead>
               <TableHead class="w-[6%]">{{ t('密钥', 'Keys') }}</TableHead>
               <TableHead class="w-[9%]">{{ t('今日请求', 'Today requests') }}</TableHead>
-              <TableHead class="w-[13%]">{{ t('今日 Token', 'Today tokens') }}</TableHead>
-              <TableHead class="w-[9%]">{{ t('今日费用', 'Today cost') }}</TableHead>
-              <TableHead class="w-[10%]">{{ t('最近使用', 'Last used') }}</TableHead>
-              <TableHead class="w-[8%]">
+              <TableHead class="w-[10%]">{{ t('今日 Token', 'Today tokens') }}</TableHead>
+              <TableHead class="w-[8%]">{{ t('今日费用', 'Today cost') }}</TableHead>
+              <TableHead class="w-[9%]">{{ t('最近使用', 'Last used') }}</TableHead>
+              <TableHead class="w-[7%]">
                 <span class="sr-only">{{ t('操作', 'Actions') }}</span>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            <template v-if="isLoading && users.length === 0">
+            <template v-if="isLoading && filteredUsers.length === 0">
               <TableRow v-for="rowIndex in 8" :key="`user-skeleton-${rowIndex}`">
-                <TableCell v-for="columnIndex in 10" :key="columnIndex">
+                <TableCell v-for="columnIndex in 11" :key="columnIndex">
                   <Skeleton class="h-4 w-full" />
                 </TableCell>
               </TableRow>
             </template>
 
-            <TableEmpty v-else-if="users.length === 0" :colspan="10">
-              {{ t('暂无用户', 'No users') }}
+            <TableEmpty v-else-if="filteredUsers.length === 0" :colspan="11">
+              {{ groupFilter === 'all' ? t('暂无用户', 'No users') : t('该分组暂无用户', 'No users in this group') }}
             </TableEmpty>
 
             <TableRow v-for="row in pagedUsers" v-else :key="row.id">
@@ -470,6 +510,12 @@ onMounted(refresh)
                     {{ isUserDisabled(row) ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}
                   </Badge>
                 </div>
+              </TableCell>
+              <TableCell>
+                <div v-if="row.groups?.length" class="flex flex-wrap gap-1">
+                  <Badge v-for="group in row.groups" :key="group.id" variant="secondary">{{ group.name }}</Badge>
+                </div>
+                <span v-else class="text-muted-foreground">—</span>
               </TableCell>
               <TableCell>
                 <div class="flex min-w-0 flex-col gap-2">
@@ -535,7 +581,7 @@ onMounted(refresh)
         :page="page"
         :page-size="pageSize"
         :page-size-options="pageSizeOptions"
-        :total="users.length"
+        :total="filteredUsers.length"
         @update:page="handlePageChange"
         @update:page-size="handlePageSizeChange"
       />
@@ -610,6 +656,38 @@ onMounted(refresh)
               </FieldContent>
               <Switch id="user-admin" v-model="isUserAdmin" :disabled="isEditingFirstUser" />
             </Field>
+
+            <FieldSet>
+              <FieldLegend>{{ t('资源分组', 'Resource groups') }}</FieldLegend>
+              <FieldDescription>
+                {{ t('同一用户名下的所有 API Key 使用相同授权策略。未加入分组时只能使用公共资源。', 'All API keys of a user share the same policy. Users outside every group can use shared resources only.') }}
+              </FieldDescription>
+              <div v-if="resourceGroups.length" class="grid gap-2 sm:grid-cols-2">
+                <label
+                  v-for="group in resourceGroups"
+                  :key="group.id"
+                  class="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 hover:bg-muted/50"
+                >
+                  <Checkbox
+                    :model-value="userGroupIds.includes(group.id)"
+                    :aria-label="t(`将用户加入 ${group.name}`, `Add user to ${group.name}`)"
+                    @update:model-value="toggleUserGroup(group.id, $event)"
+                  />
+                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span class="flex items-center gap-1.5 text-sm font-medium">
+                      <FolderKanban class="size-3.5 text-muted-foreground" aria-hidden="true" />
+                      {{ group.name }}
+                    </span>
+                    <span class="truncate text-xs text-muted-foreground">{{ group.description || t('暂无描述', 'No description') }}</span>
+                  </span>
+                </label>
+              </div>
+              <Alert v-else>
+                <AlertDescription>
+                  {{ t('还没有分组。可先到「分组管理」创建分组，再来为用户分配。', 'No groups exist yet. Create one in Resource Groups first, then assign users here.') }}
+                </AlertDescription>
+              </Alert>
+            </FieldSet>
 
             <Field v-if="editingUserId !== null && !isEditingFirstUser" orientation="horizontal" class="switch-setting">
               <FieldContent>

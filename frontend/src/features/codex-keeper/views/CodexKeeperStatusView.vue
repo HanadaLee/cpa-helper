@@ -192,6 +192,8 @@ type AuthFileEditorState = {
   requestRetryTouched: boolean
   websockets: boolean
   websocketsTouched: boolean
+  httpToWebsockets: boolean
+  httpToWebsocketsTouched: boolean
   usingApi: boolean
   usingApiTouched: boolean
   note: string
@@ -343,6 +345,7 @@ const oauthProviderOptions = computed<Array<{ label: string; value: CredentialOA
   { label: 'Kimi', value: 'kimi' },
   { label: 'xAI', value: 'xai' },
   { label: 'Meta', value: 'meta' },
+  { label: 'Google AI Ultra', value: 'google-ultra' },
 ])
 const oauthProviderLabel = computed(
   () => oauthProviderOptions.value.find((option) => option.value === oauthProvider.value)?.label ?? oauthProvider.value,
@@ -923,11 +926,17 @@ function credentialProviderLabel(provider: string | null | undefined): string {
     gemini: 'Gemini',
     aistudio: 'AI Studio',
     antigravity: 'Antigravity',
+    codebuddy: 'CodeBuddy',
+    copilot: 'GitHub Copilot',
+    'google-ultra': 'Google AI Ultra',
     iflow: 'iFlow',
     kimi: 'Kimi',
+    'ollama-cloud': 'Ollama Cloud',
+    qoder: 'Qoder',
     qwen: 'Qwen',
     vertex: 'Vertex AI',
     xai: 'xAI',
+    'zcode-coding-plan': 'Coding Plan',
   }
   if (!normalized || normalized === 'unknown') {
     return t('未知', 'Unknown')
@@ -1433,6 +1442,10 @@ function buildAuthFileEditorFields(editor: AuthFileEditorState): CodexKeeperAuth
   if (editor.websocketsTouched && editor.websockets !== authFileBooleanField(original.websockets ?? original.websocket)) {
     fields.websockets = editor.websockets
   }
+  if (editor.httpToWebsocketsTouched
+    && editor.httpToWebsockets !== authFileBooleanField(original.http_to_websockets ?? original['http-to-websockets'])) {
+    fields.http_to_websockets = editor.httpToWebsockets
+  }
   if (editor.usingApiTouched && editor.usingApi !== authFileBooleanField(original.using_api)) {
     fields.using_api = editor.usingApi
   }
@@ -1491,6 +1504,10 @@ function buildAuthFileUpdatedText(editor: AuthFileEditorState): string {
   if (fields.websockets !== undefined) {
     delete updated.websocket
     updated.websockets = fields.websockets
+  }
+  if (fields.http_to_websockets !== undefined) {
+    delete updated['http-to-websockets']
+    updated.http_to_websockets = fields.http_to_websockets
   }
   if (fields.using_api !== undefined) {
     updated.using_api = fields.using_api
@@ -1555,6 +1572,7 @@ const authFileEditorSupportsWebsockets = computed(
 )
 
 const authFileEditorSupportsUsingApi = computed(() => authFileEditorProvider.value === 'xai')
+const authFileEditorSupportsHTTPToWebsockets = computed(() => authFileEditorProvider.value === 'codex')
 
 function handleAuthFileHeadersChange(value: string) {
   const editor = authFileEditor.value
@@ -1619,6 +1637,8 @@ async function openAuthFileEditor(account: CodexKeeperAccount) {
     requestRetryTouched: false,
     websockets: false,
     websocketsTouched: false,
+    httpToWebsockets: false,
+    httpToWebsocketsTouched: false,
     usingApi: false,
     usingApiTouched: false,
     note: '',
@@ -1656,6 +1676,7 @@ async function openAuthFileEditor(account: CodexKeeperAccount) {
     current.weight = authFileIntegerField(detail.json.weight)
     current.requestRetry = authFileIntegerField(detail.json.request_retry)
     current.websockets = authFileBooleanField(detail.json.websockets ?? detail.json.websocket)
+    current.httpToWebsockets = authFileBooleanField(detail.json.http_to_websockets ?? detail.json['http-to-websockets'])
     current.usingApi = authFileBooleanField(detail.json.using_api)
     current.note = authFileStringField(detail.json.note)
     current.headersText = Object.keys(headers).length > 0 ? JSON.stringify(headers, null, 2) : ''
@@ -1688,6 +1709,15 @@ function setAuthFileWebsockets(value: boolean) {
   }
   editor.websockets = value
   editor.websocketsTouched = true
+}
+
+function setAuthFileHttpToWebsockets(value: boolean) {
+  const editor = authFileEditor.value
+  if (!editor) {
+    return
+  }
+  editor.httpToWebsockets = value
+  editor.httpToWebsocketsTouched = true
 }
 
 function setAuthFileUsingApi(value: boolean) {
@@ -3647,6 +3677,17 @@ onBeforeUnmount(() => {
                   <Switch
                     :model-value="authFileEditor.websockets"
                     @update:model-value="setAuthFileWebsockets"
+                  />
+                </Field>
+                <Field v-if="authFileEditorSupportsHTTPToWebsockets" orientation="horizontal" class="auth-file-editor-switch-field">
+                  <div>
+                    <FieldLabel>{{ t('HTTP 转 WebSockets（http_to_websockets）', 'HTTP to WebSockets (http_to_websockets)') }}</FieldLabel>
+                    <FieldDescription>{{ t('让 Codex 的普通 HTTP 请求使用上游 WebSocket 传输。', 'Route regular Codex HTTP requests through the upstream WebSocket transport.') }}</FieldDescription>
+                  </div>
+                  <Switch
+                    id="credential-http-to-websockets"
+                    :model-value="authFileEditor.httpToWebsockets"
+                    @update:model-value="setAuthFileHttpToWebsockets"
                   />
                 </Field>
                 <Field v-if="authFileEditorSupportsUsingApi" orientation="horizontal" class="auth-file-editor-switch-field">

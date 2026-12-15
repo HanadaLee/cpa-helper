@@ -17,6 +17,29 @@ routing: {retry: {request-retry: 0}}
 plugins: {enabled: false, configs: {custom: {untouched: true}}}
 `
 
+const nativeYAML0215 = `config-version: 8
+server:
+  host: ''
+  port: 18316
+  kv-store: {disabled: false, path: '', sync-mode: batch, sync-interval: 10s, ttl-refresh-threshold: 0.25}
+access: {api-keys: []}
+api-keys: {codex: []}
+client: {codex: {compaction: {prompt-profile: legacy, summary-prompt: 'Keep the task state.'}}}
+oauth:
+  providers:
+    google-ultra: {client-id: synthetic-client-id, client-secret: synthetic-client-secret, client-version: '1.2.3'}
+upstream:
+  meta: {connection-pool: {enabled: false, idle-conn-timeout: 60s, max-idle-conns-per-host: 2}}
+  claude: {upstream-request-compression: true, cloak: {caller-system-as-reminder: true}}
+observability: {logs: {debug: false}, usage: {usage-statistics-enabled: true}}
+plugins:
+  enabled: true
+  dir: /opt/cpa-pat-plugins
+  configs:
+    cpa-provider-qoder: {enabled: true, permissions: {auth-read: true}}
+    custom: {untouched: true}
+`
+
 async function mockConfig(page: Page, version = 8, fail = false, initialContent?: string, language = 'zh') {
   let content = initialContent ?? (version === 8 ? nativeYAML : 'host: ""\nport: 18316\napi-keys: [legacy-client]\n')
   const writes: { content: string, api_version: number, revision: string }[] = []
@@ -175,6 +198,14 @@ test('V8 configuration path mapping separates shared Codex, OAuth headers and pa
     'payload-override': 'requests.payload.override',
     'api-keys': 'access.api-keys',
     'rm-secret-key': 'management.secret-key',
+    'plugin-dir': 'plugins.dir',
+    'plugin-configs': 'plugins.configs',
+    'codex-compaction': 'client.codex.compaction',
+    'kv-sync-mode': 'server.kv-store.sync-mode',
+    'google-ultra-client-id': 'oauth.providers.google-ultra.client-id',
+    'meta-connection-pool': 'upstream.meta.connection-pool',
+    'claude-upstream-compression': 'upstream.claude.upstream-request-compression',
+    'claude-caller-reminder': 'upstream.claude.cloak.caller-system-as-reminder',
   })) {
     const field = cpaConfigFields.find(item => item.key === key)!
     expect(cpaConfigPath(field, 8).join('.')).toBe(expected)
@@ -182,11 +213,48 @@ test('V8 configuration path mapping separates shared Codex, OAuth headers and pa
   }
 })
 
+test('Core 0.2.15 settings round-trip typed compaction, KV, plugin and provider values', async ({ page }) => {
+  const writes = await mockConfig(page, 8, false, nativeYAML0215)
+  await page.locator('#cpa-config-plugin-dir').fill('/opt/cpa-pat-plugins-test')
+  await page.getByRole('tab', { name: 'Core 高级配置', exact: true }).click()
+  await expect(page.locator('#cpa-config-codex-compaction')).toHaveValue(/prompt-profile: legacy/)
+  await expect(page.locator('#cpa-config-google-ultra-client-secret')).toHaveValue('synthetic-client-secret')
+  await expect(page.locator('#cpa-config-meta-connection-pool')).toHaveValue(/enabled: false/)
+  await expect(page.locator('#cpa-config-kv-sync-mode')).toContainText('批量同步')
+  await expect(page.locator('#cpa-config-kv-sync-interval')).toHaveValue('10s')
+  await page.locator('#cpa-config-kv-ttl-refresh-threshold').fill('1')
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  await expect(page.getByText('KV 刷新阈值必须大于等于 0 且小于 1', { exact: true })).toBeVisible()
+  expect(writes).toHaveLength(0)
+  await page.locator('#cpa-config-kv-ttl-refresh-threshold').fill('0.5')
+  await page.locator('#cpa-config-kv-sync-mode').click()
+  await page.getByRole('option', { name: '定时同步（可能丢失近期写入）', exact: true }).click()
+  await page.locator('#cpa-config-kv-sync-interval').fill('15s')
+  await page.locator('#cpa-config-google-ultra-client-version').fill('1.2.4')
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  const saved = parse(writes[0].content)
+  expect(saved.plugins).toMatchObject({
+    enabled: true,
+    dir: '/opt/cpa-pat-plugins-test',
+    configs: {
+      'cpa-provider-qoder': { enabled: true, permissions: { 'auth-read': true } },
+      custom: { untouched: true },
+    },
+  })
+  expect(saved.server['kv-store']).toMatchObject({ 'sync-mode': 'periodic', 'sync-interval': '15s', 'ttl-refresh-threshold': 0.5 })
+  expect(saved.oauth.providers['google-ultra']).toMatchObject({ 'client-id': 'synthetic-client-id', 'client-secret': 'synthetic-client-secret', 'client-version': '1.2.4' })
+  expect(saved.client.codex.compaction).toEqual({ 'prompt-profile': 'legacy', 'summary-prompt': 'Keep the task state.' })
+  expect(saved.upstream.meta['connection-pool']).toMatchObject({ enabled: false, 'max-idle-conns-per-host': 2 })
+  expect(saved.upstream.claude).toMatchObject({ 'upstream-request-compression': true, cloak: { 'caller-system-as-reminder': true } })
+})
+
 test('V8 upstream editing preserves untouched empty overrides and refreshes the revision after saving', async ({ page }) => {
   await mockConfig(page)
   let revision = `"${'a'.repeat(64)}"`
   let items = [{ 'api-key': 'synthetic-key', 'base-url': 'https://example.invalid/v1', priority: 3,
-    'credential-id': 'codex-team', websockets: false, 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
+    'credential-id': 'codex-team', websockets: false, 'http-to-websockets': false, 'disable-image-generation': 'chat',
+    'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
     'connection-pool': { enabled: false, 'max-idle-conns-per-host': 2 },
     _cpa_v8: { group: 0, key: 0 },
   }]
@@ -208,13 +276,18 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
   await editor.locator('#upstream-priority').fill('8')
   await expect(editor.locator('#upstream-credential-id')).toHaveValue('codex-team')
   await editor.locator('#upstream-api-key').fill('synthetic-rotated')
+  await expect(editor.locator('#upstream-http-to-websockets')).not.toBeChecked()
+  await editor.locator('#upstream-http-to-websockets').click()
+  await editor.locator('#upstream-disable-image-generation').click()
+  await page.getByRole('option', { name: '仅禁用透传入口', exact: true }).click()
   expect(JSON.parse(await editor.locator('#upstream-connection-pool').inputValue())).toEqual({ enabled: false, 'max-idle-conns-per-host': 2 })
   await editor.getByRole('button', { name: '保存', exact: true }).click()
   await expect(editor).toBeHidden()
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ api_version: 8, revision: `"${'a'.repeat(64)}"` })
   expect(writes[0].items[0]).toMatchObject({
-    priority: 8, 'credential-id': 'codex-team', 'api-key': 'synthetic-rotated', websockets: false, 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
+    priority: 8, 'credential-id': 'codex-team', 'api-key': 'synthetic-rotated', websockets: false, 'http-to-websockets': true,
+    'disable-image-generation': 'passthrough', 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
     'connection-pool': { enabled: false, 'max-idle-conns-per-host': 2 },
     _cpa_v8: { group: 0, key: 0 },
   })

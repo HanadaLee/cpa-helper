@@ -147,6 +147,8 @@ interface UpstreamForm {
   priority: number | null
   disabled: boolean
   websockets: boolean
+  httpToWebsockets: boolean
+  disableImageGeneration: string
   disableCooling: boolean
   headers: HeaderFormRow[]
   models: ModelFormRow[]
@@ -280,6 +282,8 @@ function emptyForm(): UpstreamForm {
     priority: null,
     disabled: false,
     websockets: false,
+    httpToWebsockets: false,
+    disableImageGeneration: '',
     disableCooling: false,
     headers: [],
     models: [],
@@ -310,6 +314,12 @@ function readNumber(item: UpstreamItem, key: string): number | null {
     if (Number.isFinite(parsed)) return parsed
   }
   return null
+}
+
+function readDisableImageGeneration(item: UpstreamItem): string {
+  const value = item['disable-image-generation']
+  if (typeof value === 'boolean') return String(value)
+  return value === 'chat' || value === 'passthrough' ? value : ''
 }
 
 function readObject(value: unknown): UpstreamItem | null {
@@ -440,6 +450,8 @@ function formFromItem(item: UpstreamItem): UpstreamForm {
     priority: readNumber(item, 'priority'),
     disabled: upstreamDisabled(activeSection.value, item),
     websockets: item.websockets === true,
+    httpToWebsockets: item['http-to-websockets'] === true,
+    disableImageGeneration: readDisableImageGeneration(item),
     disableCooling: item['disable-cooling'] === true,
     headers: Object.entries(readObject(item.headers) ?? {}).map(([key, value]) => ({ key, value: String(value) })),
     models: readObjectArray(item, 'models').map((model) => ({
@@ -605,6 +617,12 @@ function setCloakMode(value: unknown) {
   form.cloakMode = value === 'auto' || value === 'always' || value === 'never' ? value : null
 }
 
+function setDisableImageGeneration(value: unknown) {
+  form.disableImageGeneration = value === 'true' || value === 'false' || value === 'chat' || value === 'passthrough'
+    ? value
+    : ''
+}
+
 function setOptionalString(target: UpstreamItem, key: string, value: string) {
   const normalized = value.trim()
   if (normalized) target[key] = normalized
@@ -647,7 +665,8 @@ function retainUneditedV8Fields(payload: UpstreamItem): UpstreamItem {
     models: ['models'], headers: ['headers'], 'base-url': ['baseUrl'], prefix: ['prefix'],
     priority: ['priority'], 'disable-cooling': ['disableCooling'], name: ['name'],
     'api-key-entries': ['apiKeyEntries'], disabled: ['disabled'], 'api-key': ['apiKey'],
-    'proxy-url': ['proxyUrl'], websockets: ['websockets'], 'excluded-models': ['excludedModels', 'disabled'],
+    'proxy-url': ['proxyUrl'], websockets: ['websockets'], 'http-to-websockets': ['httpToWebsockets'],
+    'disable-image-generation': ['disableImageGeneration'], 'excluded-models': ['excludedModels', 'disabled'],
     cloak: ['cloakMode', 'cloakStrict', 'cloakCacheUserId', 'cloakSensitiveWords'],
     'experimental-cch-signing': ['experimentalCCHSigning'],
   }
@@ -733,6 +752,15 @@ function buildPayload(): UpstreamItem | null {
   setOptionalString(existing, 'proxy-url', form.proxyUrl)
   if (form.websockets) existing.websockets = true
   else delete existing.websockets
+  if (activeSection.value === 'codex-api-key' && apiVersion.value === 8) {
+    if (form.httpToWebsockets) existing['http-to-websockets'] = true
+    else delete existing['http-to-websockets']
+    const imageMode = form.disableImageGeneration
+    if (imageMode === 'true') existing['disable-image-generation'] = true
+    else if (imageMode === 'false') existing['disable-image-generation'] = false
+    else if (imageMode === 'chat' || imageMode === 'passthrough') existing['disable-image-generation'] = imageMode
+    else delete existing['disable-image-generation']
+  }
   const excluded = lineValues(form.excludedModels).filter((model) => model !== '*')
   if (form.disabled) excluded.unshift('*')
   if (excluded.length > 0) existing['excluded-models'] = excluded
@@ -1205,6 +1233,17 @@ void loadGroupMemberships()
                   </FieldContent>
                   <Switch v-model="form.websockets" />
                 </Field>
+                <Field
+                  v-if="apiVersion === 8 && activeSection === 'codex-api-key'"
+                  orientation="horizontal"
+                  class="switch-option"
+                >
+                  <FieldContent>
+                    <FieldTitle>{{ t('HTTP 转 WebSockets', 'HTTP to WebSockets') }}</FieldTitle>
+                    <FieldDescription>{{ t('普通 HTTP 请求使用上游 WebSocket 传输。', 'Route regular HTTP requests through the upstream WebSocket transport.') }}</FieldDescription>
+                  </FieldContent>
+                  <Switch id="upstream-http-to-websockets" v-model="form.httpToWebsockets" />
+                </Field>
                 <Field orientation="horizontal" class="switch-option">
                   <FieldContent>
                     <FieldTitle>{{ t('禁用冷却调度', 'Disable cooldown scheduling') }}</FieldTitle>
@@ -1214,6 +1253,22 @@ void loadGroupMemberships()
               </FieldGroup>
 
               <FieldGroup v-if="apiVersion === 8">
+                <Field v-if="activeSection === 'codex-api-key'">
+                  <FieldLabel for="upstream-disable-image-generation">{{ t('图像生成限制', 'Image generation restriction') }}</FieldLabel>
+                  <Select :model-value="form.disableImageGeneration || 'inherit'" @update:model-value="setDisableImageGeneration">
+                    <SelectTrigger id="upstream-disable-image-generation"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="inherit">{{ t('继承分组或全局设置', 'Inherit group or global setting') }}</SelectItem>
+                        <SelectItem value="false">{{ t('不限制', 'Disabled') }}</SelectItem>
+                        <SelectItem value="true">{{ t('全部禁用', 'Disable all') }}</SelectItem>
+                        <SelectItem value="chat">{{ t('仅禁用聊天入口', 'Disable chat only') }}</SelectItem>
+                        <SelectItem value="passthrough">{{ t('仅禁用透传入口', 'Disable passthrough only') }}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>{{ t('仅影响此 Codex 上游凭证；空值继承分组默认或全局设置。', 'Applies only to this Codex API-key credential; inherit uses the group default or global setting.') }}</FieldDescription>
+                </Field>
                 <Field>
                   <FieldLabel for="upstream-connection-pool">{{ t('连接池配置（JSON）', 'Connection pool configuration (JSON)') }}</FieldLabel>
                   <Textarea id="upstream-connection-pool" v-model="form.connectionPool" :rows="4" :placeholder="t('留空使用分组默认值；设置 enabled: false 可停用', 'Leave empty to inherit the group; set enabled: false to disable')" />

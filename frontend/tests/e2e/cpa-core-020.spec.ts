@@ -56,6 +56,51 @@ test('header currency symbol matches adjacent icons and routine verification sta
   await expect(page.locator('[data-slot="table-body"] .account-table-meta .account-table-chip.is-type')).toHaveCount(0)
 })
 
+test('PAT provider labels, Google AI Ultra OAuth and HTTP-to-WebSockets editing are available', async ({ page }) => {
+  const accounts = [
+    ['fixture.json', 'codex'],
+    ['qoder.json', 'qoder'],
+    ['codebuddy.json', 'codebuddy'],
+    ['copilot.json', 'copilot'],
+    ['ollama.json', 'ollama-cloud'],
+    ['coding-plan.json', 'zcode-coding-plan'],
+    ['google-ultra.json', 'google-ultra'],
+  ].map(([name, provider]) => ({
+    ...account, name, provider,
+    email: name === 'fixture.json' ? 'fixture@example.invalid' : `${provider}@example.invalid`, requires_sign_in: false,
+  }))
+  const { oauthRequests } = await mockCore(page, undefined, accounts)
+  const updates: Record<string, unknown>[] = []
+  await page.route('**/api/codex-keeper/auth-files/fixture.json', route => {
+    if (route.request().method() === 'PATCH') updates.push(route.request().postDataJSON() as Record<string, unknown>)
+    return route.fulfill({ json: { json: { type: 'codex', http_to_websockets: false } } })
+  })
+  await page.goto('/admin/credential-mgmt')
+  for (const [name, label] of [
+    ['qoder.json', 'Qoder'], ['codebuddy.json', 'CodeBuddy'], ['copilot.json', 'GitHub Copilot'],
+    ['ollama.json', 'Ollama Cloud'], ['coding-plan.json', 'Coding Plan'], ['google-ultra.json', 'Google AI Ultra'],
+  ]) {
+    const row = page.locator('[data-slot="table-row"]').filter({ hasText: name })
+    await expect(row.locator('.credential-provider-cell')).toContainText(label)
+  }
+
+  await page.getByRole('button', { name: 'OAuth 登录', exact: true }).click()
+  const oauthDialog = page.getByRole('dialog', { name: 'OAuth 登录', exact: true })
+  await oauthDialog.getByRole('combobox').click()
+  await page.getByRole('option', { name: 'Google AI Ultra', exact: true }).click()
+  await oauthDialog.getByRole('button', { name: '开始 Google AI Ultra 登录', exact: true }).click()
+  await expect.poll(() => oauthRequests[0]?.provider).toBe('google-ultra')
+  await oauthDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+  await openActions(page)
+  await page.getByRole('menuitem', { name: '认证文件管理', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: /认证文件管理 - fixture.json/ })
+  await expect(editor.locator('#credential-http-to-websockets')).not.toBeChecked()
+  await editor.locator('#credential-http-to-websockets').click()
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => updates).toEqual([{ http_to_websockets: true }])
+})
+
 async function openActions(page: Page) {
   await page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true }).click()
 }

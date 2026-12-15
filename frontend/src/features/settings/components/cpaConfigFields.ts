@@ -1,4 +1,4 @@
-export type CPAConfigFieldKind = 'boolean' | 'string' | 'number' | 'select' | 'string-list' | 'integer-list' | 'yaml' | 'yaml-object'
+export type CPAConfigFieldKind = 'boolean' | 'string' | 'number' | 'decimal' | 'select' | 'string-list' | 'integer-list' | 'yaml' | 'yaml-object'
 
 export interface CPAConfigOption {
   value: string
@@ -78,6 +78,8 @@ export const cpaConfigSections: CPAConfigSectionDefinition[] = [
       { key: 'rm-panel-repo', path: ['remote-management', 'panel-github-repository'], kind: 'string', labelZH: '面板仓库', labelEN: 'Panel repository', placeholder: 'owner/repository' },
       { key: 'api-keys', path: ['api-keys'], kind: 'string-list', labelZH: '客户端 API 密钥', labelEN: 'Client API keys', descriptionZH: '每行填写一个密钥。', descriptionEN: 'Enter one key per line.', wide: true, secret: true },
       booleanField('plugins-enabled', ['plugins', 'enabled'], '启用插件', 'Enable plugins', '启用 CPA 插件运行时。', 'Enable the CPA plugin runtime.'),
+      { key: 'plugin-dir', path: ['plugins', 'dir'], kind: 'string', labelZH: '插件目录', labelEN: 'Plugin directory', placeholder: '/opt/cpa-pat-plugins', descriptionZH: '填写包含动态库插件的目录；完整插件版镜像的预置目录为 /opt/cpa-pat-plugins。', descriptionEN: 'Directory containing dynamic plugin libraries; the full plugin image bundles its plugins in /opt/cpa-pat-plugins.' },
+      { key: 'plugin-configs', path: ['plugins', 'configs'], kind: 'yaml-object', labelZH: '插件配置', labelEN: 'Plugin configurations', descriptionZH: '按插件 ID 配置启用状态、权限和插件私有参数。', descriptionEN: 'Map plugin IDs to enabled flags, permissions and plugin-specific settings.', wide: true },
       { key: 'plugin-store-sources', path: ['plugins', 'store-sources'], kind: 'string-list', labelZH: '插件源', labelEN: 'Plugin store sources', descriptionZH: '每行填写一个插件源地址。', descriptionEN: 'Enter one plugin source URL per line.', wide: true },
       { key: 'plugin-store-auth', path: ['plugins', 'store-auth'], kind: 'yaml', labelZH: '插件源认证规则', labelEN: 'Plugin store authentication', descriptionZH: '使用 YAML 编辑认证规则数组。', descriptionEN: 'Edit the authentication rule array as YAML.', wide: true },
     ],
@@ -250,6 +252,7 @@ cpaConfigSections.push({
   v8Only: true,
   fields: [
     { key: 'usage-detail-max-records', path: ['observability', 'usage', 'usage-detail-max-records'], kind: 'number', labelZH: '内存用量明细上限（条）', labelEN: 'In-memory usage detail limit (records)', placeholder: '0', descriptionZH: '每个 Core 实例独立计数，0 为不限。调低上限会淘汰最早写入的明细，不改变累计用量、采集队列或 Helper 的历史账单。', descriptionEN: 'Per Core instance; 0 means unlimited. Lowering the limit evicts the oldest recorded details without changing lifetime counters, the collection queue or historical Helper bills.' },
+    { key: 'codex-compaction', path: ['client', 'codex', 'compaction'], kind: 'yaml-object', labelZH: 'Codex 压缩交接配置', labelEN: 'Codex compaction handoff', descriptionZH: '配置 prompt-profile（codex 或 legacy），以及可选的 summary-prompt 和 summary-prefix。', descriptionEN: 'Configure prompt-profile (codex or legacy), and optional summary-prompt and summary-prefix.', wide: true },
     { key: 'resource-allowlists', path: ['access', 'resource-allowlists'], kind: 'yaml-object', labelZH: '资源授权名单', labelEN: 'Resource allowlists', descriptionZH: '按认证文件、上游凭证 ID 或模型填写客户端 Key 的 ref，不填写明文密钥。资源值为 [] 时拒绝所有客户端。', descriptionEN: 'Map auth-files, upstream-api-keys or models to client key refs, not plaintext keys. An empty array denies every client for that resource.', wide: true },
     booleanField('auto-model-enabled', ['routing', 'auto-model', 'enabled'], '启用全局自动选模', 'Enable global auto model selection', '仅用于没有显式 auto 别名的请求。', 'Applies only when no explicit auto alias exists.'),
     { key: 'auto-model-candidates', path: ['routing', 'auto-model', 'candidates'], kind: 'string-list', labelZH: '自动选模候选顺序', labelEN: 'Auto model candidates', descriptionZH: '每行一个模型，按填写顺序选择。', descriptionEN: 'Enter one model per line in selection order.', wide: true },
@@ -257,6 +260,13 @@ cpaConfigSections.push({
     booleanField('claude-oauth-create-key-scope', ['oauth', 'providers', 'claude', 'oauth-include-create-api-key'], 'Claude OAuth 请求创建密钥权限', 'Request the Claude OAuth key creation scope', '只影响后续 OAuth 登录。', 'Only applies to subsequent OAuth logins.', true),
     booleanField('kv-disabled', ['server', 'kv-store', 'disabled'], '禁用本地 KV', 'Disable local KV', '关闭本地 KV 持久化。', 'Disable local KV persistence.'),
     { key: 'kv-path', path: ['server', 'kv-store', 'path'], kind: 'string', labelZH: 'KV 文件路径', labelEN: 'KV file path', descriptionZH: '留空时使用认证目录中的 kv.db。', descriptionEN: 'Defaults to kv.db in the authentication directory.' },
+    { key: 'kv-sync-mode', path: ['server', 'kv-store', 'sync-mode'], kind: 'select', labelZH: 'KV 同步模式', labelEN: 'KV sync mode', defaultValue: 'sync', options: [
+      { value: 'sync', labelZH: '每次写入同步', labelEN: 'Sync each write' },
+      { value: 'batch', labelZH: '批量同步', labelEN: 'Batch fsync' },
+      { value: 'periodic', labelZH: '定时同步（可能丢失近期写入）', labelEN: 'Periodic sync (may lose recent writes)' },
+    ], descriptionZH: 'local bbolt 的落盘方式。periodic 性能更好，但异常断电后可能需要删除 kv.db。', descriptionEN: 'Local bbolt durability mode. Periodic is faster but an abrupt crash may require removing kv.db.' },
+    { key: 'kv-sync-interval', path: ['server', 'kv-store', 'sync-interval'], kind: 'string', labelZH: 'KV 定时同步间隔', labelEN: 'KV periodic sync interval', placeholder: '5s', descriptionZH: '仅 periodic 模式使用，最小 100ms。', descriptionEN: 'Used only by periodic mode; minimum 100ms.' },
+    { key: 'kv-ttl-refresh-threshold', path: ['server', 'kv-store', 'ttl-refresh-threshold'], kind: 'decimal', labelZH: 'KV 刷新阈值', labelEN: 'KV refresh threshold', placeholder: '0', descriptionZH: '0 表示每次命中都刷新；0 到 1 之间时可跳过剩余 TTL 仍充足的滑动续期写入。', descriptionEN: '0 refreshes on every hit; values between 0 and 1 skip sliding-TTL writes while remaining TTL is still sufficient.' },
     booleanField('save-cooldown', ['routing', 'cooldown', 'save-cooldown-status'], '持久保存冷却状态', 'Persist cooldown state', '在凭证文件旁保存冷却状态。', 'Save cooldown state next to credential files.'),
     booleanField('session-subagents', ['routing', 'session-affinity-subagents'], '子代理继承会话亲和', 'Inherit session affinity for subagents', '启用会话亲和时，子代理优先继承父会话凭证。', 'When session affinity is enabled, subagents prefer their parent session credential.', true),
     { key: 'session-rebind', path: ['routing', 'session-affinity-rebind-on'], kind: 'select', labelZH: '会话重新绑定策略', labelEN: 'Session rebind policy', defaultValue: 'any', options: [
@@ -276,6 +286,12 @@ cpaConfigSections.push({
     { key: 'codex-model-fallback', path: ['upstream', 'codex', 'model-fallback'], kind: 'yaml-object', labelZH: 'Codex 模型回退', labelEN: 'Codex model fallback', wide: true },
     { key: 'codex-continuity', path: ['upstream', 'codex', 'rate-limit-continuity'], kind: 'yaml-object', labelZH: 'Codex 限流连续性', labelEN: 'Codex rate-limit continuity', wide: true },
     { key: 'claude-timezone', path: ['upstream', 'claude', 'header-defaults', 'timezone'], kind: 'string', labelZH: 'Claude 时区', labelEN: 'Claude timezone' },
+    booleanField('claude-upstream-compression', ['upstream', 'claude', 'upstream-request-compression'], 'Claude 上游请求压缩', 'Claude upstream request compression', '对 api.anthropic.com 的请求体启用 gzip 压缩。', 'Enable gzip request bodies for api.anthropic.com.'),
+    booleanField('claude-caller-reminder', ['upstream', 'claude', 'cloak', 'caller-system-as-reminder'], 'Claude 调用方提示放入首轮用户消息', 'Place Claude caller prompts in first user message', '伪装 Claude 请求时，将调用方 system prompt 作为 system-reminder 放入首条用户消息。', 'Place caller system prompts into the first user message as system-reminder blocks when cloaking Claude requests.'),
+    { key: 'meta-connection-pool', path: ['upstream', 'meta', 'connection-pool'], kind: 'yaml-object', labelZH: 'Meta 连接池配置', labelEN: 'Meta connection pool', descriptionZH: '配置上游 HTTP/1.1 连接池的 enabled、idle-conn-timeout 和 max-idle-conns-per-host。', descriptionEN: 'Configure upstream HTTP/1.1 pooling with enabled, idle-conn-timeout and max-idle-conns-per-host.', wide: true },
+    { key: 'google-ultra-client-id', path: ['oauth', 'providers', 'google-ultra', 'client-id'], kind: 'string', labelZH: 'Google AI Ultra OAuth Client ID', labelEN: 'Google AI Ultra OAuth Client ID', descriptionZH: '与 Client Secret、Client Version 同时配置后启用 Google AI Ultra 登录。', descriptionEN: 'Configure together with Client Secret and Client Version to enable Google AI Ultra login.' },
+    { key: 'google-ultra-client-secret', path: ['oauth', 'providers', 'google-ultra', 'client-secret'], kind: 'string', secret: true, labelZH: 'Google AI Ultra OAuth Client Secret', labelEN: 'Google AI Ultra OAuth Client Secret' },
+    { key: 'google-ultra-client-version', path: ['oauth', 'providers', 'google-ultra', 'client-version'], kind: 'string', labelZH: 'Google AI Ultra Client Version', labelEN: 'Google AI Ultra Client Version', descriptionZH: '作为 x-goog-api-client 和 User-Agent 使用的客户端版本标识。', descriptionEN: 'Client version used for x-goog-api-client and User-Agent.' },
   ],
 })
 

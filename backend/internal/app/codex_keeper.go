@@ -3159,13 +3159,14 @@ func keeperOAuthProvider(value string) (string, string, error) {
 		provider = "codex"
 	}
 	endpoints := map[string]string{
-		"codex":       "codex-auth-url",
-		"anthropic":   "anthropic-auth-url",
-		"antigravity": "antigravity-auth-url",
-		"gemini-cli":  "gemini-cli-auth-url",
-		"kimi":        "kimi-auth-url",
-		"xai":         "xai-auth-url",
-		"meta":        "meta-auth-url",
+		"codex":        "codex-auth-url",
+		"anthropic":    "anthropic-auth-url",
+		"antigravity":  "antigravity-auth-url",
+		"gemini-cli":   "gemini-cli-auth-url",
+		"kimi":         "kimi-auth-url",
+		"xai":          "xai-auth-url",
+		"meta":         "meta-auth-url",
+		"google-ultra": "google-ultra-auth-url",
 	}
 	endpoint, ok := endpoints[provider]
 	if !ok {
@@ -3906,7 +3907,7 @@ func (a *App) updateKeeperRemoteAuthFileFields(ctx context.Context, cfg AppConfi
 				return validationError(fmt.Sprintf("认证文件字段 %s 超出允许范围", key))
 			}
 			payload[key] = int(number)
-		case "websockets", "using_api":
+		case "websockets", "using_api", "http_to_websockets":
 			enabled, ok := value.(bool)
 			if !ok {
 				return validationError(fmt.Sprintf("认证文件字段 %s 必须是布尔值", key))

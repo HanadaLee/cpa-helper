@@ -381,6 +381,7 @@ export interface CodexKeeperAuthFileFields {
   weight?: number | null
   request_retry?: number | null
   websockets?: boolean
+  http_to_websockets?: boolean
   using_api?: boolean
   note?: string
   headers?: Record<string, string>
@@ -421,7 +422,7 @@ export interface CodexKeeperOAuthStartResponse {
   state: string
 }
 
-export type CredentialOAuthProvider = 'codex' | 'anthropic' | 'antigravity' | 'gemini-cli' | 'kimi' | 'xai' | 'meta'
+export type CredentialOAuthProvider = 'codex' | 'anthropic' | 'antigravity' | 'gemini-cli' | 'kimi' | 'xai' | 'meta' | 'google-ultra'
 
 export interface CodexKeeperOAuthStatusResponse {
   status: string

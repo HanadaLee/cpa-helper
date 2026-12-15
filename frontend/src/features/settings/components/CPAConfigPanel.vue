@@ -151,18 +151,25 @@ function writeFieldValue(document: ReturnType<typeof parseDocument>, field: CPAC
     case 'boolean':
       document.setIn(path, value === true)
       break
-    case 'number': {
+    case 'number':
+    case 'decimal': {
       const text = String(value).trim()
       if (text === '') {
         document.deleteIn(path)
         break
       }
-      if (!/^-?\d+$/.test(text) || !Number.isSafeInteger(Number(text))) {
+      const number = Number(text)
+      if (field.kind === 'number' && (!/^-?\d+$/.test(text) || !Number.isSafeInteger(number))) {
         throw new Error(t(`${field.labelZH}必须是整数`, `${field.labelEN} must be an integer`))
       }
-      const number = Number(text)
+      if (field.kind === 'decimal' && (!/^\d+(?:\.\d+)?$/.test(text) || !Number.isFinite(number))) {
+        throw new Error(t(`${field.labelZH}必须是非负数字`, `${field.labelEN} must be a non-negative number`))
+      }
       if (field.key === 'usage-detail-max-records' && number < 0) {
         throw new Error(t('内存用量明细上限不能为负数', 'The in-memory usage detail limit cannot be negative'))
+      }
+      if (field.key === 'kv-ttl-refresh-threshold' && number >= 1) {
+        throw new Error(t('KV 刷新阈值必须大于等于 0 且小于 1', 'KV refresh threshold must be at least 0 and less than 1'))
       }
       if (field.key === 'port' && (number < 1 || number > 65535)) {
         throw new Error(t('监听端口必须在 1 到 65535 之间', 'Listen port must be between 1 and 65535'))
@@ -385,7 +392,8 @@ onMounted(loadConfig)
                   <Input
                     v-else
                     :id="`cpa-config-${field.key}`"
-                    :type="field.secret ? 'password' : field.kind === 'number' ? 'number' : 'text'"
+                    :type="field.secret ? 'password' : field.kind === 'number' || field.kind === 'decimal' ? 'number' : 'text'"
+                    :step="field.kind === 'decimal' ? 'any' : undefined"
                     :model-value="scalarValue(field)"
                     :placeholder="field.placeholder"
                     @update:model-value="updateScalar(field, $event)"

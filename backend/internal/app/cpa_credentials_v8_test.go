@@ -58,6 +58,44 @@ func TestCPACredentialsV8LifecycleAndNativeOperations(t *testing.T) {
 	}
 }
 
+func TestCPAGoogleUltraOAuthAndHTTPToWebsocketsFields(t *testing.T) {
+	oauthCalls := 0
+	fieldPatches := 0
+	h, cookies := cpaManagementTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/oauth/auth-url":
+			oauthCalls++
+			if r.URL.Query().Get("provider") != "google-ultra" || r.URL.Query().Get("is_webui") != "true" {
+				t.Errorf("unexpected Google AI Ultra OAuth query: %s", r.URL.RawQuery)
+			}
+			_, _ = io.WriteString(w, `{"url":"https://auth.example.invalid/google-ultra","state":"google-ultra-state"}`)
+		case "/v0/management/auth-files/fields":
+			fieldPatches++
+			var body map[string]any
+			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&body) != nil {
+				t.Errorf("invalid auth-file fields request: %s", r.Method)
+				http.Error(w, "invalid", http.StatusBadRequest)
+				return
+			}
+			if body["name"] != "fixture.json" || body["http_to_websockets"] != true {
+				t.Errorf("http_to_websockets patch not forwarded: %#v", body)
+			}
+			_, _ = io.WriteString(w, `{"status":"ok"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	var started map[string]string
+	requestJSON(t, h, http.MethodPost, "/api/codex-keeper/oauth/start", map[string]any{"provider": "google-ultra"}, cookies, &started)
+	if started["state"] != "google-ultra-state" {
+		t.Fatalf("Google AI Ultra OAuth response = %#v", started)
+	}
+	requestJSON(t, h, http.MethodPatch, "/api/codex-keeper/auth-files/fixture.json", map[string]any{"http_to_websockets": true}, cookies, nil)
+	if oauthCalls != 1 || fieldPatches != 1 {
+		t.Fatalf("oauthCalls=%d fieldPatches=%d", oauthCalls, fieldPatches)
+	}
+}
+
 func TestCPACredentialsAuthenticationErrorNeverFallsBack(t *testing.T) {
 	legacy := 0
 	h, cookies := cpaManagementTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

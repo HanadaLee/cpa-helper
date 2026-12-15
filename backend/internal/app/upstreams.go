@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -542,22 +544,67 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 		if request.APIVersion != 8 || request.Revision != native.Revision {
 			return conflictError("CPA 配置已被修改，请重新加载并核对后再保存")
 		}
-		groups, err := rebuildUpstreamsV8(native.Groups[upstreamV8Family(section)], items, section)
+		family := upstreamV8Family(section)
+		groups, err := rebuildUpstreamsV8(native.Groups[family], items, section)
 		if err != nil {
 			return err
+		}
+		removedCredentialIDs := removedResourceGroupUpstreamIDs(native.Groups[family], groups)
+		var removedMemberships []resourceGroupUpstreamRecord
+		var removedRules resourceAllowlistRules
+		putRevision := request.Revision
+		if len(removedCredentialIDs) > 0 {
+			a.resourceGroupMu.Lock()
+			defer a.resourceGroupMu.Unlock()
+			removedMemberships, err = a.detachResourceGroupUpstreamsLocked(r.Context(), removedCredentialIDs)
+			if err != nil {
+				return err
+			}
+			removedRules, err = a.removeResourceGroupAllowlistRules(r.Context(), cfg, nil, removedCredentialIDs)
+			if err != nil {
+				a.rollbackResourceGroupUpstreamRemoval(r.Context(), cfg, removedMemberships, removedRules)
+				return err
+			}
+			// The allowlist and upstream section share one Core config revision.
+			// Reload after clearing the generated rules and refuse to overwrite a
+			// concurrent upstream edit made since the browser's original read.
+			latest, loadErr := a.loadUpstreamsV8(r, cfg)
+			if loadErr != nil {
+				a.rollbackResourceGroupUpstreamRemoval(r.Context(), cfg, removedMemberships, removedRules)
+				return loadErr
+			}
+			if latest == nil || !reflect.DeepEqual(latest.Groups[family], native.Groups[family]) {
+				a.rollbackResourceGroupUpstreamRemoval(r.Context(), cfg, removedMemberships, removedRules)
+				return conflictError("CPA 配置已被修改，请重新加载并核对后再保存")
+			}
+			putRevision = latest.Revision
 		}
 		payload, err := json.Marshal(groups)
 		if err != nil {
 			return err
 		}
 		response, _, err := a.keeperRawRequest(r.Context(), cfg, http.MethodPut,
-			"/v8/management/config/api-keys/"+upstreamV8Family(section), nil, payload, "application/json",
-			time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second, cpaConfigMaxBytes, http.Header{"If-Match": {request.Revision}})
+			"/v8/management/config/api-keys/"+family, nil, payload, "application/json",
+			time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second, cpaConfigMaxBytes, http.Header{"If-Match": {putRevision}})
 		if response != nil && (response.StatusCode == http.StatusPreconditionFailed || response.StatusCode == http.StatusPreconditionRequired) {
+			if len(removedCredentialIDs) > 0 {
+				a.rollbackResourceGroupUpstreamRemoval(r.Context(), cfg, removedMemberships, removedRules)
+			}
 			return conflictError("CPA 配置已被修改，请重新加载并核对后再保存")
 		}
 		if err != nil {
+			if len(removedCredentialIDs) > 0 {
+				a.rollbackResourceGroupUpstreamRemoval(r.Context(), cfg, removedMemberships, removedRules)
+			}
 			return err
+		}
+		if len(removedCredentialIDs) > 0 {
+			if cleanupErr := a.deleteResourceGroupSyncStatesLocked(r.Context(), resourceGroupTypeUpstream, removedCredentialIDs); cleanupErr != nil {
+				log.Printf("remove resource group upstream sync state failed: %v", cleanupErr)
+			}
+			if _, syncErr := a.syncResourceGroupsLocked(r.Context()); syncErr != nil {
+				log.Printf("resource group sync after upstream delete failed: %v", syncErr)
+			}
 		}
 		a.rememberProxies(r.Context(), items)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})

@@ -658,6 +658,23 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
+	authFiles, err := a.listKeeperRemoteAuthFiles(ctx, cfg)
+	if err != nil {
+		return resourceGroupSyncMeta{}, err
+	}
+	availableAuth := make(map[string]struct{})
+	for name := range keeperRemoteAuthFilesByName(authFiles) {
+		availableAuth[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+	}
+	for index := range state.groups {
+		retained := make([]string, 0, len(state.groups[index].AuthFiles))
+		for _, name := range state.groups[index].AuthFiles {
+			if _, ok := availableAuth[strings.ToLower(strings.TrimSpace(name))]; ok {
+				retained = append(retained, name)
+			}
+		}
+		state.groups[index].AuthFiles = retained
+	}
 	config, revision, err := a.loadResourceGroupUpstreamConfig(ctx, cfg)
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
@@ -738,6 +755,16 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 	for _, membership := range resolvedUpstreams {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_group_upstreams(group_id, credential_id, fingerprint) VALUES (?, ?, ?)`, membership.GroupID, membership.CredentialID, membership.Fingerprint); err != nil {
 			return resourceGroupSyncMeta{}, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_group_auth_files`); err != nil {
+		return resourceGroupSyncMeta{}, err
+	}
+	for _, group := range state.groups {
+		for _, authFile := range group.AuthFiles {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO resource_group_auth_files(group_id, auth_file) VALUES (?, ?)`, group.ID, authFile); err != nil {
+				return resourceGroupSyncMeta{}, err
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_group_sync_state WHERE resource_type IN (?, ?)`, resourceGroupTypeAuthFile, resourceGroupTypeUpstream); err != nil {

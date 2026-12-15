@@ -351,7 +351,7 @@ Use the System Settings page to configure:
 - Balance consumption uses the USD amount estimated from current model prices. The fixed order is monthly balance first, then lifetime balance for any overflow.
 - When both balances are unavailable or exhausted, CPA-Helper removes that user's locally bound API keys from CPA, but it does not disable the login account. The user can still sign in and view the reason.
 - Monthly balance resets by the `Asia/Shanghai` calendar month. Entering a new month, adding balance or switching the user back to unlimited automatically restores keys that were paused only because of balance exhaustion.
-- Unpriced usage does not consume balance, but CPA-Helper records it as an unpriced balance event and surfaces the warning to admins and the affected user.
+- Unpriced usage does not consume balance. User-facing pages do not show unpriced notices, counts or badges; administrators can still review unpriced usage and settle it from administrative pages.
 
 ### CNY Estimates and Cost Exports
 

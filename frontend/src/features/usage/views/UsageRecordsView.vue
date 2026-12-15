@@ -774,7 +774,10 @@ function uncachedInputTokens(row: UsageRecordListItem): number {
 }
 
 function formatRecordCost(record: UsageRecordListItem): string {
-  return record.unpriced ? t('未定价', 'Unpriced') : formatUsd(record.estimated_cost_usd)
+  if (record.unpriced) {
+    return isAccountScope.value ? '-' : t('未定价', 'Unpriced')
+  }
+  return formatUsd(record.estimated_cost_usd)
 }
 
 const detailRows = computed(() => {

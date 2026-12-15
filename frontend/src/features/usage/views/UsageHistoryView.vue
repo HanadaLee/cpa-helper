@@ -840,7 +840,7 @@ function quotaStatusTitle(quota: UserQuotaStatus | null): string {
   if (quota.sync_error) {
     notes.push(t('Key 同步异常', 'Key sync error'))
   }
-  if (quota.unpriced_records > 0) {
+  if (!isAccountScope.value && quota.unpriced_records > 0) {
     notes.push(t(`历史未定价 ${formatInteger(quota.unpriced_records)} 条`, `${formatInteger(quota.unpriced_records)} historical unpriced records`))
   }
   if (quota.paused) {
@@ -1108,12 +1108,12 @@ const anomalyStats = computed(() => [
     value: formatInteger(summary.value?.failed_records ?? failedSummary.value?.total_records ?? 0),
     tone: 'danger',
   },
-  {
+  ...(!isAccountScope.value ? [{
     key: 'unpriced',
     label: t('未计价', 'Unpriced'),
     value: formatInteger(summary.value?.unpriced_records ?? 0),
     tone: (summary.value?.unpriced_records ?? 0) > 0 ? 'warning' : 'success',
-  },
+  }] : []),
 ])
 
 const providerDistributionLegend = computed(() =>
@@ -1160,7 +1160,7 @@ onBeforeUnmount(() => {
           data-testid="usage-balance"
           :class="{
             'is-paused': quotaStatus?.paused,
-            'is-warning': (quotaStatus?.unpriced_records ?? 0) > 0 || !!quotaStatus?.sync_error,
+            'is-warning': !!quotaStatus?.sync_error,
           }"
           :title="quotaStatusTitle(quotaStatus)"
           :aria-label="quotaStatusTitle(quotaStatus)"
@@ -1989,7 +1989,7 @@ onBeforeUnmount(() => {
 
 .anomaly-stat-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
   gap: 7px;
 }
 

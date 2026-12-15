@@ -509,9 +509,6 @@ function quotaFootnotes(quota: UserQuotaStatus | null): string[] {
   if (quota.sync_error) {
     notes.push(t('Key 同步异常', 'Key sync error'))
   }
-  if (quota.unpriced_records > 0) {
-    notes.push(t(`未定价 ${formatInteger(quota.unpriced_records)} 条`, `${formatInteger(quota.unpriced_records)} unpriced records`))
-  }
   if (quota.paused) {
     notes.push(t('Key 已因余额暂停', 'Key paused due to balance'))
   }
@@ -944,13 +941,6 @@ onMounted(refresh)
               {{ t('当前账号的 API 密钥已暂停。补充额度或进入新的日、周周期后，系统会自动恢复可用密钥。', 'API keys for this account are paused. They are restored automatically after quota is added or a new daily or weekly period begins.') }}
             </AlertDescription>
           </Alert>
-          <Alert v-else-if="quotaStatus?.unpriced_records">
-            <AlertTitle>{{ t('存在未定价用量', 'Unpriced usage found') }}</AlertTitle>
-            <AlertDescription>
-              {{ t(`当前账号存在 ${formatInteger(quotaStatus.unpriced_records)} 条未定价用量，未计入额度扣减。`, `This account has ${formatInteger(quotaStatus.unpriced_records)} unpriced usage records that are not deducted from quota.`) }}
-            </AlertDescription>
-          </Alert>
-
           <div v-if="generatedApiKey" class="generated-key-box">
             <div class="generated-key-main">
               <div class="generated-key-title">{{ t('新创建的密钥', 'Newly created key') }}</div>

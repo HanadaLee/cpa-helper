@@ -21,7 +21,7 @@ const quota = {
   paused_at: null,
   pause_reason: null,
   sync_error: null,
-  unpriced_records: 0,
+  unpriced_records: 1,
   can_create_keys: true,
   started_at: null,
 }
@@ -41,7 +41,7 @@ const summary = {
   zero_token_records: 0,
   average_ttft_ms: 120,
   estimated_cost_usd: 1.2345,
-  unpriced_records: 0,
+  unpriced_records: 1,
 }
 
 const trend = [
@@ -242,6 +242,7 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   const cost = page.locator('[data-metric="cost"]')
   await expect(cost.locator('.metric-value')).toHaveText('$1.2345')
   await expect(cost).not.toContainText('¥')
+  await expect(page.locator('.area-anomaly')).toContainText('未计价')
   await page.screenshot({ path: 'test-results/usage-layout-admin.png', fullPage: true, animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
@@ -278,6 +279,10 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await expect(page.locator('[data-page-title]')).toHaveText('我的用量')
   await expect(page.locator('.area-primary-ranking')).toContainText('Fixture key')
   await expect(page.locator('.area-primary-ranking .ranking-label-line span').first()).toHaveText('34 次 211.8M')
+  const accountBalance = page.getByTestId('usage-balance')
+  await expect(accountBalance).not.toHaveClass(/is-warning/)
+  await expect(accountBalance).not.toHaveAttribute('title', /未定价/)
+  await expect(page.locator('main.content')).not.toContainText(/未计价|未定价/)
 
   await page.goto('/account/keys')
   const costMetric = page.locator('.api-key-metric').filter({ hasText: '今日费用' })
@@ -287,6 +292,8 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await expect(balanceMetric).toContainText('$4.4845')
   await expect(balanceMetric).not.toContainText('¥')
   await expect(balanceMetric).toContainText('日配额 $1.2345 / $2.0000')
+  await expect(balanceMetric).not.toContainText(/未定价|未计价/)
+  await expect(page.locator('.api-key-panel')).not.toContainText(/未定价|未计价/)
   await page.getByTestId('currency-toggle').click()
   await expect(costMetric).toContainText('¥8.9501')
   await expect(costMetric).not.toContainText('$')

@@ -14,7 +14,7 @@ const { t } = useI18n()
       <Button
         variant="ghost"
         size="icon"
-        class="text-base font-semibold"
+        class="text-base"
         data-testid="currency-toggle"
         :aria-label="t('切换货币', 'Switch currency')"
         :aria-pressed="displayCurrency === 'CNY'"

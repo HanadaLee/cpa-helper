@@ -90,12 +90,11 @@ test('quota period switches round trip independently and unlimited requires both
   expect(updated.quota).toMatchObject({ unlimited: true, daily_quota_usd: null, weekly_quota_usd: null })
 })
 
-test('my usage shares its balance icon and status styling across administrator and member roles', async ({ page }) => {
+test('my usage shares its balance icon across roles and does not surface unpriced usage', async ({ page }) => {
   await login(page)
   const user = await member(page, 'balance-style')
   const quota = (await (await page.request.get('/api/users')).json()).find((item: { id: number }) => item.id === user.id).quota
-  let warning = false
-  await page.route('**/api/account/quota', route => route.fulfill({ json: { ...quota, unpriced_records: warning ? 1 : 0 } }))
+  await page.route('**/api/account/quota', route => route.fulfill({ json: { ...quota, unpriced_records: 2 } }))
   await page.goto('/account/usage')
   const balance = page.getByTestId('usage-balance')
   await expect(balance).toHaveText('可用余额 $2.0000')
@@ -107,12 +106,12 @@ test('my usage shares its balance icon and status styling across administrator a
   await expect(balance).toHaveText('可用余额 $2.0000')
   expect(await balance.locator('svg').innerHTML()).toBe(adminIcon)
   expect(await balance.evaluate(element => getComputedStyle(element).color)).toBe(adminColor)
-  warning = true
   await page.reload()
-  await expect(balance).toHaveClass(/is-warning/)
-  await expect(balance).toHaveAttribute('title', /历史未定价 1 条/)
+  await expect(balance).not.toHaveClass(/is-warning/)
+  await expect(balance).not.toHaveAttribute('title', /未定价/)
   expect(await balance.locator('svg').innerHTML()).toBe(adminIcon)
-  expect(await balance.evaluate(element => getComputedStyle(element).color)).not.toBe(adminColor)
+  await expect(page.locator('main.content')).not.toContainText(/未计价|未定价/)
+  expect(await balance.evaluate(element => getComputedStyle(element).color)).toBe(adminColor)
 })
 
 test('administrator issues, edits and revokes cards in bulk and resets quotas', async ({

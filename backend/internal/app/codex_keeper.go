@@ -4823,14 +4823,40 @@ func (a *App) deleteKeeperAccount(ctx context.Context, authName string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.deleteKeeperRemoteAuthFile(ctx, cfg, authName); err != nil {
+	a.resourceGroupMu.Lock()
+	defer a.resourceGroupMu.Unlock()
+	removedMemberships, err := a.detachResourceGroupAuthFilesLocked(ctx, []string{authName})
+	if err != nil {
 		return err
 	}
-	_, err = a.db.ExecContext(ctx, `DELETE FROM codex_keeper_auth_states WHERE auth_name = ?`, authName)
-	if err == nil {
+	cleanupGroups := len(removedMemberships) > 0 || a.resourceGroupHasActiveState(ctx)
+	var removedRules resourceAllowlistRules
+	if cleanupGroups {
+		removedRules, err = a.removeResourceGroupAllowlistRules(ctx, cfg, []string{authName}, nil)
+		if err != nil {
+			a.rollbackResourceGroupAuthRemoval(ctx, cfg, removedMemberships, removedRules)
+			return err
+		}
+	}
+	if err := a.deleteKeeperRemoteAuthFile(ctx, cfg, authName); err != nil {
+		if cleanupGroups {
+			a.rollbackResourceGroupAuthRemoval(ctx, cfg, removedMemberships, removedRules)
+		}
+		return err
+	}
+	_, stateErr := a.db.ExecContext(ctx, `DELETE FROM codex_keeper_auth_states WHERE auth_name = ?`, authName)
+	if stateErr == nil {
 		a.deleteCachedKeeperResetCredits(authName)
 	}
-	return err
+	if cleanupGroups {
+		if cleanupErr := a.deleteResourceGroupSyncStatesLocked(ctx, resourceGroupTypeAuthFile, []string{authName}); cleanupErr != nil {
+			log.Printf("remove resource group auth sync state failed: %v", cleanupErr)
+		}
+		if _, syncErr := a.syncResourceGroupsLocked(ctx); syncErr != nil {
+			log.Printf("resource group sync after credential delete failed: %v", syncErr)
+		}
+	}
+	return stateErr
 }
 
 func (a *App) bulkDeleteKeeperAccounts(w http.ResponseWriter, r *http.Request) error {

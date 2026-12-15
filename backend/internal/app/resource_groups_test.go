@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +28,8 @@ type rgFakeCore struct {
 	conflictHook     func(*rgFakeCore)
 	allowlistPuts    int
 	apiKeyConfigPuts int
+	enforceRules     bool
+	failConfigPut    bool
 }
 
 func newRGFakeCore() *rgFakeCore {
@@ -58,6 +59,58 @@ func (f *rgFakeCore) etagLocked() string {
 
 func (f *rgFakeCore) bumpLocked() {
 	f.revision++
+}
+
+func (f *rgFakeCore) validateResourceRulesLocked(groups map[string][]map[string]any, rules map[string]any) error {
+	if !f.enforceRules || len(rules) == 0 {
+		return nil
+	}
+	credentialIDs := map[string]bool{}
+	for _, entries := range groups {
+		for _, group := range entries {
+			keys := rgStringAnyMaps(group["keys"])
+			for _, key := range keys {
+				if id := strings.ToLower(strings.TrimSpace(fmt.Sprint(key["credential-id"]))); id != "" && id != "<nil>" {
+					credentialIDs[id] = true
+				}
+			}
+		}
+	}
+	upstreamRules, _ := rules["upstream-api-keys"].(map[string]any)
+	for id := range upstreamRules {
+		if !credentialIDs[strings.ToLower(id)] {
+			return fmt.Errorf("upstream-api-keys references unknown credential-id %s", id)
+		}
+	}
+	if _, ok := rules["auth-files"]; ok {
+		existing := map[string]bool{}
+		for _, file := range f.files {
+			existing[strings.ToLower(fmt.Sprint(file["name"]))] = true
+		}
+		for name := range rules["auth-files"].(map[string]any) {
+			if !existing[strings.ToLower(name)] {
+				return fmt.Errorf("auth-files references unknown file %s", name)
+			}
+		}
+	}
+	return nil
+}
+
+func rgStringAnyMaps(value any) []map[string]any {
+	switch typed := value.(type) {
+	case []map[string]any:
+		return typed
+	case []any:
+		result := make([]map[string]any, 0, len(typed))
+		for _, item := range typed {
+			if mapped, ok := item.(map[string]any); ok {
+				result = append(result, mapped)
+			}
+		}
+		return result
+	default:
+		return nil
+	}
 }
 
 func rgStringSlice(value any) []string {
@@ -147,31 +200,62 @@ func (f *rgFakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	switch r.URL.Path {
-	case "/v8/management/config/api-keys":
+	switch {
+	case r.URL.Path == "/v8/management/config/api-keys" || strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+		family := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v8/management/config/api-keys"), "/")
 		switch r.Method {
 		case http.MethodGet:
 			w.Header().Set("ETag", f.etagLocked())
-			_ = json.NewEncoder(w).Encode(f.groups)
+			if family == "" {
+				_ = json.NewEncoder(w).Encode(f.groups)
+			} else {
+				_ = json.NewEncoder(w).Encode(f.groups[family])
+			}
 		case http.MethodPut:
 			if r.Header.Get("If-Match") != f.etagLocked() {
 				w.WriteHeader(http.StatusPreconditionFailed)
 				_, _ = w.Write([]byte(`{"error":"config_revision_conflict"}`))
 				return
 			}
+			if f.failConfigPut {
+				http.Error(w, "injected config validation failure", http.StatusBadRequest)
+				return
+			}
 			var groups map[string][]map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&groups); err != nil {
+			if family == "" {
+				if err := json.NewDecoder(r.Body).Decode(&groups); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+			} else {
+				var entries []map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&entries); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				groups = make(map[string][]map[string]any, len(f.groups)+1)
+				for key, value := range f.groups {
+					groups[key] = value
+				}
+				groups[family] = entries
+			}
+			if err := f.validateResourceRulesLocked(groups, f.rules); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			f.groups = groups
 			f.apiKeyConfigPuts++
 			f.bumpLocked()
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			f.groups = groups
+			if family == "" {
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			} else {
+				w.Header().Set("ETag", f.etagLocked())
+				_ = json.NewEncoder(w).Encode(groups[family])
+			}
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
-	case "/v8/management/config/access/resource-allowlists":
+	case r.URL.Path == "/v8/management/config/access/resource-allowlists":
 		switch r.Method {
 		case http.MethodGet:
 			w.Header().Set("ETag", f.etagLocked())
@@ -209,13 +293,13 @@ func (f *rgFakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
-	case "/v8/management/credentials":
+	case r.URL.Path == "/v8/management/credentials":
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"files": f.files})
-	case "/v0/management/api-keys":
+	case r.URL.Path == "/v0/management/api-keys":
 		switch r.Method {
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(f.apiKeys)
@@ -249,18 +333,63 @@ func (f *rgFakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
-	case "/v8/management/oauth/auth-url":
+	case r.URL.Path == "/v8/management/oauth/auth-url":
 		_ = json.NewEncoder(w).Encode(map[string]any{"url": "https://auth.example.invalid/authorize", "state": "synthetic-state"})
-	case "/v8/management/oauth/status":
+	case r.URL.Path == "/v8/management/oauth/status":
+		found := false
+		for _, file := range f.files {
+			if fmt.Sprint(file["name"]) == "oauth-new.json" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			f.files = append(f.files, map[string]any{"name": "oauth-new.json", "provider": "codex", "email": "oauth@example.invalid"})
+			f.bumpLocked()
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "auth_id": "oauth-new.json"})
-	case "/v8/management/oauth/session":
+	case r.URL.Path == "/v8/management/oauth/session":
 		w.WriteHeader(http.StatusNoContent)
-	case "/v0/management/auth-files":
+	case r.URL.Path == "/v0/management/auth-files":
+		if r.Method == http.MethodDelete {
+			name := r.URL.Query().Get("name")
+			if err := f.validateResourceRulesLocked(f.groups, f.rules); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			filtered := f.files[:0]
+			for _, file := range f.files {
+				if !strings.EqualFold(fmt.Sprint(file["name"]), name) {
+					filtered = append(filtered, file)
+				}
+			}
+			f.files = filtered
+			f.bumpLocked()
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		_, _ = io.Copy(io.Discard, r.Body)
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for _, headers := range r.MultipartForm.File["file"] {
+			name := headers.Filename
+			exists := false
+			for _, file := range f.files {
+				if fmt.Sprint(file["name"]) == name {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				f.files = append(f.files, map[string]any{"name": name, "provider": "codex", "email": "uploaded@example.invalid"})
+				f.bumpLocked()
+			}
+		}
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	default:
 		http.NotFound(w, r)
@@ -291,6 +420,148 @@ func rgRequireAbsent(t *testing.T, core *rgFakeCore, section, resource string) {
 	t.Helper()
 	if _, exists := core.refs(section, resource); exists {
 		t.Fatalf("%s/%s must not be present", section, resource)
+	}
+}
+
+func TestDeletingGroupedUpstreamReleasesMembershipAndAllowlist(t *testing.T) {
+	core := newRGFakeCore()
+	core.enforceRules = true
+	h, adminCookies := cpaManagementTestClient(t, core)
+	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
+	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
+	aliceScope := rgCallerScope(aliceKey.APIKey)
+
+	var resources struct {
+		Upstreams []rgUpstreamInventory `json:"upstreams"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/groups/resources", nil, adminCookies, &resources)
+	if len(resources.Upstreams) < 2 {
+		t.Fatalf("upstream inventory = %+v", resources.Upstreams)
+	}
+	credentialID := core.credentialIDs("codex", 0, 0)
+	var created rgGroupEnvelope
+	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
+		"name": "VIP", "description": "", "user_ids": []int{alice.ID},
+		"upstreams": []string{resources.Upstreams[0].Key}, "auth_files": []string{},
+	}, adminCookies, &created)
+	credentialID = core.credentialIDs("codex", 0, 0)
+	if credentialID == "" || created.Item.ID == 0 || len(created.Item.Upstreams) != 1 {
+		t.Fatalf("created group = %+v, credential = %q", created, credentialID)
+	}
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
+
+	var section struct {
+		Items      []map[string]any `json:"items"`
+		APIVersion int              `json:"api_version"`
+		Revision   string           `json:"revision"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/upstreams/codex-api-key", nil, adminCookies, &section)
+	if len(section.Items) != 2 || section.APIVersion != 8 {
+		t.Fatalf("upstream section = %+v", section)
+	}
+	remaining := make([]map[string]any, 0, len(section.Items)-1)
+	for _, item := range section.Items {
+		if item["api-key"] != "upstream-secret-one" {
+			remaining = append(remaining, item)
+		}
+	}
+
+	requestJSON(t, h, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{
+		"items": remaining, "api_version": section.APIVersion, "revision": section.Revision,
+	}, adminCookies, nil)
+
+	if credentialID = core.credentialIDs("codex", 0, 1); credentialID != "" {
+		t.Fatalf("deleted upstream still has credential id %q", credentialID)
+	}
+	rgRequireAbsent(t, core, "upstream-api-keys", strings.ToLower(created.Item.Upstreams[0].CredentialID))
+	var groups rgGroupList
+	requestJSON(t, h, http.MethodGet, "/api/groups", nil, adminCookies, &groups)
+	if len(groups.Items) != 1 || len(groups.Items[0].Upstreams) != 0 || groups.Sync.LastError != "" {
+		t.Fatalf("group after upstream delete = %+v", groups)
+	}
+}
+
+func TestDeletingGroupedCredentialReleasesMembershipAndAllowlist(t *testing.T) {
+	core := newRGFakeCore()
+	core.enforceRules = true
+	h, adminCookies := cpaManagementTestClient(t, core)
+	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
+	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
+	aliceScope := rgCallerScope(aliceKey.APIKey)
+
+	var created rgGroupEnvelope
+	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
+		"name": "VIP", "description": "", "user_ids": []int{alice.ID},
+		"upstreams": []string{}, "auth_files": []string{"fixture.json"},
+	}, adminCookies, &created)
+	if created.Item.ID == 0 {
+		t.Fatalf("created group = %+v", created)
+	}
+	rgRequireRefs(t, core, "auth-files", "fixture.json", aliceScope)
+
+	requestJSON(t, h, http.MethodDelete, "/api/codex-keeper/accounts/fixture.json", nil, adminCookies, nil)
+
+	rgRequireAbsent(t, core, "auth-files", "fixture.json")
+	core.mu.Lock()
+	remainingFiles := len(core.files)
+	core.mu.Unlock()
+	if remainingFiles != 1 {
+		t.Fatalf("remaining auth files = %d, want 1", remainingFiles)
+	}
+	var groups rgGroupList
+	requestJSON(t, h, http.MethodGet, "/api/groups", nil, adminCookies, &groups)
+	if len(groups.Items) != 1 || len(groups.Items[0].AuthFiles) != 0 || groups.Sync.LastError != "" {
+		t.Fatalf("group after credential delete = %+v", groups)
+	}
+}
+
+func TestFailedGroupedUpstreamDeleteRestoresMembershipAndAllowlist(t *testing.T) {
+	core := newRGFakeCore()
+	core.enforceRules = true
+	h, adminCookies := cpaManagementTestClient(t, core)
+	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
+	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
+	aliceScope := rgCallerScope(aliceKey.APIKey)
+
+	var resources struct {
+		Upstreams []rgUpstreamInventory `json:"upstreams"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/groups/resources", nil, adminCookies, &resources)
+	var created rgGroupEnvelope
+	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
+		"name": "VIP", "description": "", "user_ids": []int{alice.ID},
+		"upstreams": []string{resources.Upstreams[0].Key}, "auth_files": []string{},
+	}, adminCookies, &created)
+	credentialID := core.credentialIDs("codex", 0, 0)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
+
+	var section struct {
+		Items      []map[string]any `json:"items"`
+		APIVersion int              `json:"api_version"`
+		Revision   string           `json:"revision"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/upstreams/codex-api-key", nil, adminCookies, &section)
+	remaining := make([]map[string]any, 0, len(section.Items)-1)
+	for _, item := range section.Items {
+		if item["api-key"] != "upstream-secret-one" {
+			remaining = append(remaining, item)
+		}
+	}
+	core.mu.Lock()
+	core.failConfigPut = true
+	core.mu.Unlock()
+	requestJSONExpectStatus(t, h, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{
+		"items": remaining, "api_version": section.APIVersion, "revision": section.Revision,
+	}, adminCookies, http.StatusUnprocessableEntity)
+
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
+	if got := core.credentialIDs("codex", 0, 0); got != credentialID {
+		t.Fatalf("upstream credential after rollback = %q, want %q", got, credentialID)
+	}
+	var groups rgGroupList
+	requestJSON(t, h, http.MethodGet, "/api/groups", nil, adminCookies, &groups)
+	if len(groups.Items) != 1 || len(groups.Items[0].Upstreams) != 1 || groups.Items[0].Upstreams[0].CredentialID != credentialID {
+		t.Fatalf("group after failed upstream delete = %+v", groups)
 	}
 }
 

@@ -947,7 +947,15 @@ test('all migrated routes render and core controls remain interactive', async ({
     usageRecordFixture.unpriced = unpriced
     for (const path of ['/admin/records', '/account/records']) {
       await page.goto(path)
-      await expect(page.getByRole('cell', { name: unpriced ? /^(未定价|Unpriced)$/ : '$0.0000', exact: true })).toBeVisible()
+      const row = page.locator('[data-slot="table-row"]').filter({ hasText: 'request-detail-width-e2e' })
+      if (!unpriced) {
+        await expect(row.getByRole('cell', { name: '$0.0000', exact: true })).toBeVisible()
+      } else if (path === '/admin/records') {
+        await expect(row.getByRole('cell', { name: /^(未定价|Unpriced)$/ })).toBeVisible()
+      } else {
+        await expect(row.getByRole('cell', { name: '-', exact: true }).last()).toBeVisible()
+        await expect(row).not.toContainText(/未定价|Unpriced/)
+      }
     }
   }
 

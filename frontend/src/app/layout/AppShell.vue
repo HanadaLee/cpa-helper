@@ -787,7 +787,7 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
   align-items: center;
 }
 
-.header-actions button {
+.header-actions :deep(button) {
   color: var(--cpa-text-muted);
 }
 

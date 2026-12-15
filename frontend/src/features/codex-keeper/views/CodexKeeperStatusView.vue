@@ -1175,7 +1175,7 @@ function quotaWindowUsageTitle(item: QuotaWindowItem): string {
     return t(`${item.label} 本窗口暂无用量`, `${item.label} has no usage in this window`)
   }
   const unpriced =
-    usage.unpriced_records > 0
+    canManageAccounts.value && usage.unpriced_records > 0
       ? t(`，未计价 ${formatInteger(usage.unpriced_records)} 条`, `, ${formatInteger(usage.unpriced_records)} unpriced records`)
       : ''
   return t(
@@ -1257,7 +1257,7 @@ function accountStatusTags(account: CodexKeeperAccount) {
       ? { label: t('运行时', 'Runtime'), tone: 'is-type' }
       : null,
     issueTag,
-    account.v8_supported && account.recovery_stage
+    account.v8_supported && account.recovery_stage && !hiddenCoreRecoveryStages.has(account.recovery_stage)
       ? { label: coreRecoveryStageLabel(account.recovery_stage), tone: 'is-type' }
       : null,
     account.use_siwc ? { label: `SIWC ${account.siwc_status ?? '-'}`, tone: account.siwc_status === 'valid' ? 'is-type' : 'is-warning' } : null,
@@ -2560,12 +2560,13 @@ function accountActionKey(account: CodexKeeperAccount, action: AccountAction): s
   return `${action}\u0000${account.name}`
 }
 
+const hiddenCoreRecoveryStages = new Set(['loaded', 'inference_verified'])
+
 function coreRecoveryStageLabel(stage: string): string {
+  if (hiddenCoreRecoveryStages.has(stage)) return ''
   const labels: Record<string, string> = {
     sign_in_required: t('需要重新登录', 'Sign-in required'),
     quota_blocked: t('配额受限', 'Quota blocked'),
-    loaded: t('已加载，待验证', 'Loaded, not verified'),
-    inference_verified: t('推理已验证', 'Inference verified'),
     renewal_verified: t('续期已验证', 'Renewal verified'),
     expired_sign_in_required: t('已过期，需重新登录', 'Expired, sign-in required'),
     retry_scheduled: t('等待重试续期', 'Renewal retry scheduled'),
@@ -3165,8 +3166,8 @@ onBeforeUnmount(() => {
             <div class="detail-row"><dt>{{ t('启用状态', 'Enabled Status') }}</dt><dd>{{ selectedAccount.disabled ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}</dd></div>
             <div class="detail-row"><dt>{{ t('运行状态', 'Runtime Status') }}</dt><dd>{{ selectedAccount.status ?? '-' }}</dd></div>
             <template v-if="selectedAccount.v8_supported">
-              <div class="detail-row"><dt>{{ t('恢复阶段', 'Recovery stage') }}</dt><dd>{{ coreRecoveryStageLabel(selectedAccount.recovery_stage ?? '-') }}</dd></div>
-              <div class="detail-row"><dt>{{ t('续期状态', 'Renewal state') }}</dt><dd>{{ coreRecoveryStageLabel(selectedAccount.renewal_state ?? '-') }}</dd></div>
+              <div class="detail-row"><dt>{{ t('恢复阶段', 'Recovery stage') }}</dt><dd>{{ coreRecoveryStageLabel(selectedAccount.recovery_stage ?? '-') || '-' }}</dd></div>
+              <div class="detail-row"><dt>{{ t('续期状态', 'Renewal state') }}</dt><dd>{{ coreRecoveryStageLabel(selectedAccount.renewal_state ?? '-') || '-' }}</dd></div>
               <div class="detail-row"><dt>{{ t('访问令牌到期', 'Access token expires') }}</dt><dd>{{ formatDateTime(selectedAccount.access_token_expires_at ?? null) }}</dd></div>
               <div class="detail-row"><dt>{{ t('下次刷新检查', 'Next refresh check') }}</dt><dd>{{ formatDateTime(selectedAccount.next_refresh_after ?? null) }}</dd></div>
               <div v-if="selectedAccount.use_siwc" class="detail-row"><dt>SIWC</dt><dd>{{ selectedAccount.siwc_status ?? '-' }} · {{ formatDateTime(selectedAccount.siwc_expires_at ?? null) }}</dd></div>

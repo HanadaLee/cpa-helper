@@ -10,7 +10,11 @@ const account = {
   primary_reset_at: null, secondary_reset_at: null, primary_window_usage: null, secondary_window_usage: null,
 }
 
-async function mockCore(page: Page, windowStatus?: { pending: boolean; updated_at: string | null }) {
+async function mockCore(
+  page: Page,
+  windowStatus?: { pending: boolean; updated_at: string | null },
+  accounts: Record<string, unknown>[] = [account],
+) {
   const actions: string[] = []
   const oauthRequests: Record<string, unknown>[] = []
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
@@ -18,7 +22,8 @@ async function mockCore(page: Page, windowStatus?: { pending: boolean; updated_a
     const path = new URL(route.request().url()).pathname
     if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: true, cas_bound: false, can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true } })
     if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway', brand_subtitle_zh: '测试', brand_subtitle_en: 'Test' } })
-    if (path === '/api/codex-keeper/accounts') return route.fulfill({ json: { items: [account], priority_rules: [], degraded: false, window_usage_status: windowStatus } })
+    if (path === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
+    if (path === '/api/codex-keeper/accounts') return route.fulfill({ json: { items: accounts, priority_rules: [], degraded: false, window_usage_status: windowStatus } })
     if (path === '/api/codex-keeper/status') return route.fulfill({ json: { running: false, running_modes: [], daemon_running: false, state: 'idle', detail: '', mode: null, stats: {}, logs: [] } })
     if (/\/accounts\/fixture.json\/(core-refresh|core-verify|siwc-bind)$/.test(path)) {
       actions.push(path.split('/').at(-1)!)
@@ -35,6 +40,21 @@ async function mockCore(page: Page, windowStatus?: { pending: boolean; updated_a
   })
   return { actions, oauthRequests }
 }
+
+test('header currency symbol matches adjacent icons and routine verification stages stay out of credentials', async ({ page }) => {
+  await mockCore(page, undefined, [
+    { ...account, name: 'loaded.json', email: 'loaded@example.invalid', recovery_stage: 'loaded', requires_sign_in: false },
+    { ...account, name: 'verified.json', email: 'verified@example.invalid', recovery_stage: 'inference_verified', inference_verified: true, requires_sign_in: false },
+  ])
+  await page.goto('/admin/credential-mgmt')
+  const headerButtons = page.locator('.app-header .header-actions button')
+  await expect(headerButtons).toHaveCount(3)
+  const colors = await headerButtons.evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).color))
+  expect(new Set(colors).size).toBe(1)
+  await expect(page.locator('body')).not.toContainText('已加载，待验证')
+  await expect(page.locator('body')).not.toContainText('推理已验证')
+  await expect(page.locator('[data-slot="table-body"] .account-table-meta .account-table-chip.is-type')).toHaveCount(0)
+})
 
 async function openActions(page: Page) {
   await page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true }).click()

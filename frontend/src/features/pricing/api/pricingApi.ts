@@ -29,6 +29,25 @@ export function deleteModelPrice(id: number): Promise<void> {
   return apiClient.delete(`/model-prices/${id}`)
 }
 
+export interface QuotaMultiplierPreview {
+  model: string
+  multiplier: number
+  records: number
+  old_cost_usd: number
+  new_cost_usd: number
+  debit_usd: number
+  refund_usd: number
+  revision: string
+}
+
+export function previewQuotaMultiplier(id: number) {
+  return apiClient.get<QuotaMultiplierPreview>(`/model-prices/${id}/quota-multiplier`)
+}
+
+export function applyQuotaMultiplier(id: number, revision: string) {
+  return apiClient.post<QuotaMultiplierPreview>(`/model-prices/${id}/quota-multiplier`, { revision })
+}
+
 export function syncModelsDevModelPrices(): Promise<ModelPriceSyncResponse> {
   return apiClient.post<ModelPriceSyncResponse>('/model-prices/sync/models-dev')
 }

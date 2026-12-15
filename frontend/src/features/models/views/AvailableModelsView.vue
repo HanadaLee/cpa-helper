@@ -109,15 +109,16 @@ function rateTiers(row: AvailableModel): RateTier[] {
 function rateValue(row: AvailableModel, tier: RateTier, field: RateField): string {
   const price = row.price
   if (!price) return '-'
+  const multiplier = tier.multiplier * (price.quota_multiplier ?? 1)
   if (field === 'request') {
     if (modelBillingUnit(row) !== 'request') return '-'
     const value = tier.prefix === 'peak_' ? price.peak_request_usd ?? price.request_usd : price.request_usd
-    return value === null ? t('未定价', 'Unpriced') : formatModelPrice(value, tier.multiplier)
+    return value === null ? t('未定价', 'Unpriced') : formatModelPrice(value, multiplier)
   }
   if (modelBillingUnit(row) === 'request') return '-'
   const key = `${tier.prefix}${field}_usd_per_million` as keyof AvailableModelPrice
   const value = price[key]
-  return typeof value === 'number' ? formatModelPrice(value, tier.multiplier) : '-'
+  return typeof value === 'number' ? formatModelPrice(value, multiplier) : '-'
 }
 
 function goToApiKeys() {
@@ -262,6 +263,9 @@ onMounted(refresh)
                 <TableRow v-for="model in pagedModels" v-else :key="model.id">
                   <TableCell class="font-mono text-xs">
                     <span class="block truncate" :title="model.id">{{ model.id }}</span>
+                    <span v-if="model.price && (model.price.quota_multiplier ?? 1) !== 1" class="text-xs text-muted-foreground">
+                      {{ t('已含倍率', 'Includes multiplier') }} ×{{ model.price.quota_multiplier }}
+                    </span>
                   </TableCell>
                   <TableCell class="model-secondary-column"><span class="block truncate" :title="displayText(model.name)">{{ displayText(model.name) }}</span></TableCell>
                   <TableCell class="text-center">

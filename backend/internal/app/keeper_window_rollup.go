@@ -331,7 +331,8 @@ func applyKeeperWindowRows(ctx context.Context, tx *database.Tx, plan keeperWind
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, CAST(timestamp AS TEXT), source, source_account, auth_index, provider,
-		failed, input_tokens, output_tokens, cached_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens, cost_usd, unpriced,
+		failed, input_tokens, output_tokens, cached_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens,
+		COALESCE(base_cost_usd, cost_usd), unpriced,
 		CASE WHEN ? = 1 OR source_account IS NULL OR TRIM(source_account) = '' THEN raw_json ELSE '' END
 		FROM usage_records WHERE id > ? AND id <= ? AND timestamp >= ? AND timestamp < ? ORDER BY id LIMIT ?`,
 		sharedSource, keeperWindowFloor(entries), head, dbTime(start), dbTime(end), limit)
@@ -349,7 +350,7 @@ func applyKeeperWindowRows(ctx context.Context, tx *database.Tx, plan keeperWind
 		var timestamp string
 		var source, account, index, provider sql.NullString
 		if err := rows.Scan(&last, &timestamp, &source, &account, &index, &provider, &r.Failed, &r.InputTokens,
-			&r.OutputTokens, &r.CachedTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.ReasoningTokens, &r.TotalTokens, &r.CostUSD, &r.Unpriced, &r.RawJSON); err != nil {
+			&r.OutputTokens, &r.CachedTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.ReasoningTokens, &r.TotalTokens, &r.BaseCostUSD, &r.Unpriced, &r.RawJSON); err != nil {
 			return 0, err
 		}
 		count++
@@ -357,6 +358,7 @@ func applyKeeperWindowRows(ctx context.Context, tx *database.Tx, plan keeperWind
 		r.Source, r.SourceAccount, r.AuthIndex = nullableString(source), nullableString(account), nullableString(index)
 		r.Provider = nullableString(provider)
 		r.CostStored = true
+		r.BaseCostStored = true
 		name, ok := keeperAccountNameForUsageRecord(r, plan.sources, plan.aliases)
 		if !ok {
 			continue

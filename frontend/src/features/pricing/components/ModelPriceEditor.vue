@@ -20,8 +20,9 @@ const { initial } = defineProps<{ initial: Partial<ModelPrice> }>()
 const emit = defineEmits<{ saved: []; cancel: [] }>()
 const { t, errorText } = useI18n()
 const saving = ref(false)
+const quotaMultiplier = ref<number | string>(initial.quota_multiplier ?? 1)
 // A fresh draft per opening. Only editable fields are submitted, never catalog metadata.
-const form = reactive<ModelPricePayload>({
+const form = reactive<Omit<ModelPricePayload, 'quota_multiplier'>>({
   provider: initial.provider ?? '',
   model: initial.model ?? '',
   input_usd_per_million: initial.input_usd_per_million ?? 0,
@@ -128,8 +129,14 @@ function togglePeak(enabled: boolean) {
 
 async function save() {
   if (saving.value) return
+  const multiplier = Number(quotaMultiplier.value)
+  if (quotaMultiplier.value === '' || !Number.isFinite(multiplier) || multiplier < 0) {
+    toast.error(t('用户配额倍率必须为非负数', 'Enter a non-negative user quota multiplier'))
+    return
+  }
   const payload: ModelPricePayload = {
     ...form, provider: form.provider.trim(), model: form.model.trim(),
+    quota_multiplier: multiplier,
     request_usd: perCall.value ? form.request_usd : null,
     peak_request_usd: perCall.value ? form.peak_request_usd : null,
     long_context_enabled: longContext.value,
@@ -191,6 +198,22 @@ async function save() {
           <FieldLabel for="price-model">{{ t('模型 ID', 'Model ID') }}</FieldLabel>
           <Input id="price-model" v-model="form.model" :placeholder="t('填写完整模型 ID', 'Enter the full model ID')" required />
         </Field>
+      </FieldGroup>
+      <Separator />
+      <FieldGroup class="shrink-0 gap-1.5">
+        <Field orientation="horizontal">
+          <FieldLabel for="price-quota-multiplier">{{ t('用户配额倍率', 'User quota multiplier') }}</FieldLabel>
+          <InputGroup class="ml-auto w-32">
+            <InputGroupInput
+              id="price-quota-multiplier" v-model="quotaMultiplier" type="number" min="0" step="any" required
+              aria-describedby="quota-multiplier-hint"
+            />
+            <InputGroupAddon align="inline-end">×</InputGroupAddon>
+          </InputGroup>
+        </Field>
+        <FieldDescription id="quota-multiplier-hint">
+          {{ t('用户费用 = 档位费用 × 倍率。1 为原价，0 为免费。凭证成本和历史账单不随保存改变。', 'User cost = tier cost × multiplier. Use 1 for standard pricing or 0 for free usage. Saving does not change credential costs or past bills.') }}
+        </FieldDescription>
       </FieldGroup>
       <Separator />
       <FieldSet class="min-w-0 shrink-0 gap-3">

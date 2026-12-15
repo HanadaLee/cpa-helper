@@ -236,8 +236,10 @@ func planRepricing(ctx context.Context, tx *database.Tx, filters UsageFilters, p
 			preview.Skipped++
 			continue
 		}
-		r.CostUSD, r.Unpriced = calculateRecordCost(*r, prices)
-		if r.Unpriced || !finitePositive(r.CostUSD) {
+		r.BaseCostUSD, r.CostUSD, r.QuotaMultiplier, r.Unpriced = calculateRecordPricing(*r, prices)
+		// A priced-but-zero original request keeps the old skip behavior. A
+		// positive original price settles successfully even at a zero multiplier.
+		if r.Unpriced || !finitePositive(r.BaseCostUSD) || !finiteNonNegative(r.CostUSD) {
 			preview.Skipped++
 			continue
 		}
@@ -245,7 +247,7 @@ func planRepricing(ctx context.Context, tx *database.Tx, filters UsageFilters, p
 			preview.More = true
 			break
 		}
-		r.CostStored, r.RawJSON, r.CPAMetadataJSON = true, "", ""
+		r.CostStored, r.BaseCostStored, r.RawJSON, r.CPAMetadataJSON = true, true, "", ""
 		line.priceID = price.ID
 		line.key = rollupKeyForUsage(*r, username, description, provider, model, sourceKey, source, auth, endpoint)
 		key := [2]string{line.key.usageUsername, line.key.model}
@@ -263,7 +265,8 @@ func planRepricing(ctx context.Context, tx *database.Tx, filters UsageFilters, p
 		}
 		// Bind the entire ordered set and its settlement terms to this administrator.
 		data, err := json.Marshal([]any{item.Revision, adminID, quotaDay(now), key, r.ID, r.DedupeKey,
-			line.userID, line.chargeID, line.deduct, price.ID, price.UpdatedAt, r.CostUSD})
+			line.userID, line.chargeID, line.deduct, price.ID, price.UpdatedAt,
+			r.BaseCostUSD, r.QuotaMultiplier, r.CostUSD})
 		if err != nil {
 			return preview, nil, err
 		}
@@ -293,9 +296,9 @@ func settleUsageLine(ctx context.Context, tx *database.Tx, line repricingLine, w
 			return repricingConflict()
 		}
 	}
-	if err := requireRepricingUpdate(tx.ExecContext(ctx, `UPDATE usage_records SET cost_usd = ?, unpriced = 0
+	if err := requireRepricingUpdate(tx.ExecContext(ctx, `UPDATE usage_records SET cost_usd = ?, base_cost_usd = ?, quota_multiplier = ?, unpriced = 0
 		WHERE id = ? AND dedupe_key = ? AND failed = 0 AND unpriced = 1 AND cost_usd = 0`,
-		r.CostUSD, r.ID, r.DedupeKey)); err != nil {
+		r.CostUSD, r.BaseCostUSD, r.QuotaMultiplier, r.ID, r.DedupeKey)); err != nil {
 		return err
 	}
 	if r.ID <= watermark {
@@ -337,9 +340,11 @@ func settleUsageLine(ctx context.Context, tx *database.Tx, line repricingLine, w
 		}
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO usage_repricing_audit (usage_dedupe_key, usage_record_id, usage_timestamp,
-		usage_username, model, price_id, charge_id, cost_usd, deducted_usd, admin_id, admin_username, revision, confirmed_at)
-		VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)`, r.DedupeKey, r.ID, dbTime(r.Timestamp), k.usageUsername,
-		k.model, line.priceID, line.chargeID, r.CostUSD, deducted, admin.ID, admin.Username, line.revision, dbTime(now))
+		usage_username, model, price_id, charge_id, cost_usd, base_cost_usd, quota_multiplier,
+		deducted_usd, admin_id, admin_username, revision, confirmed_at)
+		VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?)`, r.DedupeKey, r.ID, dbTime(r.Timestamp), k.usageUsername,
+		k.model, line.priceID, line.chargeID, r.CostUSD, r.BaseCostUSD, r.QuotaMultiplier,
+		deducted, admin.ID, admin.Username, line.revision, dbTime(now))
 	return err
 }
 

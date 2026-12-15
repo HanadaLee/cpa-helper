@@ -127,7 +127,7 @@ import type {
 } from '@/shared/types/api'
 import { useI18n } from '@/shared/i18n'
 import { copyToClipboard } from '@/shared/utils/clipboard'
-import { formatCompact, formatDateTime, formatInteger, formatUsd } from '@/shared/utils/format'
+import { formatApproxCny, formatCompact, formatDateTime, formatInteger, formatUsdParts } from '@/shared/utils/format'
 
 const message = toast
 const dialog = useConfirmDialog()
@@ -214,7 +214,7 @@ interface ApiKeyMetricCard {
   key: string
   label: string
   value: string | number
-  footnote: string
+  footnotes: string[]
   tone: 'primary' | 'blue' | 'purple' | 'green'
   icon: Component
 }
@@ -231,7 +231,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
       key: 'keys',
       label: t('API 密钥', 'API keys'),
       value: formatInteger(apiKeys.value.length),
-      footnote: t('当前账号', 'Current account'),
+      footnotes: [t('当前账号', 'Current account')],
       tone: 'primary',
       icon: KeyRound,
     },
@@ -239,7 +239,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
       key: 'requests',
       label: t('今日请求', 'Requests today'),
       value: formatInteger(todayRequests),
-      footnote: t(`失败 ${formatInteger(failedToday)}`, `${formatInteger(failedToday)} failed`),
+      footnotes: [t(`失败 ${formatInteger(failedToday)}`, `${formatInteger(failedToday)} failed`)],
       tone: 'blue',
       icon: Activity,
     },
@@ -247,7 +247,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
       key: 'tokens',
       label: t('今日 Token', 'Tokens today'),
       value: formatCompact(todayTokens),
-      footnote: t('当前账号用量', 'Current account usage'),
+      footnotes: [t('当前账号用量', 'Current account usage')],
       tone: 'purple',
       icon: Layers3,
     },
@@ -255,7 +255,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
       key: 'cost',
       label: t('今日费用', 'Cost today'),
       value: todayCost,
-      footnote: t('按现价估算', 'Estimated at current prices'),
+      footnotes: formatApproxCny(todayCost) ? [formatApproxCny(todayCost)] : [],
       tone: 'green',
       icon: CircleDollarSign,
     },
@@ -263,7 +263,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
       key: 'quota',
       label: t('可用余额', 'Available balance'),
       value: quotaMetricValue(quota),
-      footnote: quotaFootnote(quota),
+      footnotes: quotaFootnotes(quota),
       tone: quota?.paused ? 'purple' : 'green',
       icon: CircleDollarSign,
     },
@@ -489,15 +489,29 @@ function quotaMetricValue(quota: UserQuotaStatus | null): string | number {
   return quota.available_usd
 }
 
-function quotaFootnote(quota: UserQuotaStatus | null): string {
-  if (!quota) {
-    return t('额度加载中', 'Quota loading')
+function quotaAmountLines(label: string, remaining: number | null, total: number | null): string[] {
+  if (total === null) {
+    return [t(`${label} 无限制`, `${label} unlimited`)]
   }
-  const daily = quota.daily_quota_usd === null ? t('不限制', 'Unlimited') : formatUsd(quota.daily_remaining_usd ?? 0)
-  const weekly = quota.weekly_quota_usd === null ? t('不限制', 'Unlimited') : formatUsd(quota.weekly_remaining_usd ?? 0)
-  const balancesText = t(
-    `日配额 ${daily} / 周配额 ${weekly} / 额度卡 ${formatUsd(quota.cards_remaining_usd ?? 0)}`,
-    `Daily quota ${daily} / Weekly quota ${weekly} / Cards ${formatUsd(quota.cards_remaining_usd ?? 0)}`,
+  const remainingParts = formatUsdParts(remaining ?? 0)
+  const totalParts = formatUsdParts(total)
+  const lines = [`${label} ${remainingParts[0]} / ${totalParts[0]}`]
+  if (remainingParts[1] && totalParts[1]) {
+    lines.push(`${label} ${remainingParts[1]} / ${totalParts[1]}`)
+  }
+  return lines
+}
+
+function quotaFootnotes(quota: UserQuotaStatus | null): string[] {
+  if (!quota) {
+    return [t('额度加载中', 'Quota loading')]
+  }
+  const availableCny = formatApproxCny(quota.available_usd)
+  const lines = availableCny ? [availableCny] : []
+  lines.push(
+    ...quotaAmountLines(t('日配额', 'Daily quota'), quota.daily_remaining_usd, quota.daily_quota_usd),
+    ...quotaAmountLines(t('周配额', 'Weekly quota'), quota.weekly_remaining_usd, quota.weekly_quota_usd),
+    ...quotaAmountLines(t('额度卡', 'Cards'), quota.cards_remaining_usd, quota.cards_total_usd),
   )
   const notes: string[] = []
   if (quota.sync_error) {
@@ -509,7 +523,7 @@ function quotaFootnote(quota: UserQuotaStatus | null): string {
   if (quota.paused) {
     notes.push(t('Key 已因余额暂停', 'Key paused due to balance'))
   }
-  return notes.length > 0 ? `${balancesText} · ${notes.join(' · ')}` : balancesText
+  return [...lines, ...notes]
 }
 
 function modelOptionLabel(model: AvailableModel): string {
@@ -909,7 +923,7 @@ onMounted(refresh)
           <div class="flex min-w-0 flex-1 flex-col gap-1">
             <CardDescription>{{ metric.label }}</CardDescription>
             <CardTitle class="text-2xl tabular-nums wrap-anywhere">
-              <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card />
+              <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card :show-cny="false" />
               <template v-else>{{ metric.value }}</template>
             </CardTitle>
           </div>
@@ -917,8 +931,8 @@ onMounted(refresh)
             <component :is="metric.icon" class="size-5" />
           </div>
         </CardHeader>
-        <CardContent class="text-xs text-muted-foreground wrap-anywhere" :title="metric.footnote">
-          {{ metric.footnote }}
+        <CardContent v-if="metric.footnotes.length" class="api-key-metric-footnotes text-xs text-muted-foreground wrap-anywhere" :title="metric.footnotes.join(' · ')">
+          <span v-for="(footnote, index) in metric.footnotes" :key="`${metric.key}-${index}`">{{ footnote }}</span>
         </CardContent>
       </Card>
     </div>
@@ -1382,6 +1396,12 @@ onMounted(refresh)
 
 .api-key-metric {
   min-width: 0;
+}
+
+.api-key-metric-footnotes {
+  display: flex;
+  flex-direction: column;
+  gap: .125rem;
 }
 
 .api-key-metric__icon {

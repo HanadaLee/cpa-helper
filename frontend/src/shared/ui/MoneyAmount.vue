@@ -2,15 +2,20 @@
 import { computed } from 'vue'
 import { formatUsdParts } from '@/shared/utils/format'
 
-const props = defineProps<{ value: number | null | undefined; card?: boolean }>()
+const props = withDefaults(defineProps<{
+  value: number | null | undefined
+  card?: boolean
+  showCny?: boolean
+}>(), { card: false, showCny: true })
 const parts = computed(() => formatUsdParts(props.value))
+const showCny = computed(() => props.showCny && Boolean(parts.value[1]))
 </script>
 
 <template>
   <span class="block whitespace-nowrap tabular-nums" :class="{ 'money-card': card }">
-    <span class="money-lines block leading-tight" :style="card ? { '--amount-length': Math.max(parts[0].length, parts[1]?.length ?? 0) } : undefined">
+    <span class="money-lines block leading-tight" :style="card ? { '--amount-length': Math.max(parts[0].length, showCny ? parts[1]?.length ?? 0 : 0) } : undefined">
       <span class="block">{{ parts[0] }}</span>
-      <span v-if="parts[1]" class="money-cny block font-medium text-muted-foreground">{{ ' ' + parts[1] }}</span>
+      <span v-if="showCny" class="money-cny block font-medium text-muted-foreground">{{ ' ' + parts[1] }}</span>
     </span>
   </span>
 </template>

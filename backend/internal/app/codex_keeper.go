@@ -1593,12 +1593,24 @@ func addRecordToKeeperQuotaWindowUsage(usage *keeperQuotaWindowUsage, record Usa
 	usage.CachedTokens += record.CachedTokens
 	usage.ReasoningTokens += record.ReasoningTokens
 	usage.TotalTokens += usageAggregateTotalTokens(record)
-	amount, unpriced := recordCost(record, prices)
+	amount, unpriced := keeperRecordCost(record, prices)
 	if unpriced {
 		usage.UnpricedRecords++
 		return
 	}
 	usage.EstimatedCostUSD = mathRound(usage.EstimatedCostUSD+amount, 8)
+}
+
+func keeperRecordCost(record UsageRecord, prices map[[2]string]ModelPrice) (float64, bool) {
+	if record.CostStored {
+		if record.BaseCostStored {
+			return mathRound(record.BaseCostUSD, 8), record.Unpriced
+		}
+		// Records constructed by older callers have no base snapshot. Their
+		// stored cost is the historical raw price by definition.
+		return mathRound(record.CostUSD, 8), record.Unpriced
+	}
+	return calculateRecordBaseCost(record, prices)
 }
 
 func (a *App) updateKeeperSettings(w http.ResponseWriter, r *http.Request) error {

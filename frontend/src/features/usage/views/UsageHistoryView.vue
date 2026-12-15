@@ -51,6 +51,7 @@ import type {
 import {
   BEIJING_TIME_ZONE,
   beijingDayRange,
+  formatApproxCny,
   formatCompact,
   formatDateTime,
   formatInteger,
@@ -908,10 +909,7 @@ const metricCards = computed<MetricCardConfig[]>(() => {
       value: currentSummary?.estimated_cost_usd ?? 0,
       icon: CircleDollarSign,
       tone: 'green',
-      footnote: t(
-        `总 Token ${formatCompact(currentSummary?.total_tokens ?? 0)}`,
-        `Total tokens ${formatCompact(currentSummary?.total_tokens ?? 0)}`,
-      ),
+      footnote: formatApproxCny(currentSummary?.estimated_cost_usd ?? 0),
     },
   ]
 })
@@ -922,7 +920,7 @@ function formatTrendBucket(value: string): string {
 }
 
 const trendLegendItems = computed<Array<{ key: TrendSeriesKey; label: string; color: string }>>(() => [
-  { key: 'requests', label: t('请求数', 'Requests'), color: 'var(--chart-2)' },
+  { key: 'requests', label: t('成功请求', 'Successful requests'), color: 'var(--chart-2)' },
   { key: 'tokens', label: 'Token', color: 'var(--chart-4)' },
   { key: 'failed', label: t('失败请求', 'Failed requests'), color: 'var(--cpa-danger)' },
 ])
@@ -1066,12 +1064,9 @@ const maxModelRankingValue = computed(() =>
   ),
 )
 
-function rankingPrimaryText(item: RankingItem, sort: RankingSort): string {
-  return sort === 'cost' ? formatUsd(item.estimated_cost_usd, '\n') : formatCompact(item.total_tokens)
-}
-
-function rankingSecondaryText(item: RankingItem, sort: RankingSort): string {
-  return sort === 'cost' ? `${formatCompact(item.total_tokens)} Token` : formatUsd(item.estimated_cost_usd, '\n')
+function rankingRequestTokenText(item: RankingItem): string {
+  const requests = t(`${formatInteger(item.records)} 次`, `${formatInteger(item.records)} requests`)
+  return `${requests} ${formatCompact(item.total_tokens)}`
 }
 
 function normalizeRankingSort(value: unknown): RankingSort {
@@ -1266,10 +1261,10 @@ onBeforeUnmount(() => {
           </div>
           <div class="metric-label">{{ metric.label }}</div>
           <div class="metric-value">
-            <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card />
+            <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card :show-cny="metric.key !== 'cost'" />
             <template v-else>{{ metric.value }}</template>
           </div>
-          <div class="metric-footnote usage-metric-footnote" :title="metric.footnote">
+          <div v-if="metric.footnote" class="metric-footnote usage-metric-footnote" :title="metric.footnote">
             {{ metric.footnote }}
           </div>
         </div>
@@ -1291,7 +1286,7 @@ onBeforeUnmount(() => {
                 :requests-visible="trendSeriesVisibility.requests"
                 :tokens-visible="trendSeriesVisibility.tokens"
                 :failed-visible="trendSeriesVisibility.failed"
-                :requests-label="t('请求数', 'Requests')"
+                :requests-label="t('成功请求', 'Successful requests')"
                 :failed-label="t('失败请求', 'Failed requests')"
                 :format-bucket="formatTrendBucket"
               />
@@ -1554,13 +1549,12 @@ onBeforeUnmount(() => {
                     <div class="ranking-main">
                       <div class="ranking-label-line">
                         <strong :title="row.label">{{ row.label }}</strong>
-                        <span>{{ rankingSecondaryText(row, primaryRankingSort) }}</span>
+                        <span>{{ rankingRequestTokenText(row) }}</span>
                       </div>
                       <div class="ranking-track" aria-hidden="true"><span /></div>
                     </div>
                     <div class="ranking-values">
-                      <strong>{{ rankingPrimaryText(row, primaryRankingSort) }}</strong>
-                      <span>{{ t(`${formatInteger(row.records)} 次`, `${formatInteger(row.records)} requests`) }}</span>
+                      <MoneyAmount :value="row.estimated_cost_usd" />
                     </div>
                     <Button v-if="canOpenRecords" size="xs" variant="ghost" @click="goRecords(rankingFilters(row))">
                       {{ t('明细', 'Records') }}
@@ -1604,13 +1598,12 @@ onBeforeUnmount(() => {
                     <div class="ranking-main">
                       <div class="ranking-label-line">
                         <strong :title="row.label">{{ row.label }}</strong>
-                        <span>{{ rankingSecondaryText(row, modelRankingSort) }}</span>
+                        <span>{{ rankingRequestTokenText(row) }}</span>
                       </div>
                       <div class="ranking-track" aria-hidden="true"><span /></div>
                     </div>
                     <div class="ranking-values">
-                      <strong>{{ rankingPrimaryText(row, modelRankingSort) }}</strong>
-                      <span>{{ t(`${formatInteger(row.records)} 次`, `${formatInteger(row.records)} requests`) }}</span>
+                      <MoneyAmount :value="row.estimated_cost_usd" />
                     </div>
                     <Button v-if="canOpenRecords" size="xs" variant="ghost" @click="goRecords(modelFilters(row))">
                       {{ t('明细', 'Records') }}
@@ -2322,6 +2315,7 @@ onBeforeUnmount(() => {
 
 .ranking-main {
   display: grid;
+  container-type: inline-size;
   min-width: 0;
   gap: 4px;
 }
@@ -2345,13 +2339,25 @@ onBeforeUnmount(() => {
 }
 
 .ranking-label-line span {
-  max-width: 8rem;
-  white-space: pre-line;
+  white-space: nowrap;
   color: var(--cpa-text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
-  overflow-wrap: anywhere;
+}
+
+@container (max-width: 13rem) {
+  .ranking-label-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+
+  .ranking-label-line span {
+    text-align: left;
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .ranking-track {
@@ -2370,26 +2376,11 @@ onBeforeUnmount(() => {
 }
 
 .ranking-values {
-  display: grid;
-  gap: 1px;
   min-width: 72px;
   text-align: right;
-}
-
-.ranking-values strong {
-  max-width: 8rem;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  justify-self: end;
   color: var(--cpa-text-strong);
   font-size: 13px;
   font-weight: 760;
-}
-
-.ranking-values span {
-  color: var(--cpa-text-muted);
-  font-size: 11px;
-  white-space: nowrap;
 }
 
 .trend-legend {

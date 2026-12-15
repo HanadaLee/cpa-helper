@@ -50,6 +50,11 @@ func TestRunMigrationsCreatesGooseVersionAndFinalSchema(t *testing.T) {
 	if !testColumnExists(t, app.db, "usage_records", "cost_usd") || !testColumnExists(t, app.db, "usage_records", "unpriced") {
 		t.Fatal("usage_records stored cost columns were not created")
 	}
+	for _, column := range []string{"base_cost_usd", "quota_multiplier"} {
+		if !testColumnExists(t, app.db, "usage_records", column) {
+			t.Fatalf("usage_records.%s was not created", column)
+		}
+	}
 	for _, index := range []string{
 		"ix_usage_records_source_key_timestamp",
 		"ix_usage_records_usage_username_timestamp",
@@ -79,6 +84,9 @@ func TestRunMigrationsCreatesGooseVersionAndFinalSchema(t *testing.T) {
 	}
 	if !testColumnExists(t, app.db, "model_prices", "request_usd") {
 		t.Fatal("model_prices.request_usd was not created")
+	}
+	if !testColumnExists(t, app.db, "model_prices", "quota_multiplier") {
+		t.Fatal("model_prices.quota_multiplier was not created")
 	}
 	if !testColumnExists(t, app.db, "model_prices", "fast_multiplier") {
 		t.Fatal("model_prices.fast_multiplier was not created")
@@ -223,6 +231,9 @@ func TestRunMigrationsCreatesGooseVersionAndFinalSchema(t *testing.T) {
 	}
 	if !testTableExists(t, app.db, "user_card_shop_tags") {
 		t.Fatal("user_card_shop_tags was not created")
+	}
+	if !testTableExists(t, app.db, "quota_multiplier_audit") {
+		t.Fatal("quota_multiplier_audit was not created")
 	}
 	if !testColumnExists(t, app.db, "user_quota_charges", "lifetime_deducted_usd") {
 		t.Fatal("user_quota_charges.lifetime_deducted_usd was not created")

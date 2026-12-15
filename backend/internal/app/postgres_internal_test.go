@@ -341,7 +341,11 @@ func TestPostgresPreparedQueriesObserveCardExpiry(t *testing.T) {
 	ctx := context.Background()
 	id := seedQuotaTestUser(t, a, "expiring-prepared-query")
 	card := seedQuotaCard(t, a, id, "credit", 3, nil)
-	expires := time.Now().Add(2 * time.Second)
+	// The PostgreSQL server may run in a VM with a different wall clock.
+	var expires time.Time
+	if err := a.db.QueryRow(`SELECT clock_timestamp() + interval '2 seconds'`).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.db.Exec("UPDATE quota_cards SET expires_at=? WHERE id=?", dbTime(expires), card); err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +353,9 @@ func TestPostgresPreparedQueriesObserveCardExpiry(t *testing.T) {
 	if err != nil || first.QuotaCardsRemainingUSD != 3 {
 		t.Fatalf("before expiry: %+v %v", first, err)
 	}
-	time.Sleep(time.Until(expires) + 100*time.Millisecond)
+	if _, err := a.db.Exec(`SELECT pg_sleep_until(?::timestamptz)`, expires); err != nil {
+		t.Fatal(err)
+	}
 	// Same SQL on the same physical connection exercises pgx's prepared-statement cache.
 	second, err := a.getUser(ctx, id)
 	if err != nil || second.QuotaCardsRemainingUSD != 0 {

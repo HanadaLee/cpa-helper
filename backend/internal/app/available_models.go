@@ -32,6 +32,7 @@ type AvailableModelSource struct {
 }
 
 type AvailableModelPrice struct {
+	QuotaMultiplier                           float64  `json:"quota_multiplier"`
 	Provider                                  string   `json:"provider"`
 	Model                                     string   `json:"model"`
 	InputUSDPerMillion                        float64  `json:"input_usd_per_million"`
@@ -187,6 +188,7 @@ func (a *App) availableModelsForUser(ctx context.Context, userID int) (Available
 	for _, model := range modelsByID {
 		if price := findMatchingPrice(prices, &model.ID); price != nil {
 			model.Price = &AvailableModelPrice{
+				QuotaMultiplier:                           quotaMultiplierForPrice(price),
 				Provider:                                  price.Provider,
 				Model:                                     price.Model,
 				InputUSDPerMillion:                        price.InputUSDPerMillion,

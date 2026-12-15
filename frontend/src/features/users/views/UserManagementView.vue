@@ -75,8 +75,9 @@ import { listResourceGroups, type ResourceGroup } from '@/features/groups/api/gr
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
 import type { UserSummary } from '@/shared/types/api'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
-import { formatApproxCny, formatCompact, formatDateTime, formatInteger, formatUsd } from '@/shared/utils/format'
+import { formatApproxCny, formatCompact, formatDateTime, formatInteger } from '@/shared/utils/format'
 
 const message = toast
 const confirm = useConfirmDialog()
@@ -116,7 +117,7 @@ const isEditingFirstUser = computed(() => editingUserId.value === 1)
 interface UserMetricCard {
   key: string
   label: string
-  value: string
+  value: string | number
   footnote: string
   icon: Component
 }
@@ -151,8 +152,8 @@ const userMetrics = computed<UserMetricCard[]>(() => {
     {
       key: 'cost',
       label: t('今日费用', 'Today cost'),
-      value: formatUsd(todayCost),
-      footnote: t('按现价估算', 'Estimated at current prices'),
+      value: todayCost,
+      footnote: formatApproxCny(todayCost),
       icon: CircleDollarSign,
     },
   ]
@@ -190,7 +191,7 @@ function todayCostDetail(row: UserSummary): string {
   if (row.today_unpriced_records > 0) {
     return t(`未计价 ${formatInteger(row.today_unpriced_records)}`, `${formatInteger(row.today_unpriced_records)} unpriced`)
   }
-  return t('已计价', 'Priced')
+  return ''
 }
 
 function lastModelLabel(row: UserSummary): string {
@@ -442,15 +443,18 @@ onMounted(refresh)
     <div class="metric-grid user-metrics">
       <Card v-for="metric in userMetrics" :key="metric.key" class="user-metric-card">
         <CardHeader class="flex flex-row items-start justify-between gap-3">
-          <div class="flex min-w-0 flex-col gap-1">
+          <div class="flex min-w-0 flex-1 flex-col gap-1">
             <CardDescription>{{ metric.label }}</CardDescription>
-            <CardTitle class="text-2xl tabular-nums wrap-anywhere">{{ metric.value }}</CardTitle>
+            <CardTitle class="text-2xl tabular-nums wrap-anywhere">
+              <MoneyAmount v-if="metric.key === 'cost' && typeof metric.value === 'number'" :value="metric.value" card :show-cny="false" />
+              <template v-else>{{ metric.value }}</template>
+            </CardTitle>
           </div>
           <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden="true">
             <component :is="metric.icon" class="size-5" />
           </div>
         </CardHeader>
-        <CardContent class="text-xs text-muted-foreground">
+        <CardContent v-if="metric.footnote" class="text-xs text-muted-foreground tabular-nums">
           {{ metric.footnote }}
         </CardContent>
       </Card>
@@ -559,8 +563,8 @@ onMounted(refresh)
               </TableCell>
               <TableCell>
                 <div class="metric-stack">
-                  <span class="metric-primary whitespace-normal tabular-nums wrap-anywhere">{{ formatUsd(row.today_estimated_cost_usd) }}</span>
-                  <span class="metric-muted" :class="{ 'is-error': row.today_unpriced_records > 0 }">
+                  <MoneyAmount :value="row.today_estimated_cost_usd" />
+                  <span v-if="todayCostDetail(row)" class="metric-muted" :class="{ 'is-error': row.today_unpriced_records > 0 }">
                     {{ todayCostDetail(row) }}
                   </span>
                 </div>

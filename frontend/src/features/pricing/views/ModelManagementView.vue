@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import ModelPriceEditor from '@/features/pricing/components/ModelPriceEditor.vue'
+import QuotaMultiplierDialog from '@/features/pricing/components/QuotaMultiplierDialog.vue'
 import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDialog.vue'
 import TimePicker from '@/shared/ui/TimePicker.vue'
 import {
@@ -60,6 +61,7 @@ import {
   CircleAlert,
   CalendarDays,
   Database,
+  History,
   Layers3,
   ListFilter,
   MoreHorizontal,
@@ -130,6 +132,7 @@ const isSyncing = ref(false)
 const modalOpen = ref(false)
 const editorPrice = ref<Partial<ModelPrice>>({})
 const repricingModel = ref('')
+const historyPrice = ref<ModelPrice | null>(null)
 const proxyModalOpen = ref(false)
 const isProxyLoading = ref(false)
 const isProxySaving = ref(false)
@@ -773,6 +776,9 @@ onMounted(() => {
                     <Badge :variant="priceStatusVariant(row)">{{ priceStatusLabel(row) }}</Badge>
                     <Badge :variant="billingUnitVariant(row)">{{ billingUnitLabel(row) }}</Badge>
                     <Badge v-if="row.in_cpa" variant="secondary" :title="t('CPA 可用模型', 'CPA available model')">CPA</Badge>
+                    <Badge v-if="row.price && (row.price.quota_multiplier ?? 1) !== 1" variant="outline">
+                      {{ t('用户', 'User') }} ×{{ row.price.quota_multiplier }}
+                    </Badge>
                   </div>
                 </div>
               </TableCell>
@@ -817,6 +823,10 @@ onMounted(() => {
                           <ReceiptText />
                           <span>{{ t('补计费用', 'Settle usage') }}</span>
                         </DropdownMenuItem>
+                        <DropdownMenuItem @select="historyPrice = row.price">
+                          <History />
+                          <span>{{ t('覆盖历史倍率', 'Apply to history') }}</span>
+                        </DropdownMenuItem>
                         <DropdownMenuItem variant="destructive" @select="confirmDelete(row.price)">
                           <Trash2 />
                           <span>{{ t('删除', 'Delete') }}</span>
@@ -846,6 +856,7 @@ onMounted(() => {
     </section>
 
     <UsageRepricingDialog v-if="repricingModel" :filters="{ scope: 'admin', model: repricingModel }" @close="repricingModel = ''" />
+    <QuotaMultiplierDialog v-if="historyPrice" :price="historyPrice" @close="historyPrice = null" />
     <Dialog v-model:open="modalOpen">
       <DialogContent class="overflow-hidden p-0 sm:max-w-3xl">
         <ModelPriceEditor :initial="editorPrice" @cancel="modalOpen = false" @saved="handlePriceSaved" />

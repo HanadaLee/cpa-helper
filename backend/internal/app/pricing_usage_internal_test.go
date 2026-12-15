@@ -586,12 +586,13 @@ func TestSyncModelsDevPricesReplacesLegacySource(t *testing.T) {
 		INSERT INTO model_prices (
 			provider, model, input_usd_per_million, output_usd_per_million,
 			cache_read_usd_per_million, cache_creation_usd_per_million, fast_enabled, fast_multiplier,
+			quota_multiplier,
 			long_context_enabled, long_context_threshold_tokens,
 			long_context_input_usd_per_million, long_context_output_usd_per_million,
 			long_context_cache_read_usd_per_million, long_context_cache_creation_usd_per_million,
 			long_context_fast_unsupported,
 			source, source_model, auto_synced, last_synced_at, updated_at
-		) VALUES ('openai', 'gpt-new-model', 9, 9, 9, 9, 1, 2.5, 1, 200000, 3, 6, 0.3, 0.6, 1,
+		) VALUES ('openai', 'gpt-new-model', 9, 9, 9, 9, 1, 2.5, 2.25, 1, 200000, 3, 6, 0.3, 0.6, 1,
 		          'litellm', 'gpt-new-model', 1, ?, ?)
 	`, now, now); err != nil {
 		t.Fatalf("seed customized LiteLLM price: %v", err)
@@ -635,19 +636,19 @@ func TestSyncModelsDevPricesReplacesLegacySource(t *testing.T) {
 	if cacheRead != 0.3 || cacheCreation != 3.75 {
 		t.Fatalf("claude cache prices = read %v creation %v, want 0.3 and 3.75", cacheRead, cacheCreation)
 	}
-	var syncedInput, fastMultiplier, longInput float64
+	var syncedInput, fastMultiplier, quotaMultiplier, longInput float64
 	var fastEnabled, longEnabled, longFastUnsupported bool
 	var longThreshold int
 	if err := app.db.QueryRow(`
-		SELECT input_usd_per_million, fast_enabled, fast_multiplier, long_context_enabled,
+		SELECT input_usd_per_million, fast_enabled, fast_multiplier, quota_multiplier, long_context_enabled,
 		       long_context_threshold_tokens, long_context_input_usd_per_million,
 		       long_context_fast_unsupported
 		FROM model_prices WHERE source = 'models.dev' AND model = 'gpt-new-model'
-	`).Scan(&syncedInput, &fastEnabled, &fastMultiplier, &longEnabled, &longThreshold, &longInput, &longFastUnsupported); err != nil {
+	`).Scan(&syncedInput, &fastEnabled, &fastMultiplier, &quotaMultiplier, &longEnabled, &longThreshold, &longInput, &longFastUnsupported); err != nil {
 		t.Fatalf("query customized LiteLLM price: %v", err)
 	}
-	if syncedInput != 1 || !fastEnabled || fastMultiplier != 2.5 || !longEnabled || longThreshold != 200_000 || longInput != 3 || !longFastUnsupported {
-		t.Fatalf("synced base/local overrides = %v/%v/%v/%v/%v/%v/%v, want 1/true/2.5/true/200000/3/true", syncedInput, fastEnabled, fastMultiplier, longEnabled, longThreshold, longInput, longFastUnsupported)
+	if syncedInput != 1 || !fastEnabled || fastMultiplier != 2.5 || quotaMultiplier != 2.25 || !longEnabled || longThreshold != 200_000 || longInput != 3 || !longFastUnsupported {
+		t.Fatalf("synced base/local overrides = %v/%v/%v/%v/%v/%v/%v/%v, want 1/true/2.5/2.25/true/200000/3/true", syncedInput, fastEnabled, fastMultiplier, quotaMultiplier, longEnabled, longThreshold, longInput, longFastUnsupported)
 	}
 }
 

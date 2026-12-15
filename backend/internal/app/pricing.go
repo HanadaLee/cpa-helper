@@ -30,6 +30,7 @@ type ModelPrice struct {
 	CacheReadUSDPerMillion                    float64    `json:"cache_read_usd_per_million"`
 	CacheCreationUSDPerMillion                float64    `json:"cache_creation_usd_per_million"`
 	RequestUSD                                *float64   `json:"request_usd"`
+	QuotaMultiplier                           *float64   `json:"quota_multiplier"`
 	FastEnabled                               bool       `json:"fast_enabled"`
 	UltraFastEnabled                          bool       `json:"ultrafast_enabled"`
 	FastMultiplier                            float64    `json:"fast_multiplier"`
@@ -69,6 +70,7 @@ type modelPricePayload struct {
 	CacheReadUSDPerMillion                    float64  `json:"cache_read_usd_per_million"`
 	CacheCreationUSDPerMillion                float64  `json:"cache_creation_usd_per_million"`
 	RequestUSD                                *float64 `json:"request_usd"`
+	QuotaMultiplier                           *float64 `json:"quota_multiplier"`
 	FastEnabled                               bool     `json:"fast_enabled"`
 	UltraFastEnabled                          bool     `json:"ultrafast_enabled"`
 	FastMultiplier                            *float64 `json:"fast_multiplier"`
@@ -210,6 +212,14 @@ func (a *App) handleModelPriceByPath(w http.ResponseWriter, r *http.Request) err
 		writeJSON(w, http.StatusOK, response)
 		return nil
 	}
+	pathParts := strings.Split(path, "/")
+	if len(pathParts) == 2 && pathParts[1] == "quota-multiplier" {
+		id, err := parseIntPath(pathParts[0])
+		if err != nil {
+			return err
+		}
+		return a.handleQuotaMultiplierHistory(w, r, id)
+	}
 	if _, err := a.adminUser(r.Context(), r); err != nil {
 		return err
 	}
@@ -294,6 +304,9 @@ func validatePricePayload(payload modelPricePayload) (modelPricePayload, error) 
 	if payload.Provider == "" || payload.Model == "" {
 		return payload, validationError("provider/model 不能为空")
 	}
+	if payload.QuotaMultiplier != nil && !finiteNonNegative(*payload.QuotaMultiplier) {
+		return payload, validationError("用户配额倍率必须是有限非负数")
+	}
 	if !finiteNonNegative(payload.InputUSDPerMillion) ||
 		!finiteNonNegative(payload.OutputUSDPerMillion) ||
 		!finiteNonNegative(payload.CacheReadUSDPerMillion) ||
@@ -362,7 +375,7 @@ func (a *App) listPrices(ctx context.Context) ([]ModelPrice, error) {
 func readPrices(ctx context.Context, db usageAggregateQueryer) ([]ModelPrice, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, provider, model, input_usd_per_million, output_usd_per_million,
-		       cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
+		       cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, quota_multiplier, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
 		       long_context_enabled, long_context_threshold_tokens,
 		       long_context_input_usd_per_million, long_context_output_usd_per_million,
 		       long_context_cache_read_usd_per_million, long_context_cache_creation_usd_per_million,
@@ -614,13 +627,19 @@ func scanPrices(rows *sql.Rows) ([]ModelPrice, error) {
 	for rows.Next() {
 		var price ModelPrice
 		var sourceModel, lastSynced, updatedAt sql.NullString
-		var requestUSD sql.NullFloat64
+		var requestUSD, quotaMultiplier sql.NullFloat64
 		var peakRequestUSD sql.NullFloat64
-		if err := rows.Scan(&price.ID, &price.Provider, &price.Model, &price.InputUSDPerMillion, &price.OutputUSDPerMillion, &price.CacheReadUSDPerMillion, &price.CacheCreationUSDPerMillion, &requestUSD, &price.FastEnabled, &price.FastMultiplier, &price.UltraFastEnabled, &price.UltraFastMultiplier, &price.LongContextUltraFastUnsupported, &price.LongContextEnabled, &price.LongContextThresholdTokens, &price.LongContextInputUSDPerMillion, &price.LongContextOutputUSDPerMillion, &price.LongContextCacheReadUSDPerMillion, &price.LongContextCacheCreationUSDPerMillion, &price.LongContextFastUnsupported, &price.OffPeakEnabled, &price.PeakInputUSDPerMillion, &price.PeakOutputUSDPerMillion, &price.PeakCacheReadUSDPerMillion, &price.PeakCacheCreationUSDPerMillion, &peakRequestUSD, &price.LongContextPeakInputUSDPerMillion, &price.LongContextPeakOutputUSDPerMillion, &price.LongContextPeakCacheReadUSDPerMillion, &price.LongContextPeakCacheCreationUSDPerMillion, &price.Source, &sourceModel, &price.AutoSynced, &lastSynced, &updatedAt); err != nil {
+		if err := rows.Scan(&price.ID, &price.Provider, &price.Model, &price.InputUSDPerMillion, &price.OutputUSDPerMillion, &price.CacheReadUSDPerMillion, &price.CacheCreationUSDPerMillion, &requestUSD, &quotaMultiplier, &price.FastEnabled, &price.FastMultiplier, &price.UltraFastEnabled, &price.UltraFastMultiplier, &price.LongContextUltraFastUnsupported, &price.LongContextEnabled, &price.LongContextThresholdTokens, &price.LongContextInputUSDPerMillion, &price.LongContextOutputUSDPerMillion, &price.LongContextCacheReadUSDPerMillion, &price.LongContextCacheCreationUSDPerMillion, &price.LongContextFastUnsupported, &price.OffPeakEnabled, &price.PeakInputUSDPerMillion, &price.PeakOutputUSDPerMillion, &price.PeakCacheReadUSDPerMillion, &price.PeakCacheCreationUSDPerMillion, &peakRequestUSD, &price.LongContextPeakInputUSDPerMillion, &price.LongContextPeakOutputUSDPerMillion, &price.LongContextPeakCacheReadUSDPerMillion, &price.LongContextPeakCacheCreationUSDPerMillion, &price.Source, &sourceModel, &price.AutoSynced, &lastSynced, &updatedAt); err != nil {
 			return nil, err
 		}
 		if requestUSD.Valid {
 			price.RequestUSD = &requestUSD.Float64
+		}
+		if quotaMultiplier.Valid {
+			price.QuotaMultiplier = &quotaMultiplier.Float64
+		} else {
+			one := 1.0
+			price.QuotaMultiplier = &one
 		}
 		if peakRequestUSD.Valid {
 			price.PeakRequestUSD = &peakRequestUSD.Float64
@@ -649,11 +668,15 @@ func (a *App) createPrice(ctx context.Context, payload modelPricePayload) (Model
 		one := 1.0
 		payload.UltraFastMultiplier = &one
 	}
+	if payload.QuotaMultiplier == nil {
+		one := 1.0
+		payload.QuotaMultiplier = &one
+	}
 	now := dbTime(time.Now())
 	result, err := a.db.InsertContext(ctx, `
 		INSERT INTO model_prices (
 			provider, model, input_usd_per_million, output_usd_per_million,
-			cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
+			cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, quota_multiplier, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
 			long_context_enabled, long_context_threshold_tokens,
 			long_context_input_usd_per_million, long_context_output_usd_per_million,
 			long_context_cache_read_usd_per_million, long_context_cache_creation_usd_per_million,
@@ -663,8 +686,8 @@ func (a *App) createPrice(ctx context.Context, payload modelPricePayload) (Model
 			long_context_peak_input_usd_per_million, long_context_peak_output_usd_per_million,
 			long_context_peak_cache_read_usd_per_million, long_context_peak_cache_creation_usd_per_million,
 			source, source_model, auto_synced, last_synced_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, 0, NULL, ?)
-	`, payload.Provider, payload.Model, payload.InputUSDPerMillion, payload.OutputUSDPerMillion, payload.CacheReadUSDPerMillion, payload.CacheCreationUSDPerMillion, nullableFloatArg(payload.RequestUSD), payload.FastEnabled, *payload.FastMultiplier, payload.UltraFastEnabled, *payload.UltraFastMultiplier, payload.LongContextUltraFastUnsupported, payload.LongContextEnabled, payload.LongContextThresholdTokens, payload.LongContextInputUSDPerMillion, payload.LongContextOutputUSDPerMillion, payload.LongContextCacheReadUSDPerMillion, payload.LongContextCacheCreationUSDPerMillion, payload.LongContextFastUnsupported, payload.OffPeakEnabled, payload.PeakInputUSDPerMillion, payload.PeakOutputUSDPerMillion, payload.PeakCacheReadUSDPerMillion, payload.PeakCacheCreationUSDPerMillion, nullableFloatArg(payload.PeakRequestUSD), payload.LongContextPeakInputUSDPerMillion, payload.LongContextPeakOutputUSDPerMillion, payload.LongContextPeakCacheReadUSDPerMillion, payload.LongContextPeakCacheCreationUSDPerMillion, now)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, 0, NULL, ?)
+	`, payload.Provider, payload.Model, payload.InputUSDPerMillion, payload.OutputUSDPerMillion, payload.CacheReadUSDPerMillion, payload.CacheCreationUSDPerMillion, nullableFloatArg(payload.RequestUSD), *payload.QuotaMultiplier, payload.FastEnabled, *payload.FastMultiplier, payload.UltraFastEnabled, *payload.UltraFastMultiplier, payload.LongContextUltraFastUnsupported, payload.LongContextEnabled, payload.LongContextThresholdTokens, payload.LongContextInputUSDPerMillion, payload.LongContextOutputUSDPerMillion, payload.LongContextCacheReadUSDPerMillion, payload.LongContextCacheCreationUSDPerMillion, payload.LongContextFastUnsupported, payload.OffPeakEnabled, payload.PeakInputUSDPerMillion, payload.PeakOutputUSDPerMillion, payload.PeakCacheReadUSDPerMillion, payload.PeakCacheCreationUSDPerMillion, nullableFloatArg(payload.PeakRequestUSD), payload.LongContextPeakInputUSDPerMillion, payload.LongContextPeakOutputUSDPerMillion, payload.LongContextPeakCacheReadUSDPerMillion, payload.LongContextPeakCacheCreationUSDPerMillion, now)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return ModelPrice{}, conflictError("该 provider/model 价格已存在")
@@ -691,10 +714,17 @@ func (a *App) updatePrice(ctx context.Context, id int, payload modelPricePayload
 	if payload.UltraFastMultiplier == nil {
 		payload.UltraFastMultiplier = &existing.UltraFastMultiplier
 	}
+	if payload.QuotaMultiplier == nil {
+		payload.QuotaMultiplier = existing.QuotaMultiplier
+		if payload.QuotaMultiplier == nil {
+			one := 1.0
+			payload.QuotaMultiplier = &one
+		}
+	}
 	if existing.AutoSynced && pricesEqual(existing, payload) {
 		result, err := a.db.ExecContext(ctx, `
 			UPDATE model_prices
-			SET fast_enabled = ?, fast_multiplier = ?, ultrafast_enabled = ?, ultrafast_multiplier = ?, long_context_ultrafast_unsupported = ?, long_context_enabled = ?, long_context_threshold_tokens = ?,
+			SET quota_multiplier = ?, fast_enabled = ?, fast_multiplier = ?, ultrafast_enabled = ?, ultrafast_multiplier = ?, long_context_ultrafast_unsupported = ?, long_context_enabled = ?, long_context_threshold_tokens = ?,
 			    long_context_input_usd_per_million = ?, long_context_output_usd_per_million = ?,
 			    long_context_cache_read_usd_per_million = ?, long_context_cache_creation_usd_per_million = ?,
 			    long_context_fast_unsupported = ?, off_peak_enabled = ?,
@@ -705,7 +735,7 @@ func (a *App) updatePrice(ctx context.Context, id int, payload modelPricePayload
 			    long_context_peak_cache_read_usd_per_million = ?, long_context_peak_cache_creation_usd_per_million = ?,
 			    updated_at = ?
 			WHERE id = ?
-		`, payload.FastEnabled, *payload.FastMultiplier, payload.UltraFastEnabled, *payload.UltraFastMultiplier, payload.LongContextUltraFastUnsupported, payload.LongContextEnabled, payload.LongContextThresholdTokens, payload.LongContextInputUSDPerMillion, payload.LongContextOutputUSDPerMillion, payload.LongContextCacheReadUSDPerMillion, payload.LongContextCacheCreationUSDPerMillion, payload.LongContextFastUnsupported, payload.OffPeakEnabled, payload.PeakInputUSDPerMillion, payload.PeakOutputUSDPerMillion, payload.PeakCacheReadUSDPerMillion, payload.PeakCacheCreationUSDPerMillion, nullableFloatArg(payload.PeakRequestUSD), payload.LongContextPeakInputUSDPerMillion, payload.LongContextPeakOutputUSDPerMillion, payload.LongContextPeakCacheReadUSDPerMillion, payload.LongContextPeakCacheCreationUSDPerMillion, dbTime(time.Now()), id)
+		`, *payload.QuotaMultiplier, payload.FastEnabled, *payload.FastMultiplier, payload.UltraFastEnabled, *payload.UltraFastMultiplier, payload.LongContextUltraFastUnsupported, payload.LongContextEnabled, payload.LongContextThresholdTokens, payload.LongContextInputUSDPerMillion, payload.LongContextOutputUSDPerMillion, payload.LongContextCacheReadUSDPerMillion, payload.LongContextCacheCreationUSDPerMillion, payload.LongContextFastUnsupported, payload.OffPeakEnabled, payload.PeakInputUSDPerMillion, payload.PeakOutputUSDPerMillion, payload.PeakCacheReadUSDPerMillion, payload.PeakCacheCreationUSDPerMillion, nullableFloatArg(payload.PeakRequestUSD), payload.LongContextPeakInputUSDPerMillion, payload.LongContextPeakOutputUSDPerMillion, payload.LongContextPeakCacheReadUSDPerMillion, payload.LongContextPeakCacheCreationUSDPerMillion, dbTime(time.Now()), id)
 		if err != nil {
 			return ModelPrice{}, err
 		}
@@ -720,7 +750,7 @@ func (a *App) updatePrice(ctx context.Context, id int, payload modelPricePayload
 		UPDATE model_prices
 		SET provider = ?, model = ?, input_usd_per_million = ?, output_usd_per_million = ?,
 		    cache_read_usd_per_million = ?, cache_creation_usd_per_million = ?,
-		    request_usd = ?, fast_enabled = ?, fast_multiplier = ?, ultrafast_enabled = ?, ultrafast_multiplier = ?, long_context_ultrafast_unsupported = ?, long_context_enabled = ?, long_context_threshold_tokens = ?,
+		    request_usd = ?, quota_multiplier = ?, fast_enabled = ?, fast_multiplier = ?, ultrafast_enabled = ?, ultrafast_multiplier = ?, long_context_ultrafast_unsupported = ?, long_context_enabled = ?, long_context_threshold_tokens = ?,
 		    long_context_input_usd_per_million = ?, long_context_output_usd_per_million = ?,
 		    long_context_cache_read_usd_per_million = ?, long_context_cache_creation_usd_per_million = ?,
 		    long_context_fast_unsupported = ?, off_peak_enabled = ?,
@@ -732,7 +762,7 @@ func (a *App) updatePrice(ctx context.Context, id int, payload modelPricePayload
 		    source = 'manual',
 		    source_model = NULL, auto_synced = 0, last_synced_at = NULL, updated_at = ?
 		WHERE id = ?
-	`, payload.Provider, payload.Model, payload.InputUSDPerMillion, payload.OutputUSDPerMillion, payload.CacheReadUSDPerMillion, payload.CacheCreationUSDPerMillion, nullableFloatArg(payload.RequestUSD), payload.FastEnabled, *payload.FastMultiplier, payload.UltraFastEnabled, *payload.UltraFastMultiplier, payload.LongContextUltraFastUnsupported, payload.LongContextEnabled, payload.LongContextThresholdTokens, payload.LongContextInputUSDPerMillion, payload.LongContextOutputUSDPerMillion, payload.LongContextCacheReadUSDPerMillion, payload.LongContextCacheCreationUSDPerMillion, payload.LongContextFastUnsupported, payload.OffPeakEnabled, payload.PeakInputUSDPerMillion, payload.PeakOutputUSDPerMillion, payload.PeakCacheReadUSDPerMillion, payload.PeakCacheCreationUSDPerMillion, nullableFloatArg(payload.PeakRequestUSD), payload.LongContextPeakInputUSDPerMillion, payload.LongContextPeakOutputUSDPerMillion, payload.LongContextPeakCacheReadUSDPerMillion, payload.LongContextPeakCacheCreationUSDPerMillion, dbTime(time.Now()), id)
+	`, payload.Provider, payload.Model, payload.InputUSDPerMillion, payload.OutputUSDPerMillion, payload.CacheReadUSDPerMillion, payload.CacheCreationUSDPerMillion, nullableFloatArg(payload.RequestUSD), *payload.QuotaMultiplier, payload.FastEnabled, *payload.FastMultiplier, payload.UltraFastEnabled, *payload.UltraFastMultiplier, payload.LongContextUltraFastUnsupported, payload.LongContextEnabled, payload.LongContextThresholdTokens, payload.LongContextInputUSDPerMillion, payload.LongContextOutputUSDPerMillion, payload.LongContextCacheReadUSDPerMillion, payload.LongContextCacheCreationUSDPerMillion, payload.LongContextFastUnsupported, payload.OffPeakEnabled, payload.PeakInputUSDPerMillion, payload.PeakOutputUSDPerMillion, payload.PeakCacheReadUSDPerMillion, payload.PeakCacheCreationUSDPerMillion, nullableFloatArg(payload.PeakRequestUSD), payload.LongContextPeakInputUSDPerMillion, payload.LongContextPeakOutputUSDPerMillion, payload.LongContextPeakCacheReadUSDPerMillion, payload.LongContextPeakCacheCreationUSDPerMillion, dbTime(time.Now()), id)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return ModelPrice{}, conflictError("该 provider/model 价格已存在")
@@ -763,7 +793,7 @@ func (a *App) deletePrice(ctx context.Context, id int) error {
 func (a *App) getPrice(ctx context.Context, id int) (ModelPrice, error) {
 	rows, err := a.db.QueryContext(ctx, `
 		SELECT id, provider, model, input_usd_per_million, output_usd_per_million,
-		       cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
+		       cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, quota_multiplier, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
 		       long_context_enabled, long_context_threshold_tokens,
 		       long_context_input_usd_per_million, long_context_output_usd_per_million,
 		       long_context_cache_read_usd_per_million, long_context_cache_creation_usd_per_million,
@@ -912,7 +942,7 @@ func (a *App) syncModelsDevPrices(ctx context.Context, sourceURL string, rawData
 		result, err := tx.ExecContext(ctx, `
 			INSERT INTO model_prices (
 				provider, model, input_usd_per_million, output_usd_per_million,
-				cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
+				cache_read_usd_per_million, cache_creation_usd_per_million, request_usd, quota_multiplier, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
 				long_context_enabled, long_context_threshold_tokens,
 				long_context_input_usd_per_million, long_context_output_usd_per_million,
 				long_context_cache_read_usd_per_million, long_context_cache_creation_usd_per_million,
@@ -922,8 +952,8 @@ func (a *App) syncModelsDevPrices(ctx context.Context, sourceURL string, rawData
 				long_context_peak_input_usd_per_million, long_context_peak_output_usd_per_million,
 				long_context_peak_cache_read_usd_per_million, long_context_peak_cache_creation_usd_per_million,
 				source, source_model, auto_synced, last_synced_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'models.dev', ?, 1, ?, ?) ON CONFLICT DO NOTHING
-		`, payload.Provider, payload.Model, payload.InputUSDPerMillion, payload.OutputUSDPerMillion, payload.CacheReadUSDPerMillion, payload.CacheCreationUSDPerMillion, nullableFloatArg(payload.RequestUSD), overrides.FastEnabled, overrides.FastMultiplier, overrides.UltraFastEnabled, overrides.UltraFastMultiplier, overrides.LongContextUltraFastUnsupported, overrides.LongContextEnabled, overrides.LongContextThresholdTokens, overrides.LongContextInputUSDPerMillion, overrides.LongContextOutputUSDPerMillion, overrides.LongContextCacheReadUSDPerMillion, overrides.LongContextCacheCreationUSDPerMillion, overrides.LongContextFastUnsupported, overrides.OffPeakEnabled, overrides.PeakInputUSDPerMillion, overrides.PeakOutputUSDPerMillion, overrides.PeakCacheReadUSDPerMillion, overrides.PeakCacheCreationUSDPerMillion, nullableFloatArg(overrides.PeakRequestUSD), overrides.LongContextPeakInputUSDPerMillion, overrides.LongContextPeakOutputUSDPerMillion, overrides.LongContextPeakCacheReadUSDPerMillion, overrides.LongContextPeakCacheCreationUSDPerMillion, row.sourceModel, now, now)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'models.dev', ?, 1, ?, ?) ON CONFLICT DO NOTHING
+		`, payload.Provider, payload.Model, payload.InputUSDPerMillion, payload.OutputUSDPerMillion, payload.CacheReadUSDPerMillion, payload.CacheCreationUSDPerMillion, nullableFloatArg(payload.RequestUSD), overrides.QuotaMultiplier, overrides.FastEnabled, overrides.FastMultiplier, overrides.UltraFastEnabled, overrides.UltraFastMultiplier, overrides.LongContextUltraFastUnsupported, overrides.LongContextEnabled, overrides.LongContextThresholdTokens, overrides.LongContextInputUSDPerMillion, overrides.LongContextOutputUSDPerMillion, overrides.LongContextCacheReadUSDPerMillion, overrides.LongContextCacheCreationUSDPerMillion, overrides.LongContextFastUnsupported, overrides.OffPeakEnabled, overrides.PeakInputUSDPerMillion, overrides.PeakOutputUSDPerMillion, overrides.PeakCacheReadUSDPerMillion, overrides.PeakCacheCreationUSDPerMillion, nullableFloatArg(overrides.PeakRequestUSD), overrides.LongContextPeakInputUSDPerMillion, overrides.LongContextPeakOutputUSDPerMillion, overrides.LongContextPeakCacheReadUSDPerMillion, overrides.LongContextPeakCacheCreationUSDPerMillion, row.sourceModel, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -953,6 +983,7 @@ func (a *App) syncModelsDevPrices(ctx context.Context, sourceURL string, rawData
 }
 
 type modelPriceLocalOverrides struct {
+	QuotaMultiplier                           float64
 	FastEnabled                               bool
 	UltraFastEnabled                          bool
 	FastMultiplier                            float64
@@ -978,12 +1009,12 @@ type modelPriceLocalOverrides struct {
 }
 
 func defaultModelPriceLocalOverrides() modelPriceLocalOverrides {
-	return modelPriceLocalOverrides{FastMultiplier: 1, UltraFastMultiplier: 1}
+	return modelPriceLocalOverrides{QuotaMultiplier: 1, FastMultiplier: 1, UltraFastMultiplier: 1}
 }
 
 func loadSyncedLocalOverrides(ctx context.Context, tx *database.Tx) (map[string]modelPriceLocalOverrides, map[[2]string]modelPriceLocalOverrides, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT provider, model, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
+		SELECT provider, model, quota_multiplier, fast_enabled, fast_multiplier, ultrafast_enabled, ultrafast_multiplier, long_context_ultrafast_unsupported,
 		       long_context_enabled, long_context_threshold_tokens,
 		       long_context_input_usd_per_million, long_context_output_usd_per_million,
 		       long_context_cache_read_usd_per_million, long_context_cache_creation_usd_per_million,
@@ -1006,7 +1037,7 @@ func loadSyncedLocalOverrides(ctx context.Context, tx *database.Tx) (map[string]
 		var provider, model string
 		overrides := defaultModelPriceLocalOverrides()
 		var peakRequestUSD sql.NullFloat64
-		if err := rows.Scan(&provider, &model, &overrides.FastEnabled, &overrides.FastMultiplier, &overrides.UltraFastEnabled, &overrides.UltraFastMultiplier, &overrides.LongContextUltraFastUnsupported, &overrides.LongContextEnabled, &overrides.LongContextThresholdTokens, &overrides.LongContextInputUSDPerMillion, &overrides.LongContextOutputUSDPerMillion, &overrides.LongContextCacheReadUSDPerMillion, &overrides.LongContextCacheCreationUSDPerMillion, &overrides.LongContextFastUnsupported, &overrides.OffPeakEnabled, &overrides.PeakInputUSDPerMillion, &overrides.PeakOutputUSDPerMillion, &overrides.PeakCacheReadUSDPerMillion, &overrides.PeakCacheCreationUSDPerMillion, &peakRequestUSD, &overrides.LongContextPeakInputUSDPerMillion, &overrides.LongContextPeakOutputUSDPerMillion, &overrides.LongContextPeakCacheReadUSDPerMillion, &overrides.LongContextPeakCacheCreationUSDPerMillion); err != nil {
+		if err := rows.Scan(&provider, &model, &overrides.QuotaMultiplier, &overrides.FastEnabled, &overrides.FastMultiplier, &overrides.UltraFastEnabled, &overrides.UltraFastMultiplier, &overrides.LongContextUltraFastUnsupported, &overrides.LongContextEnabled, &overrides.LongContextThresholdTokens, &overrides.LongContextInputUSDPerMillion, &overrides.LongContextOutputUSDPerMillion, &overrides.LongContextCacheReadUSDPerMillion, &overrides.LongContextCacheCreationUSDPerMillion, &overrides.LongContextFastUnsupported, &overrides.OffPeakEnabled, &overrides.PeakInputUSDPerMillion, &overrides.PeakOutputUSDPerMillion, &overrides.PeakCacheReadUSDPerMillion, &overrides.PeakCacheCreationUSDPerMillion, &peakRequestUSD, &overrides.LongContextPeakInputUSDPerMillion, &overrides.LongContextPeakOutputUSDPerMillion, &overrides.LongContextPeakCacheReadUSDPerMillion, &overrides.LongContextPeakCacheCreationUSDPerMillion); err != nil {
 			return nil, nil, err
 		}
 		if peakRequestUSD.Valid {
@@ -1014,6 +1045,9 @@ func loadSyncedLocalOverrides(ctx context.Context, tx *database.Tx) (map[string]
 		}
 		overrides.FastMultiplier = normalizedFastMultiplier(overrides.FastMultiplier)
 		overrides.UltraFastMultiplier = normalizedFastMultiplier(overrides.UltraFastMultiplier)
+		if !finiteNonNegative(overrides.QuotaMultiplier) {
+			overrides.QuotaMultiplier = 1
+		}
 		byModel[strings.ToLower(strings.TrimSpace(model))] = overrides
 		byPriceKey[priceKey(provider, model)] = overrides
 	}
@@ -1101,6 +1135,21 @@ func recordCost(record UsageRecord, prices map[[2]string]ModelPrice) (float64, b
 }
 
 func calculateRecordCost(record UsageRecord, prices map[[2]string]ModelPrice) (float64, bool) {
+	_, billed, _, unpriced := calculateRecordPricing(record, prices)
+	return billed, unpriced
+}
+
+func calculateRecordPricing(record UsageRecord, prices map[[2]string]ModelPrice) (baseCost, billedCost, multiplier float64, unpriced bool) {
+	price := findMatchingPrice(prices, record.Model)
+	baseCost, unpriced = calculateRecordBaseCost(record, prices)
+	if unpriced {
+		return 0, 0, quotaMultiplierForPrice(price), true
+	}
+	multiplier = quotaMultiplierForPrice(price)
+	return baseCost, mathRound(baseCost*multiplier, 8), multiplier, false
+}
+
+func calculateRecordBaseCost(record UsageRecord, prices map[[2]string]ModelPrice) (float64, bool) {
 	price := findMatchingPrice(prices, record.Model)
 	if billingUnitForModelPtr(record.Model) == modelBillingUnitRequest {
 		if record.Failed {
@@ -1146,6 +1195,13 @@ func calculateRecordCost(record UsageRecord, prices map[[2]string]ModelPrice) (f
 			millionTokenCost(outputTokens, rates.OutputUSDPerMillion)
 	}
 	return mathRound(amount*usageFastMultiplier(record, price), 8), false
+}
+
+func quotaMultiplierForPrice(price *ModelPrice) float64 {
+	if price == nil || price.QuotaMultiplier == nil || !finiteNonNegative(*price.QuotaMultiplier) {
+		return 1
+	}
+	return *price.QuotaMultiplier
 }
 
 type modelTokenRates struct {

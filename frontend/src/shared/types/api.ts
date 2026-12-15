@@ -655,6 +655,7 @@ export interface UsageRecordDetail extends UsageRecordListItem {
 
 export interface ModelPrice {
   id: number
+  quota_multiplier: number
   provider: string
   model: string
   input_usd_per_million: number
@@ -693,6 +694,7 @@ export interface ModelPrice {
 }
 
 export interface ModelPricePayload {
+  quota_multiplier: number
   provider: string
   model: string
   input_usd_per_million: number
@@ -844,6 +846,7 @@ export interface AvailableModelSource {
 }
 
 export interface AvailableModelPrice {
+  quota_multiplier: number
   provider: string
   model: string
   input_usd_per_million: number

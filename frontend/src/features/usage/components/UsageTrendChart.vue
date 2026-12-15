@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChartConfig } from '@/components/ui/chart'
-import { VisArea, VisAxis, VisGroupedBar, VisLine, VisXYContainer } from '@unovis/vue'
+import { VisArea, VisAxis, VisLine, VisStackedBar, VisXYContainer } from '@unovis/vue'
 import { computed } from 'vue'
 
 import {
@@ -23,6 +23,7 @@ interface ChartDatum {
   x: number
   bucketLabel: string
   requests: number
+  success: number
   tokens: number
   tokenPlot: number
   failed: number
@@ -52,10 +53,19 @@ const chartData = computed<ChartDatum[]>(() => props.data.map((item, index) => (
   x: index + 1,
   bucketLabel: props.formatBucket(item.bucket),
   requests: item.records,
+  success: Math.max(0, item.records - Math.max(0, item.failed_records)),
   tokens: item.total_tokens,
   tokenPlot: item.total_tokens * tokenScale.value,
-  failed: item.failed_records,
+  failed: Math.min(Math.max(0, item.failed_records), Math.max(0, item.records)),
 })))
+const requestBarY = computed<Array<(datum: ChartDatum) => number>>(() => [
+  ...(props.requestsVisible ? [(datum: ChartDatum) => datum.success] : []),
+  ...(props.failedVisible ? [(datum: ChartDatum) => datum.failed] : []),
+])
+const requestBarColors = computed(() => [
+  ...(props.requestsVisible ? [requestsColor] : []),
+  ...(props.failedVisible ? [failedColor] : []),
+])
 const visibilityKey = computed(() => [
   props.requestsVisible ? 'requests' : '',
   props.tokensVisible ? 'tokens' : '',
@@ -64,7 +74,7 @@ const visibilityKey = computed(() => [
 
 const chartConfig = computed<ChartConfig>(() => ({
   ...(props.requestsVisible ? {
-    requests: { label: props.requestsLabel, color: requestsColor },
+    success: { label: props.requestsLabel, color: requestsColor },
   } : {}),
   ...(props.tokensVisible ? {
     tokens: { label: 'Token', color: tokensColor },
@@ -103,14 +113,14 @@ function tokenAxisLabel(value: number): string {
       :margin="{ top: 12, right: 18, bottom: 4, left: 10 }"
       :y-domain="[0, undefined]"
     >
-      <VisGroupedBar
-        v-if="requestsVisible"
+      <VisStackedBar
+        v-if="requestBarY.length"
         :x="(d: ChartDatum) => d.x"
-        :y="(d: ChartDatum) => d.requests"
-        :color="requestsColor"
-        :group-max-width="18"
+        :y="requestBarY"
+        :color="requestBarColors"
+        :bar-max-width="18"
         :rounded-corners="4"
-        :group-padding="0.15"
+        :bar-padding="0.15"
       />
       <VisArea
         v-if="tokensVisible"
@@ -118,6 +128,7 @@ function tokenAxisLabel(value: number): string {
         :y="(d: ChartDatum) => d.tokenPlot"
         :color="tokensColor"
         :opacity="0.12"
+        :exclude-from-domain-calculation="requestBarY.length > 0"
       />
       <VisLine
         v-if="tokensVisible"
@@ -125,14 +136,7 @@ function tokenAxisLabel(value: number): string {
         :y="(d: ChartDatum) => d.tokenPlot"
         :color="tokensColor"
         :line-width="2.5"
-      />
-      <VisLine
-        v-if="failedVisible"
-        :x="(d: ChartDatum) => d.x"
-        :y="(d: ChartDatum) => d.failed"
-        :color="failedColor"
-        :line-width="1.5"
-        :line-dash-array="[5, 4]"
+        :exclude-from-domain-calculation="requestBarY.length > 0"
       />
       <VisAxis
         type="x"

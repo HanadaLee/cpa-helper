@@ -38,10 +38,8 @@ import {
 } from '@/components/ui/table'
 
 import { listAvailableModels } from '@/features/models/api/availableModelsApi'
-import { exchangeRate } from '@/shared/composables/useExchangeRate'
 import { useI18n } from '@/shared/i18n'
 import type { AvailableModel, AvailableModelPrice, AvailableModelsResponse } from '@/shared/types/api'
-import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
 import { formatModelPrice } from '@/shared/utils/format'
 
 type BillingUnit = 'token' | 'request'
@@ -185,7 +183,6 @@ onMounted(refresh)
             </AlertDescription>
           </Alert>
 
-          <ExchangeRateNote v-if="modelCount" />
           <div v-if="isLoading && !response" class="loading-state">
             <Spinner class="size-5" />
             <span>{{ t('正在查询模型', 'Querying models') }}</span>
@@ -236,7 +233,7 @@ onMounted(refresh)
           </Empty>
 
           <div v-else-if="response" class="available-models-table">
-            <Table class="rate-tier-table" :class="{ 'dual-price-table': exchangeRate }">
+            <Table class="rate-tier-table">
               <TableHeader class="sticky top-0 bg-card">
                 <TableRow>
                   <TableHead class="w-[170px]">{{ t('模型 ID', 'Model ID') }}</TableHead>

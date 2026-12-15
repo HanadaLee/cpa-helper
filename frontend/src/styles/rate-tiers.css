@@ -12,13 +12,6 @@
   white-space: nowrap;
 }
 
-/* Reserve two lines for every tier, including its label and unpriced cells.
-   Let the table size numeric columns from the widest single currency. */
-.dual-price-table .rate-tier-line {
-  min-height: 2.25rem;
-  line-height: 2.25rem;
-}
-
 .rate-tier-table .rate-tier-line[title] {
   max-width: 12rem;
 }

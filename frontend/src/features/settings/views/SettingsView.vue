@@ -50,7 +50,7 @@ import {
 } from '@/features/settings/api/settingsApi'
 import { useI18n } from '@/shared/i18n'
 import type { CollectorStatus, ModelRequestExtraEndpoint, SettingsUpdatePayload, SSODefaultLogin } from '@/shared/types/api'
-import { formatApproxCny, formatDateTime, formatInteger } from '@/shared/utils/format'
+import { formatDateTime, formatInteger } from '@/shared/utils/format'
 
 const message = toast
 const { errorText, serverText, t } = useI18n()
@@ -103,10 +103,6 @@ const settingsForm = reactive({
 
 const dailyQuotaEmpty = ref(false)
 const weeklyQuotaEmpty = ref(false)
-const dailyQuotaCny = computed(() => settingsForm.new_user_quota_unlimited || dailyQuotaEmpty.value
-  ? '' : formatApproxCny(settingsForm.new_user_quota_daily_usd))
-const weeklyQuotaCny = computed(() => settingsForm.new_user_quota_unlimited || weeklyQuotaEmpty.value
-  ? '' : formatApproxCny(settingsForm.new_user_quota_weekly_usd))
 
 const ssoDefaultLogin = computed({
   get: () => settingsForm.sso_default_login || 'none',
@@ -769,28 +765,24 @@ onMounted(() => refresh(false))
                 class="settings-section"
                 :data-disabled="settingsForm.new_user_quota_unlimited || undefined"
               >
-                <FieldLegend>{{ t('默认配额（USD）', 'Default quotas (USD)') }}</FieldLegend>
+                <FieldLegend>{{ t('默认配额（$）', 'Default quotas ($)') }}</FieldLegend>
                 <FieldDescription>{{ t('默认均为 0；用量同时计入日配额和周配额。按北京时间每日 0 点、每周一 0 点重置。', 'Both default to 0 and count the same base usage. Resets occur at midnight daily and on Mondays, Beijing time.') }}</FieldDescription>
                 <FieldGroup class="form-grid">
                   <Field :data-disabled="settingsForm.new_user_quota_unlimited || undefined">
-                    <FieldLabel for="new-user-daily-quota">{{ t('日配额', 'Daily quota') }}</FieldLabel>
+                    <FieldLabel for="new-user-daily-quota">{{ t('日配额 $', 'Daily quota ($)') }}</FieldLabel>
                     <Input
                       id="new-user-daily-quota" type="number" :min="0" step="0.01" :disabled="settingsForm.new_user_quota_unlimited"
                       :model-value="dailyQuotaEmpty ? '' : settingsForm.new_user_quota_daily_usd"
-                      :aria-describedby="dailyQuotaCny ? 'new-user-daily-quota-cny' : undefined"
                       @update:model-value="updateNumericSetting('new_user_quota_daily_usd', $event)"
                     />
-                    <FieldDescription v-if="dailyQuotaCny" id="new-user-daily-quota-cny" class="text-xs tabular-nums wrap-anywhere">{{ dailyQuotaCny }}</FieldDescription>
                   </Field>
                   <Field :data-disabled="settingsForm.new_user_quota_unlimited || undefined">
-                    <FieldLabel for="new-user-weekly-quota">{{ t('周配额', 'Weekly quota') }}</FieldLabel>
+                    <FieldLabel for="new-user-weekly-quota">{{ t('周配额 $', 'Weekly quota ($)') }}</FieldLabel>
                     <Input
                       id="new-user-weekly-quota" type="number" :min="0" step="0.01" :disabled="settingsForm.new_user_quota_unlimited"
                       :model-value="weeklyQuotaEmpty ? '' : settingsForm.new_user_quota_weekly_usd"
-                      :aria-describedby="weeklyQuotaCny ? 'new-user-weekly-quota-cny' : undefined"
                       @update:model-value="updateNumericSetting('new_user_quota_weekly_usd', $event)"
                     />
-                    <FieldDescription v-if="weeklyQuotaCny" id="new-user-weekly-quota-cny" class="text-xs tabular-nums wrap-anywhere">{{ weeklyQuotaCny }}</FieldDescription>
                   </Field>
                 </FieldGroup>
               </FieldSet>

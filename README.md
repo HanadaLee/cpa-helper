@@ -357,7 +357,8 @@ Use the System Settings page to configure:
 
 - Costs, model prices and quotas are denominated in USD. CNY estimates use the unrounded USD amount multiplied by the Bank of China conversion rate per 100 USD, divided by 100. Historical costs use the current available rate, not the rate on the request date. Conversion does not affect billing, settlement or quota deductions.
 - The daily fetch is scheduled for 10:00 Beijing time. On startup, the service fetches the rate if it has not already done so that day. After a successful fetch, it waits until the next day. If a fetch fails, the service keeps the last successful rate. If no rate is available, the page shows only USD.
-- The page rounds USD and CNY independently to four decimal places, for example `$1.0000 ¥7.2500`. Positive amounts that would round to zero appear as `<$0.0001` or `<¥0.0001`.
+- Click `$` / `¥` next to the language switch to change the display currency. Hover over it to see the rate. The browser remembers your selection. USD is the default and is shown when no rate is available. Monetary inputs always use `$`.
+- Amounts display four decimal places. Positive amounts that would round to zero appear as `<$0.0001` or `<¥0.0001`.
 - Signed-in users can read `GET /api/exchange-rate`. Multiply USD directly by `usd_cny`, the CNY value of **one** US dollar. `published_at` and `fetched_at` give the publication and retrieval times. All three fields are `null` when no rate is available.
 - In **Cost Accounting** (`/admin/billing`), administrators can export all pages matching the current filters to XLSX. USD and CNY amounts occupy separate columns. The header shows the Bank of China rate per 100 USD and its publication and retrieval times in Beijing time. Amounts and rates retain their underlying numeric precision and display four decimal places. Positive values that would round to zero display as `<0.0001`. If no rate is available, the CNY cells are blank.
 

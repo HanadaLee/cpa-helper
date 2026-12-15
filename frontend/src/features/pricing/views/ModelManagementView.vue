@@ -92,8 +92,6 @@ import type {
   ModelPriceCatalogResponse,
   PricingHolidayCalendar,
 } from '@/shared/types/api'
-import { exchangeRate } from '@/shared/composables/useExchangeRate'
-import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
 import { formatDateTime, formatInteger, formatModelPrice } from '@/shared/utils/format'
 import { billingUnitForModel, type RatePrefix } from '@/features/pricing/rates'
 import { useI18n } from '@/shared/i18n'
@@ -677,7 +675,6 @@ onMounted(() => {
 
     <section class="panel table-panel price-table-panel">
       <div class="price-table-top">
-        <ExchangeRateNote />
         <Alert v-if="catalogNotice" class="price-alert">
           <CircleAlert />
           <AlertDescription>{{ catalogNotice }}</AlertDescription>
@@ -728,7 +725,7 @@ onMounted(() => {
       </div>
 
       <div class="price-table">
-        <Table class="rate-tier-table" :class="{ 'dual-price-table': exchangeRate }">
+        <Table class="rate-tier-table">
           <TableHeader class="sticky top-0 bg-card">
             <TableRow>
               <TableHead class="price-model-column w-[190px]">{{ t('模型', 'Model') }}</TableHead>

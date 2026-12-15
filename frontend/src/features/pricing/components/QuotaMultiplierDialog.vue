@@ -81,7 +81,7 @@ onMounted(load)
         <dl v-if="preview.records" class="divide-y text-sm">
           <div v-for="item in amounts" :key="item.label" class="flex flex-wrap items-center justify-between gap-2 py-2">
             <dt>{{ item.label }}</dt>
-            <dd class="text-right font-medium" :title="`$${item.value.toFixed(8)}`"><MoneyAmount :value="item.value" /></dd>
+            <dd class="text-right font-medium"><MoneyAmount :value="item.value" /></dd>
           </div>
         </dl>
       </template>

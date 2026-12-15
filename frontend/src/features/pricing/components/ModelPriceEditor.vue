@@ -14,7 +14,6 @@ import { createModelPrice, updateModelPrice } from '@/features/pricing/api/prici
 import { billingUnitForModel, type RatePrefix } from '@/features/pricing/rates'
 import { useI18n } from '@/shared/i18n'
 import type { ModelPrice, ModelPricePayload } from '@/shared/types/api'
-import { formatApproxCny } from '@/shared/utils/format'
 
 const { initial } = defineProps<{ initial: Partial<ModelPrice> }>()
 const emit = defineEmits<{ saved: []; cancel: [] }>()
@@ -54,8 +53,6 @@ const form = reactive<Omit<ModelPricePayload, 'quota_multiplier'>>({
   long_context_peak_cache_creation_usd_per_million: initial.long_context_peak_cache_creation_usd_per_million ?? 0,
 })
 const perCall = computed(() => billingUnitForModel(form.model) === 'request')
-const requestCny = computed(() => form.request_usd == null ? '' : formatApproxCny(form.request_usd))
-const peakRequestCny = computed(() => form.peak_request_usd == null ? '' : formatApproxCny(form.peak_request_usd))
 const longContext = computed(() => !perCall.value && form.long_context_enabled)
 const modes = ['fast', 'ultrafast'] as const
 const columns = computed(() => [
@@ -91,7 +88,6 @@ const rows = computed(() => {
       return {
         key, value, label: column.label,
         id: row.prefix.includes('peak_') ? `price-${key}` : `price-${row.prefix ? 'long-context-' : ''}${column.id}`,
-        cny: value === '' ? '' : formatApproxCny(value),
       }
     }),
   }))
@@ -220,7 +216,7 @@ async function save() {
         <FieldLegend class="mb-3 w-full">
           <span class="flex items-center justify-between gap-2">
             {{ t('计费单价', 'Rates') }}
-            <span class="text-xs font-normal text-muted-foreground">{{ perCall ? t('美元 / 次', 'USD / call') : t('美元 / 百万 Token', 'USD / million tokens') }}</span>
+            <span class="text-xs font-normal text-muted-foreground">{{ perCall ? t('$ / 次', '$ / call') : t('$ / 百万 Token', '$ / million tokens') }}</span>
           </span>
         </FieldLegend>
         <div class="flex min-w-0 flex-col gap-3">
@@ -250,19 +246,15 @@ async function save() {
               <FieldLabel for="price-per-request">{{ form.off_peak_enabled ? t('空闲价', 'Off-peak') : t('每次成功调用', 'Per successful call') }}</FieldLabel>
               <Input
                 id="price-per-request" type="number" min="0" step="any" required :model-value="form.request_usd ?? ''" placeholder="0.04"
-                :aria-describedby="requestCny ? 'price-per-request-cny' : undefined"
                 @update:model-value="form.request_usd = $event === '' ? null : Number($event)"
               />
-              <FieldDescription v-if="requestCny" id="price-per-request-cny" class="text-xs tabular-nums wrap-anywhere">{{ requestCny }}</FieldDescription>
             </Field>
             <Field v-if="form.off_peak_enabled">
               <FieldLabel for="price-peak-request">{{ t('高峰价', 'Peak') }}</FieldLabel>
               <Input
                 id="price-peak-request" type="number" min="0" step="any" required :model-value="form.peak_request_usd ?? ''"
-                :aria-describedby="peakRequestCny ? 'price-peak-request-cny' : undefined"
                 @update:model-value="form.peak_request_usd = $event === '' ? null : Number($event)"
               />
-              <FieldDescription v-if="peakRequestCny" id="price-peak-request-cny" class="text-xs tabular-nums wrap-anywhere">{{ peakRequestCny }}</FieldDescription>
             </Field>
           </FieldGroup>
           <FieldGroup v-else class="gap-3 sm:gap-2">
@@ -276,10 +268,8 @@ async function save() {
                 <FieldLabel :for="cell.id" class="sm:sr-only"><span class="sr-only">{{ row.label }} </span>{{ cell.label }}</FieldLabel>
                 <Input
                   :id="cell.id" type="number" min="0" step="any" required :model-value="cell.value"
-                  :aria-describedby="cell.cny ? `${cell.id}-cny` : undefined"
                   @update:model-value="updateRate(cell.key, $event)"
                 />
-                <FieldDescription v-if="cell.cny" :id="`${cell.id}-cny`" class="text-xs tabular-nums wrap-anywhere">{{ cell.cny }}</FieldDescription>
               </Field>
             </FieldGroup>
           </FieldGroup>

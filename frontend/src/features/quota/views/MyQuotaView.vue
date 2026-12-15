@@ -16,7 +16,6 @@ import {
   TableEmpty,
 } from '@/components/ui/table'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
-import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import { useI18n } from '@/shared/i18n'
 import { formatDateTime } from '@/shared/utils/format'
@@ -86,7 +85,6 @@ onMounted(load)
         <RefreshCw data-icon="inline-start" />{{ t('刷新', 'Refresh') }}
       </Button>
     </div>
-    <ExchangeRateNote />
     <Alert v-if="quota?.paused" variant="destructive">
       <AlertDescription>
         {{

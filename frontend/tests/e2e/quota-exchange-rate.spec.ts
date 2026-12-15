@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { exchangeRate } from './helpers/exchange-rate'
 
-test('member quotas use unrounded USD for CNY estimates and preserve unlimited periods', async ({ page }) => {
+test('member quotas switch between USD and CNY while preserving unlimited periods', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route(url => url.pathname.startsWith('/api/'), route => {
     const { pathname } = new URL(route.request().url())
@@ -23,11 +23,21 @@ test('member quotas use unrounded USD for CNY estimates and preserve unlimited p
   })
   await page.goto('/account/quota')
   const cards = page.locator('[data-slot="card"]')
-  await expect(cards.filter({ hasText: '可用余额' })).toContainText('$4.4845 ¥32.5129')
-  await expect(cards.filter({ hasText: '额度卡余额' })).toContainText('$3.2500 ¥23.5625')
+  const available = cards.filter({ hasText: '可用余额' })
+  const cardBalance = cards.filter({ hasText: '额度卡余额' })
   const dailyQuota = page.getByTestId('quota-limits').locator('.quota-progress').filter({ hasText: '日配额' })
+  await expect(available).toContainText('$4.4845')
+  await expect(available).not.toContainText('¥')
+  await expect(cardBalance).toContainText('$3.2500')
   await expect(dailyQuota.locator('.quota-amount')).toContainText('$1.2345 / $2.0000')
-  await expect(dailyQuota.locator('.quota-amount-cny')).toHaveText('¥8.9504 / ¥14.5000')
-  await expect(page.getByRole('progressbar', { name: '日配额' })).toHaveAttribute('aria-valuetext', '剩余 $1.2345 / $2.0000; ¥8.9504 / ¥14.5000')
+  await expect(dailyQuota.locator('.quota-amount')).not.toContainText('¥')
+  await expect(page.getByRole('progressbar', { name: '日配额' })).toHaveAttribute('aria-valuetext', '剩余 $1.2345 / $2.0000')
   await expect(page.getByRole('progressbar', { name: '周配额' })).toHaveAttribute('aria-valuetext', '剩余 无限制')
+
+  await page.getByTestId('currency-toggle').click()
+  await expect(available).toContainText('¥32.5129')
+  await expect(available).not.toContainText('$')
+  await expect(cardBalance).toContainText('¥23.5625')
+  await expect(dailyQuota.locator('.quota-amount')).toContainText('¥8.9504 / ¥14.5000')
+  await expect(page.getByRole('progressbar', { name: '日配额' })).toHaveAttribute('aria-valuetext', '剩余 ¥8.9504 / ¥14.5000')
 })

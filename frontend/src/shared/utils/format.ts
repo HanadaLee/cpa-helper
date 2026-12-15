@@ -1,4 +1,4 @@
-import { exchangeRate } from '@/shared/composables/useExchangeRate'
+import { displayCurrency, exchangeRate } from '@/shared/composables/useExchangeRate'
 import { currentLanguage } from '@/shared/i18n'
 import { BEIJING_OFFSET, BEIJING_OFFSET_MS } from './beijingTime'
 
@@ -25,31 +25,22 @@ const moneyNumber = new Intl.NumberFormat('en-US', {
 
 function currencyAmount(value: number, symbol: '$' | '¥'): string {
   const amount = moneyNumber.format(Math.abs(value))
-  // A nonzero charge must not look free, even if just one currency rounds to zero.
+  // A nonzero charge must not look free.
   if (value !== 0 && amount === '0.0000') return `${value < 0 ? '>-' : '<'}${symbol}0.0001`
   return `${value < 0 ? '-' : ''}${symbol}${amount}`
 }
 
-export function formatApproxCny(usd: number): string {
-  const rate = exchangeRate.value?.usd_cny
-  if (!rate) return ''
-  const cny = usd * rate
-  return Number.isFinite(cny) ? currencyAmount(cny, '¥') : ''
-}
-
-export function formatUsdParts(value: number | null | undefined): [string, string?] {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return ['-']
-  const usd = currencyAmount(value, '$')
-  const cny = formatApproxCny(value)
-  return cny ? [usd, cny] : [usd]
-}
-
-export function formatUsd(value: number | null | undefined, separator: ' ' | '\n' = ' '): string {
-  return formatUsdParts(value).join(separator)
+// Inputs are always USD. Convert only at display time, before rounding.
+export function formatUsd(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  const rate = displayCurrency.value === 'CNY' && exchangeRate.value?.usd_cny
+  if (!rate) return currencyAmount(value, '$')
+  const cny = value * rate
+  return Number.isFinite(cny) ? currencyAmount(cny, '¥') : '-'
 }
 
 export function formatModelPrice(value: number, multiplier: number): string {
-  return formatUsd(value * multiplier, '\n')
+  return formatUsd(value * multiplier)
 }
 
 type DateTimeValue = string | number | Date | null | undefined

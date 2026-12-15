@@ -62,6 +62,7 @@ import { isUnauthorizedApiError } from '@/shared/api/apiClient'
 import { useThemePreference } from '@/shared/composables/useThemePreference'
 import { useI18n } from '@/shared/i18n'
 import { logoUrl } from '@/shared/utils/assets'
+import CurrencyToggle from './CurrencyToggle.vue'
 import RouteContentSkeleton from './RouteContentSkeleton.vue'
 
 const route = useRoute()
@@ -403,6 +404,7 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
           </div>
         </div>
         <div class="header-actions">
+          <CurrencyToggle />
           <Button variant="ghost" size="icon" :aria-label="languageAriaLabel" @click="toggleLanguage">
             <Languages />
             <span class="sr-only">{{ languageLabel }}</span>

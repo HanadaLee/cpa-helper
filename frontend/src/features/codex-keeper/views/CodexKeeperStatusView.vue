@@ -117,7 +117,6 @@ import {
 import CodexKeeperLogsPanel from '@/features/codex-keeper/components/CodexKeeperLogsPanel.vue'
 import { listResourceGroups, type ResourceGroup } from '@/features/groups/api/groupsApi'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
-import { exchangeRate } from '@/shared/composables/useExchangeRate'
 import type {
   CodexKeeperAccount,
   CodexKeeperAuthFileFields,
@@ -1163,7 +1162,7 @@ function quotaWindowUsageTags(item: QuotaWindowItem): QuotaUsageTag[] {
   return [
     { label: t('请求', 'Requests'), value: formatInteger(usage?.records ?? 0) },
     { label: 'Tokens', value: formatCompact(usage?.total_tokens ?? 0) },
-    { label: t('费用', 'Cost'), value: formatUsd(usage?.estimated_cost_usd ?? 0, '\n') },
+    { label: t('费用', 'Cost'), value: formatUsd(usage?.estimated_cost_usd ?? 0) },
   ]
 }
 
@@ -2948,7 +2947,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="account-table-shell" :class="{ 'dual-currency': exchangeRate }">
+          <div class="account-table-shell">
             <Table class="account-table table-fixed" :style="{ minWidth: `${accountTableScrollX}px` }">
               <TableHeader>
                 <TableRow>
@@ -3056,7 +3055,7 @@ onBeforeUnmount(() => {
                               ? t('需刷新', 'Refresh needed')
                               : quotaWindowProjectedCost(item) === null
                                 ? '-'
-                                : formatUsd(quotaWindowProjectedCost(item) ?? 0, '\n') }}
+                                : formatUsd(quotaWindowProjectedCost(item) ?? 0) }}
                           </strong>
                         </span>
                       </div>
@@ -3266,7 +3265,7 @@ onBeforeUnmount(() => {
                         ? t('需刷新', 'Refresh needed')
                         : quotaWindowProjectedCost(item) === null
                           ? '-'
-                          : formatUsd(quotaWindowProjectedCost(item) ?? 0, '\n') }}</strong>
+                          : formatUsd(quotaWindowProjectedCost(item) ?? 0) }}</strong>
                     </div>
                   </div>
                   <div class="detail-quota-usage" :title="quotaWindowUsageTitle(item)">
@@ -4606,10 +4605,6 @@ onBeforeUnmount(() => {
 
 :global(.quota-usage-item.is-projection) {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.dual-currency :is(.quota-window-item, .quota-reset-item, .quota-usage-item) {
-  min-height: 56px;
 }
 
 :global(.quota-usage-chip) {

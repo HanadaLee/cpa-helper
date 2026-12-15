@@ -77,7 +77,7 @@ import { useI18n } from '@/shared/i18n'
 import type { UserSummary } from '@/shared/types/api'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
-import { formatApproxCny, formatCompact, formatDateTime, formatInteger } from '@/shared/utils/format'
+import { formatCompact, formatDateTime, formatInteger } from '@/shared/utils/format'
 
 const message = toast
 const confirm = useConfirmDialog()
@@ -105,8 +105,6 @@ const quotaWeeklyUsd = ref(0)
 const quotaDailyUsd = ref(0)
 const quotaDailyEmpty = ref(false)
 const quotaWeeklyEmpty = ref(false)
-const quotaDailyCny = computed(() => quotaDailyEnabled.value && !quotaDailyEmpty.value ? formatApproxCny(quotaDailyUsd.value) : '')
-const quotaWeeklyCny = computed(() => quotaWeeklyEnabled.value && !quotaWeeklyEmpty.value ? formatApproxCny(quotaWeeklyUsd.value) : '')
 const userGroupIds = ref<number[]>([])
 const groupFilter = ref('all')
 const page = ref(1)
@@ -153,7 +151,7 @@ const userMetrics = computed<UserMetricCard[]>(() => {
       key: 'cost',
       label: t('今日费用', 'Today cost'),
       value: todayCost,
-      footnote: formatApproxCny(todayCost),
+      footnote: '',
       icon: CircleDollarSign,
     },
   ]
@@ -446,7 +444,7 @@ onMounted(refresh)
           <div class="flex min-w-0 flex-1 flex-col gap-1">
             <CardDescription>{{ metric.label }}</CardDescription>
             <CardTitle class="text-2xl tabular-nums wrap-anywhere">
-              <MoneyAmount v-if="metric.key === 'cost' && typeof metric.value === 'number'" :value="metric.value" card :show-cny="false" />
+              <MoneyAmount v-if="metric.key === 'cost' && typeof metric.value === 'number'" :value="metric.value" card />
               <template v-else>{{ metric.value }}</template>
             </CardTitle>
           </div>
@@ -729,7 +727,7 @@ onMounted(refresh)
                       <Switch id="quota-daily-enabled" v-model="quotaDailyEnabled" />
                     </Field>
                     <Field :data-disabled="!quotaDailyEnabled || undefined">
-                      <FieldLabel for="quota-daily">{{ t('日配额 USD', 'Daily quota USD') }}</FieldLabel>
+                      <FieldLabel for="quota-daily">{{ t('日配额 $', 'Daily quota ($)') }}</FieldLabel>
                       <Input
                         id="quota-daily"
                         type="number"
@@ -737,10 +735,8 @@ onMounted(refresh)
                         step="0.00000001"
                         :model-value="quotaDailyEmpty ? '' : quotaDailyUsd"
                         :disabled="!quotaDailyEnabled"
-                        :aria-describedby="quotaDailyCny ? 'quota-daily-cny' : undefined"
                         @update:model-value="setQuotaDailyUsd"
                       />
-                      <FieldDescription v-if="quotaDailyCny" id="quota-daily-cny" class="text-xs tabular-nums wrap-anywhere">{{ quotaDailyCny }}</FieldDescription>
                     </Field>
                   </FieldGroup>
                   <FieldGroup>
@@ -749,7 +745,7 @@ onMounted(refresh)
                       <Switch id="quota-weekly-enabled" v-model="quotaWeeklyEnabled" />
                     </Field>
                     <Field :data-disabled="!quotaWeeklyEnabled || undefined">
-                      <FieldLabel for="quota-weekly">{{ t('周配额 USD', 'Weekly quota USD') }}</FieldLabel>
+                      <FieldLabel for="quota-weekly">{{ t('周配额 $', 'Weekly quota ($)') }}</FieldLabel>
                       <Input
                         id="quota-weekly"
                         type="number"
@@ -757,10 +753,8 @@ onMounted(refresh)
                         step="0.00000001"
                         :model-value="quotaWeeklyEmpty ? '' : quotaWeeklyUsd"
                         :disabled="!quotaWeeklyEnabled"
-                        :aria-describedby="quotaWeeklyCny ? 'quota-weekly-cny' : undefined"
                         @update:model-value="setQuotaWeeklyUsd"
                       />
-                      <FieldDescription v-if="quotaWeeklyCny" id="quota-weekly-cny" class="text-xs tabular-nums wrap-anywhere">{{ quotaWeeklyCny }}</FieldDescription>
                     </Field>
                   </FieldGroup>
                 </FieldGroup>

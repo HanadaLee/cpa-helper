@@ -127,7 +127,7 @@ import type {
 } from '@/shared/types/api'
 import { useI18n } from '@/shared/i18n'
 import { copyToClipboard } from '@/shared/utils/clipboard'
-import { formatApproxCny, formatCompact, formatDateTime, formatInteger, formatUsdParts } from '@/shared/utils/format'
+import { formatCompact, formatDateTime, formatInteger, formatUsd } from '@/shared/utils/format'
 
 const message = toast
 const dialog = useConfirmDialog()
@@ -255,7 +255,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
       key: 'cost',
       label: t('今日费用', 'Cost today'),
       value: todayCost,
-      footnotes: formatApproxCny(todayCost) ? [formatApproxCny(todayCost)] : [],
+      footnotes: [],
       tone: 'green',
       icon: CircleDollarSign,
     },
@@ -489,30 +489,22 @@ function quotaMetricValue(quota: UserQuotaStatus | null): string | number {
   return quota.available_usd
 }
 
-function quotaAmountLines(label: string, remaining: number | null, total: number | null): string[] {
+function quotaAmountLine(label: string, remaining: number | null, total: number | null): string {
   if (total === null) {
-    return [t(`${label} 无限制`, `${label} unlimited`)]
+    return t(`${label} 无限制`, `${label} unlimited`)
   }
-  const remainingParts = formatUsdParts(remaining ?? 0)
-  const totalParts = formatUsdParts(total)
-  const lines = [`${label} ${remainingParts[0]} / ${totalParts[0]}`]
-  if (remainingParts[1] && totalParts[1]) {
-    lines.push(`${label} ${remainingParts[1]} / ${totalParts[1]}`)
-  }
-  return lines
+  return `${label} ${formatUsd(remaining ?? 0)} / ${formatUsd(total)}`
 }
 
 function quotaFootnotes(quota: UserQuotaStatus | null): string[] {
   if (!quota) {
     return [t('额度加载中', 'Quota loading')]
   }
-  const availableCny = formatApproxCny(quota.available_usd)
-  const lines = availableCny ? [availableCny] : []
-  lines.push(
-    ...quotaAmountLines(t('日配额', 'Daily quota'), quota.daily_remaining_usd, quota.daily_quota_usd),
-    ...quotaAmountLines(t('周配额', 'Weekly quota'), quota.weekly_remaining_usd, quota.weekly_quota_usd),
-    ...quotaAmountLines(t('额度卡', 'Cards'), quota.cards_remaining_usd, quota.cards_total_usd),
-  )
+  const lines = [
+    quotaAmountLine(t('日配额', 'Daily quota'), quota.daily_remaining_usd, quota.daily_quota_usd),
+    quotaAmountLine(t('周配额', 'Weekly quota'), quota.weekly_remaining_usd, quota.weekly_quota_usd),
+    quotaAmountLine(t('额度卡', 'Cards'), quota.cards_remaining_usd, quota.cards_total_usd),
+  ]
   const notes: string[] = []
   if (quota.sync_error) {
     notes.push(t('Key 同步异常', 'Key sync error'))
@@ -923,7 +915,7 @@ onMounted(refresh)
           <div class="flex min-w-0 flex-1 flex-col gap-1">
             <CardDescription>{{ metric.label }}</CardDescription>
             <CardTitle class="text-2xl tabular-nums wrap-anywhere">
-              <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card :show-cny="false" />
+              <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card />
               <template v-else>{{ metric.value }}</template>
             </CardTitle>
           </div>

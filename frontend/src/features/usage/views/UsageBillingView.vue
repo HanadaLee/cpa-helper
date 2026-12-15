@@ -19,11 +19,10 @@ import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDial
 import { useI18n } from '@/shared/i18n'
 import type { UsageBillingItem, UsageBillingResponse, UsageFilters, UsageOptionsResponse } from '@/shared/types/api'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
-import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
-import { beijingDayRange, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam } from '@/shared/utils/format'
+import { beijingDayRange, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
 
 type QuickRange = 'today' | 'yesterday' | 'last24h' | 'last3d' | 'last7d' | 'last30d'
 const route = useRoute()
@@ -253,7 +252,6 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
         </CardContent>
       </Card>
     </div>
-    <ExchangeRateNote />
     <Alert v-if="response && response.summary.unpriced_records > 0" class="border-border">
       <AlertTitle>{{ t('存在未定价用量', 'Unpriced usage exists') }}</AlertTitle>
       <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
@@ -296,7 +294,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
                 </TableCell>
                 <TableCell class="text-right tabular-nums">{{ formatInteger(item.records) }}</TableCell>
                 <TableCell class="text-right tabular-nums" :title="formatInteger(item.total_tokens)">{{ formatCompact(item.total_tokens) }}</TableCell>
-                <TableCell class="text-right"><MoneyAmount :value="item.cost_usd" /></TableCell>
+                <TableCell class="text-right tabular-nums">{{ formatUsd(item.cost_usd) }}</TableCell>
                 <TableCell><div class="flex min-w-28 items-center gap-2"><Progress :model-value="costShare(item)" :aria-label="t('费用占比', 'Cost share')" /><span class="text-xs tabular-nums">{{ costShare(item).toFixed(1) }}%</span></div></TableCell>
                 <TableCell v-if="response && response.summary.unpriced_records > 0" class="text-right tabular-nums">{{ formatInteger(item.unpriced_records) }}</TableCell>
                 <TableCell class="text-right"><Button v-if="item.user_id !== null" variant="ghost" size="sm" @click="openRecords(item)">{{ t('明细', 'Records') }}</Button></TableCell>

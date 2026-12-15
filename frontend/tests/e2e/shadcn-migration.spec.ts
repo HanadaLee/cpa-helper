@@ -1105,6 +1105,8 @@ test('available models shows the regular, peak, long-context and FAST rate tiers
   })
 
   await page.goto('/account/models')
+  await expect(page.getByTestId('currency-toggle')).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(/中国银行|中行折算价|人民币按当前牌价折算/)
   await expect(page.getByRole('columnheader', { name: /费率档位|Rate tier/ })).toBeVisible()
   const tiers = page.getByRole('row').filter({ hasText: 'gpt-5.6-terra' }).getByRole('cell').nth(3)
   await expect(tiers.locator('.rate-tier-line')).toHaveCount(8)

@@ -12,7 +12,6 @@ import { confirmUsageRepricing, previewUsageRepricing, type RepricingPreview } f
 import { useI18n } from '@/shared/i18n'
 import type { UsageFilters } from '@/shared/types/api'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
-import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import { formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
 
@@ -40,15 +39,10 @@ const totals = computed(() => {
   return { records, cost: cost / 1e8, deducted: deducted / 1e8 }
 })
 
-// Preview and settlement amounts are recorded in hundred-millionths of a dollar.
-function exactUsd(value: number): string {
-  return `$${value.toFixed(8)}`
-}
-
-function selectionText(format: (value: number) => string): string {
+const selectionText = computed(() => {
   const { records, cost, deducted } = totals.value
-  return t(`已选 ${records} 条 · 补计 ${format(cost)} · 扣减 ${format(deducted)}`, `${records} requests · cost ${format(cost)} · debit ${format(deducted)}`)
-}
+  return t(`已选 ${records} 条 · 补计 ${formatUsd(cost)} · 扣减 ${formatUsd(deducted)}`, `${records} requests · cost ${formatUsd(cost)} · debit ${formatUsd(deducted)}`)
+})
 
 async function load(next?: [number, number] | null) {
   if (loading.value || saving.value) return
@@ -109,7 +103,6 @@ onMounted(() => load())
           <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
         <template v-if="preview">
-          <ExchangeRateNote />
           <Table v-if="preview.items.length">
             <TableHeader>
               <TableRow>
@@ -136,8 +129,8 @@ onMounted(() => load())
                 <TableCell>{{ item.username || t('未关联用户', 'Unassigned') }}</TableCell>
                 <TableCell class="whitespace-normal break-all">{{ item.model }}</TableCell>
                 <TableCell class="text-right tabular-nums">{{ item.records }}</TableCell>
-                <TableCell class="text-right" :title="exactUsd(item.cost_usd)"><MoneyAmount :value="item.cost_usd" /></TableCell>
-                <TableCell class="text-right" :title="exactUsd(item.deducted_usd)"><MoneyAmount :value="item.deducted_usd" /></TableCell>
+                <TableCell class="text-right"><MoneyAmount :value="item.cost_usd" /></TableCell>
+                <TableCell class="text-right"><MoneyAmount :value="item.deducted_usd" /></TableCell>
               </TableRow>
             </TableBody>
           </Table>
@@ -150,7 +143,7 @@ onMounted(() => load())
         {{ t('确认后按到期顺序扣减当前配额和额度卡。未关联用户或配额不限时只补记费用。配额不足时整批取消。', 'Debits current quota and credits by expiry. Unlimited accounts and unassigned requests are cost-only. Insufficient quota cancels the batch.') }}
       </p>
       <DialogFooter class="items-center">
-        <span v-if="selected.size" class="mr-auto min-w-0 text-sm tabular-nums" :title="selectionText(exactUsd)">{{ selectionText(formatUsd) }}</span>
+        <span v-if="selected.size" class="mr-auto min-w-0 text-sm tabular-nums">{{ selectionText }}</span>
         <Button variant="outline" :disabled="saving" @click="emit('close')">{{ t('取消', 'Cancel') }}</Button>
         <Button :disabled="!selected.size || saving" @click="confirm"><Spinner v-if="saving" data-icon="inline-start" />{{ t('确认补计', 'Confirm settlement') }}</Button>
       </DialogFooter>

@@ -12,8 +12,9 @@ const items = users.map((user, index) => ({
   failed_records: 0, total_tokens: index === 54 ? 0 : 1200000, unpriced_records: index === 0 ? 1 : 0,
 }))
 
-async function mockAPI(page: Page, admin = true, language = 'zh') {
+async function mockAPI(page: Page, admin = true, language = 'zh', currency?: 'USD' | 'CNY') {
   await page.addInitScript(lang => localStorage.setItem('cpa-helper-language', lang), language)
+  if (currency) await page.addInitScript(value => localStorage.setItem('cpa-helper-currency', value), currency)
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
@@ -66,16 +67,16 @@ test('historical settlement pins billing filters and only confirms explicitly se
   await page.getByRole('button', { name: '补计费用' }).click()
   const dialog = page.getByRole('dialog', { name: '补计费用' })
   const save = dialog.getByRole('button', { name: '确认补计' })
-  await expect(dialog.getByRole('cell', { name: '<$0.0001 <¥0.0001', exact: true })).toHaveCount(2)
+  await expect(dialog.getByRole('cell', { name: '<$0.0001', exact: true })).toHaveCount(2)
   await dialog.getByRole('checkbox', { name: 'user-1 / test-chat' }).check()
-  await expect(dialog).toContainText('已选 2 条 · 补计 <$0.0001 <¥0.0001 · 扣减 <$0.0001 <¥0.0001')
+  await expect(dialog).toContainText('已选 2 条 · 补计 <$0.0001 · 扣减 <$0.0001')
   await page.screenshot({ path: 'test-results/billing-preview.png', animations: 'disabled' })
   await save.click()
   await expect(dialog.getByRole('alert')).toContainText('请重新预览')
   await expect(save).toBeDisabled()
   await dialog.getByRole('button', { name: '刷新预览' }).click()
   await dialog.getByRole('checkbox', { name: 'user-1 / test-image' }).check()
-  await expect(dialog).toContainText('已选 1 条 · 补计 $1.0000 ¥7.2500 · 扣减 $1.0000 ¥7.2500')
+  await expect(dialog).toContainText('已选 1 条 · 补计 $1.0000 · 扣减 $1.0000')
   await save.click()
   await expect(dialog).toBeHidden()
   expect(writes).toEqual([{ revisions: ['group-1'] }, { revisions: ['group-2'] }])
@@ -91,15 +92,21 @@ test('billing shows all users with pagination, zero costs, filters, ranges and d
   await expect(page.getByRole('heading', { name: '费用核算', exact: true })).toBeVisible()
   await expect(page.locator('[data-billing-row]')).toHaveCount(50)
   await expect(page.getByText('存在未定价用量', { exact: true })).toBeVisible()
-  await expect(page.getByText('中国银行 · 中行折算价：1 USD = 7.2500 CNY', { exact: true })).toBeVisible()
-  await expect(page.getByText('发布时间 2026-12-15 09:30:00 (UTC+8)')).toBeVisible()
-  await expect(page.getByText('获取时间 2026-12-15 10:00:00 (UTC+8)')).toBeVisible()
-  await expect(page.getByText('$3,969.0000 ¥28,775.2500', { exact: true })).toBeVisible()
-  await expect(page.locator('[data-billing-row]').first().getByRole('cell', { name: '$100.0000 ¥725.0000', exact: true })).toBeVisible()
+  await expect(page.getByText(/中行折算价/)).toHaveCount(0)
+  await expect(page.getByText('$3,969.0000', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-billing-row]').first().getByRole('cell', { name: '$100.0000', exact: true })).toBeVisible()
+  await page.getByTestId('currency-toggle').click()
+  await expect(page.getByText('¥28,775.2500', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-billing-row]').first().getByRole('cell', { name: '¥725.0000', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('cpa-helper-currency'))).toBe('CNY')
+  await page.reload()
+  await expect(page.getByText('¥28,775.2500', { exact: true })).toBeVisible()
+  await page.getByTestId('currency-toggle').click()
+  await expect(page.getByText('$3,969.0000', { exact: true })).toBeVisible()
   await expect(page.locator('[data-billing-row]').first()).toContainText('1.2M')
   await page.getByRole('button', { name: '下一页', exact: true }).click()
   await expect(page.locator('[data-billing-row]')).toHaveCount(5)
-  await expect(page.locator('[data-billing-row]').last().getByRole('cell', { name: '$0.0000 ¥0.0000', exact: true })).toBeVisible()
+  await expect(page.locator('[data-billing-row]').last().getByRole('cell', { name: '$0.0000', exact: true })).toBeVisible()
   await page.getByRole('combobox', { name: '用户昵称', exact: true }).click()
   await page.getByPlaceholder('搜索用户昵称').fill('user-55')
   await page.getByRole('option', { name: '用户 55 (user-55)', exact: true }).click()
@@ -142,20 +149,20 @@ test('billing shows all users with pagination, zero costs, filters, ranges and d
   expect(detail.searchParams.get('start')).toContain('00:15:00')
 })
 
-test('historical billing keeps USD without a quote and refreshes at Beijing midnight and after the morning sync', async ({ page }) => {
+test('currency preference falls back to USD without a quote and refreshes after the next quote', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-15T23:59:00+08:00') })
-  await mockAPI(page)
+  await mockAPI(page, true, 'zh', 'CNY')
   await page.route('**/api/exchange-rate', route => route.fulfill({ json: missingExchangeRate }), { times: 1 })
   const quote = page.waitForResponse('**/api/exchange-rate')
   await page.goto('/admin/billing?quick_range=yesterday')
   expect((await quote).request().method()).toBe('GET')
   await expect(page.locator('[data-billing-row]').first().getByRole('cell', { name: '$100.0000', exact: true })).toBeVisible()
   await expect(page.getByText('$3,969.0000', { exact: true })).toBeVisible()
-  await expect(page.locator('.billing-page')).not.toContainText(/¥|NaN/)
+  await expect(page.locator('.billing-page')).not.toContainText(/¥725|NaN/)
   await expect(page.getByText(/中行折算价/)).toHaveCount(0)
   await expect(page.getByRole('button', { name: '导出', exact: true })).toBeEnabled()
   await page.clock.fastForward(61_000)
-  await expect(page.locator('[data-billing-row]').first()).toContainText('$100.0000 ¥725.0000')
+  await expect(page.locator('[data-billing-row]').first()).toContainText('¥725.0000')
 
   // The midnight response was still yesterday's quote. Refresh the open
   // historical view after the next morning's sync, without a navigation.
@@ -163,11 +170,8 @@ test('historical billing keeps USD without a quote and refreshes at Beijing midn
     usd_cny: 7.123456, published_at: '2026-12-16T09:45:00+08:00', fetched_at: '2026-12-16T10:00:00+08:00',
   } }))
   await page.clock.fastForward('09:59:00')
-  await expect(page.getByText('获取时间 2026-12-15 10:00:00 (UTC+8)')).toBeVisible()
   await page.clock.fastForward('07:00')
-  await expect(page.getByText('获取时间 2026-12-16 10:00:00 (UTC+8)')).toBeVisible()
-  await expect(page.getByText('中国银行 · 中行折算价：1 USD = 7.1235 CNY')).toBeVisible()
-  await expect(page.locator('[data-billing-row]').first()).toContainText('$100.0000 ¥712.3456')
+  await expect(page.locator('[data-billing-row]').first()).toContainText('¥712.3456')
 })
 
 test('a temporary network failure keeps the last quote and retries without reloading billing', async ({ page }) => {
@@ -175,30 +179,29 @@ test('a temporary network failure keeps the last quote and retries without reloa
   await mockAPI(page)
   await page.goto('/admin/billing')
   const row = page.locator('[data-billing-row]').first()
-  await expect(row).toContainText('$100.0000 ¥725.0000')
+  await expect(row).toContainText('$100.0000')
+  await page.getByTestId('currency-toggle').click()
+  await expect(row).toContainText('¥725.0000')
 
   await page.route('**/api/exchange-rate', route => route.abort('internetdisconnected'), { times: 1 })
   const failure = page.waitForEvent('requestfailed', request => request.url().endsWith('/api/exchange-rate'))
   await page.clock.fastForward(61_000)
   await failure
   await page.clock.fastForward('01:00')
-  await expect(page.getByText('获取时间 2026-12-15 10:00:00 (UTC+8)')).toBeVisible()
-  await expect(row).toContainText('$100.0000 ¥725.0000')
+  await expect(row).toContainText('¥725.0000')
 
   await page.route('**/api/exchange-rate', route => route.fulfill({ json: {
     usd_cny: 7.2, published_at: '2026-12-15T18:30:00+08:00', fetched_at: '2026-12-16T00:10:00+08:00',
   } }))
   await page.clock.fastForward('15:00')
-  await expect(row).toContainText('$100.0000 ¥720.0000')
-  await expect(page.getByText('获取时间 2026-12-16 00:10:00 (UTC+8)')).toBeVisible()
+  await expect(row).toContainText('¥720.0000')
 
   // A successful early retry must not suppress the morning check.
   await page.route('**/api/exchange-rate', route => route.fulfill({ json: {
     usd_cny: 7.3, published_at: '2026-12-16T09:30:00+08:00', fetched_at: '2026-12-16T10:00:00+08:00',
   } }))
   await page.clock.fastForward('09:50:00')
-  await expect(row).toContainText('$100.0000 ¥730.0000')
-  await expect(page.getByText('获取时间 2026-12-16 10:00:00 (UTC+8)')).toBeVisible()
+  await expect(row).toContainText('¥730.0000')
 })
 
 test('billing has English labels and an empty state', async ({ page }) => {
@@ -209,8 +212,8 @@ test('billing has English labels and an empty state', async ({ page }) => {
   } }))
   await page.goto('/admin/billing')
   await expect(page.getByRole('heading', { name: 'Cost Accounting', exact: true })).toBeVisible()
-  await expect(page.getByText('$0.0000 ¥0.0000', { exact: true })).toBeVisible()
-  await expect(page.getByText('Bank of China · BOC conversion rate: 1 USD = 7.2500 CNY', { exact: true })).toBeVisible()
+  await expect(page.getByText('$0.0000', { exact: true })).toBeVisible()
+  await expect(page.getByText(/BOC conversion rate/)).toHaveCount(0)
   await expect(page.getByText('No matching users', { exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Last 30 days', exact: true })).toBeVisible()
 })
@@ -243,6 +246,10 @@ test('billing is responsive and regular users cannot navigate to it', async ({ p
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/admin/billing')
   await expect(page.locator('[data-billing-row]')).toHaveCount(50)
+  await page.getByTestId('currency-toggle').click()
+  const total = page.getByText('¥28,775.2500', { exact: true })
+  await expect(total).toBeVisible()
+  expect(await total.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await page.screenshot({ path: 'test-results/billing-mobile.png', fullPage: true })
   await page.unrouteAll()

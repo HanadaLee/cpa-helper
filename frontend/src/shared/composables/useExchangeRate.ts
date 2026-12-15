@@ -1,4 +1,5 @@
-import { readonly, shallowRef, watch } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
+import { computed, readonly, shallowRef, watch } from 'vue'
 import { apiClient } from '@/shared/api/apiClient'
 import { beijingDayRange } from '@/shared/utils/beijingTime'
 
@@ -10,6 +11,16 @@ interface ExchangeRate {
 
 const quote = shallowRef<ExchangeRate | null>(null)
 export const exchangeRate = readonly(quote)
+
+const preferredCurrency = useLocalStorage<'USD' | 'CNY'>('cpa-helper-currency', 'USD', { writeDefaults: false })
+// Keep the preference when a rate is temporarily unavailable, but never label USD as CNY.
+export const displayCurrency = computed(() => preferredCurrency.value === 'CNY' && quote.value?.usd_cny ? 'CNY' : 'USD')
+export const currencySymbol = computed(() => displayCurrency.value === 'CNY' ? '¥' : '$')
+
+export function toggleCurrency() {
+  if (!quote.value?.usd_cny) return
+  preferredCurrency.value = displayCurrency.value === 'USD' ? 'CNY' : 'USD'
+}
 
 // One subscription for the signed-in app, not one request per view or table cell.
 export function useExchangeRateSync(userId: () => number | undefined) {

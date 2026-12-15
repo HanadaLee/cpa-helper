@@ -36,6 +36,8 @@ test('model prices show peak, off-peak and long-context tiers', async ({ page })
 
   const row = page.getByRole('row').filter({ hasText: modelName })
   await expect(row).toHaveCount(1)
+  await expect(row).not.toContainText('¥')
+  await expect(page.getByTestId('currency-toggle')).toBeVisible()
   const tiers = row.getByRole('cell').nth(2)
   await expect(tiers).toContainText(/常规 · 高峰|Standard · peak/)
   await expect(tiers).toContainText(/常规 · 空闲|Standard · off-peak/)

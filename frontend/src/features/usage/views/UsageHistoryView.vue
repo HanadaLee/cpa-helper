@@ -34,7 +34,6 @@ import ChartPanel from '@/features/usage/components/ChartPanel.vue'
 import UsageDonutChart from '@/features/usage/components/UsageDonutChart.vue'
 import UsageDashboardSkeleton from '@/features/usage/components/UsageDashboardSkeleton.vue'
 import UsageTrendChart from '@/features/usage/components/UsageTrendChart.vue'
-import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import type {
   DistributionItem,
@@ -51,7 +50,6 @@ import type {
 import {
   BEIJING_TIME_ZONE,
   beijingDayRange,
-  formatApproxCny,
   formatCompact,
   formatDateTime,
   formatInteger,
@@ -909,7 +907,10 @@ const metricCards = computed<MetricCardConfig[]>(() => {
       value: currentSummary?.estimated_cost_usd ?? 0,
       icon: CircleDollarSign,
       tone: 'green',
-      footnote: formatApproxCny(currentSummary?.estimated_cost_usd ?? 0),
+      footnote: t(
+        `总 Token ${formatCompact(currentSummary?.total_tokens ?? 0)}`,
+        `Total tokens ${formatCompact(currentSummary?.total_tokens ?? 0)}`,
+      ),
     },
   ]
 })
@@ -1253,24 +1254,24 @@ onBeforeUnmount(() => {
         <div
           v-for="metric in metricCards"
           :key="metric.key"
+          :data-metric="metric.key"
           class="metric-card dashboard-metric-card"
-          :class="[`is-${metric.tone}`, { 'is-cost': metric.key === 'cost' }]"
+          :class="`is-${metric.tone}`"
         >
           <div class="metric-icon" aria-hidden="true">
             <component :is="metric.icon" :size="20" :stroke-width="2.2" />
           </div>
           <div class="metric-label">{{ metric.label }}</div>
           <div class="metric-value">
-            <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card :show-cny="metric.key !== 'cost'" />
+            <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card />
             <template v-else>{{ metric.value }}</template>
           </div>
-          <div v-if="metric.footnote" class="metric-footnote usage-metric-footnote" :title="metric.footnote">
+          <div class="metric-footnote usage-metric-footnote" :title="metric.footnote">
             {{ metric.footnote }}
           </div>
         </div>
       </div>
 
-      <ExchangeRateNote />
       <div class="dashboard-layout">
         <div class="dashboard-top-grid">
           <ChartPanel
@@ -1741,8 +1742,8 @@ onBeforeUnmount(() => {
 
 .quota-status-pill strong {
   min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--cpa-text-strong);
   font-size: 12px;
   font-weight: 760;
@@ -1783,15 +1784,6 @@ onBeforeUnmount(() => {
 
 .dashboard-metric-card .metric-value {
   font-size: 24px;
-}
-
-.dashboard-metric-card.is-cost {
-  grid-template-areas: "label icon" "value value" "footnote footnote";
-}
-
-.dashboard-metric-card.is-cost .metric-value {
-  min-width: 0;
-  font-size: 20px;
 }
 
 .usage-metric-footnote {
@@ -2315,7 +2307,6 @@ onBeforeUnmount(() => {
 
 .ranking-main {
   display: grid;
-  container-type: inline-size;
   min-width: 0;
   gap: 4px;
 }
@@ -2339,25 +2330,11 @@ onBeforeUnmount(() => {
 }
 
 .ranking-label-line span {
-  white-space: nowrap;
   color: var(--cpa-text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   text-align: right;
-}
-
-@container (max-width: 13rem) {
-  .ranking-label-line {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1px;
-  }
-
-  .ranking-label-line span {
-    text-align: left;
-    font-size: 11px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
 }
 
 .ranking-track {

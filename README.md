@@ -353,6 +353,14 @@ Use the System Settings page to configure:
 - Monthly balance resets by the `Asia/Shanghai` calendar month. Entering a new month, adding balance or switching the user back to unlimited automatically restores keys that were paused only because of balance exhaustion.
 - Unpriced usage does not consume balance, but CPA-Helper records it as an unpriced balance event and surfaces the warning to admins and the affected user.
 
+### CNY Estimates and Cost Exports
+
+- Costs, model prices and quotas are denominated in USD. CNY estimates use the unrounded USD amount multiplied by the Bank of China conversion rate per 100 USD, divided by 100. Historical costs use the current available rate, not the rate on the request date. Conversion does not affect billing, settlement or quota deductions.
+- The daily fetch is scheduled for 10:00 Beijing time. On startup, the service fetches the rate if it has not already done so that day. After a successful fetch, it waits until the next day. If a fetch fails, the service keeps the last successful rate. If no rate is available, the page shows only USD.
+- The page rounds USD and CNY independently to four decimal places, for example `$1.0000 ¥7.2500`. Positive amounts that would round to zero appear as `<$0.0001` or `<¥0.0001`.
+- Signed-in users can read `GET /api/exchange-rate`. Multiply USD directly by `usd_cny`, the CNY value of **one** US dollar. `published_at` and `fetched_at` give the publication and retrieval times. All three fields are `null` when no rate is available.
+- In **Cost Accounting** (`/admin/billing`), administrators can export all pages matching the current filters to XLSX. USD and CNY amounts occupy separate columns. The header shows the Bank of China rate per 100 USD and its publication and retrieval times in Beijing time. Amounts and rates retain their underlying numeric precision and display four decimal places. Positive values that would round to zero display as `<0.0001`. If no rate is available, the CNY cells are blank.
+
 ### Model Management and Request Testing
 
 - Model Management (`/admin/models`) defaults to CPA available models, including unpriced ones. Clear the status filter to see the full price catalog.

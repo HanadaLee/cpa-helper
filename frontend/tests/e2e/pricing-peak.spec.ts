@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
 import { setTime } from './helpers/date-time'
+import { missingExchangeRate } from './helpers/exchange-rate'
 
 test('model prices show peak, off-peak and long-context tiers', async ({ page }) => {
+  await page.route('**/api/exchange-rate', route => route.fulfill({ json: missingExchangeRate }))
   const modelName = `gpt-peak-e2e-${Date.now()}`
   await page.request.post('/api/auth/setup', { data: { username: 'admin', password: 'test-password', nickname: 'Admin' } })
   await page.goto('/login')
@@ -41,9 +43,9 @@ test('model prices show peak, off-peak and long-context tiers', async ({ page })
   await expect(tiers).toContainText(/长上下文 · 空闲|Long context · off-peak/)
   await expect(tiers.locator('.rate-tier-line')).toHaveCount(8)
   await expect(tiers).not.toContainText('×2')
-  await expect(row.getByRole('cell').nth(4).locator('.rate-tier-line')).toHaveText(['1', '2', '2', '4', '3', '6', '6', '12'])
-  await expect(row.getByRole('cell').nth(4)).toContainText('2')
-  await expect(row.getByRole('cell').nth(4)).toContainText('4')
+  await expect(row.getByRole('cell').nth(4).locator('.rate-tier-line')).toHaveText([
+    '$1.0000', '$2.0000', '$2.0000', '$4.0000', '$3.0000', '$6.0000', '$6.0000', '$12.0000',
+  ])
   await expect(row.getByRole('cell').first()).not.toContainText(/长上下文|Long context/)
   const actionsButton = row.getByRole('button', { name: /打开.*操作菜单|Open actions/ })
   await expect(actionsButton).toBeVisible()

@@ -35,6 +35,7 @@ import {
 import { cn } from '@/lib/utils'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 
 import { getUsageOptions, getUsageRecord, getUsageRecords } from '@/features/usage/api/usageApi'
@@ -974,7 +975,7 @@ onBeforeUnmount(() => {
               <TableHead class="w-[124px] text-right">{{ t('输出', 'Output') }}</TableHead>
               <TableHead class="w-[106px] text-right">{{ t('缓存', 'Cache') }}</TableHead>
               <TableHead class="w-[108px] text-right">{{ t('总 Token', 'Total tokens') }}</TableHead>
-              <TableHead class="w-[100px] text-right">{{ t('费用', 'Cost') }}</TableHead>
+              <TableHead class="w-[144px] text-right">{{ t('费用', 'Cost') }}</TableHead>
               <TableHead class="w-[122px]">{{ t('请求 ID', 'Request ID') }}</TableHead>
               <TableHead class="w-[72px]"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
             </TableRow>
@@ -1027,8 +1028,9 @@ onBeforeUnmount(() => {
               </TableCell>
               <TableCell class="text-right tabular-nums">{{ formatCacheTokens(record) }}</TableCell>
               <TableCell class="text-right tabular-nums">{{ formatInteger(record.total_tokens) }}</TableCell>
-              <TableCell class="text-right tabular-nums">
-                <span class="block truncate" :title="formatRecordCost(record)">{{ formatRecordCost(record) }}</span>
+              <TableCell class="text-right" :title="formatRecordCost(record)">
+                <template v-if="record.unpriced">{{ t('未定价', 'Unpriced') }}</template>
+                <MoneyAmount v-else :value="record.estimated_cost_usd" />
               </TableCell>
               <TableCell class="font-mono text-xs">
                 <span class="block truncate" :title="textOrDash(record.request_id)">{{ textOrDash(record.request_id) }}</span>

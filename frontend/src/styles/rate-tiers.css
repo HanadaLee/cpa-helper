@@ -1,0 +1,38 @@
+.rate-tier-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.rate-tier-line {
+  min-height: 1.5rem;
+  overflow: hidden;
+  line-height: 1.5rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Reserve two lines for every tier, including its label and unpriced cells.
+   Let the table size numeric columns from the widest single currency. */
+.dual-price-table .rate-tier-line {
+  min-height: 2.25rem;
+  line-height: 2.25rem;
+}
+
+.rate-tier-table .rate-tier-line[title] {
+  max-width: 12rem;
+}
+
+.rate-tier-table .tabular-nums .rate-tier-line {
+  display: grid;
+  align-content: center;
+  overflow: visible;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  white-space: pre;
+}
+
+.rate-tier-table td:nth-child(1),
+.rate-tier-table td:nth-child(2) {
+  max-width: 12rem;
+}

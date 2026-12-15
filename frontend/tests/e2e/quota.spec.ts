@@ -1,5 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { selectExpiry } from './helpers/date-time'
+import { missingExchangeRate } from './helpers/exchange-rate'
+
+// Keep the USD-only assertions independent of the live backend's cached quote.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/exchange-rate', route => route.fulfill({ json: missingExchangeRate }))
+})
 
 async function login(page: Page, username = 'admin', password = 'test-password') {
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
@@ -57,11 +63,11 @@ test('new users stay blocked by an enabled zero weekly quota and can be changed 
   await login(page, username, 'member-password')
   await page.goto('/account/usage')
   const badge = page.getByTestId('usage-balance')
-  await expect(badge).toHaveText('可用余额 $15.00')
-  await expect(badge).toHaveAttribute('title', /日配额 不限制 \/ 周配额 \$12.00 \/ 额度卡 \$3.00/)
+  await expect(badge).toHaveText('可用余额 $15.0000')
+  await expect(badge).toHaveAttribute('title', /日配额 不限制 \/ 周配额 \$12\.0000 \/ 额度卡 \$3\.0000/)
   await page.goto('/account/quota')
   await expect(page.getByRole('progressbar', { name: '日配额', exact: true })).toHaveAttribute('aria-valuetext', '剩余 无限制')
-  await expect(page.getByRole('progressbar', { name: '周配额', exact: true })).toHaveAttribute('aria-valuetext', '剩余 $12.00 / $12.00')
+  await expect(page.getByRole('progressbar', { name: '周配额', exact: true })).toHaveAttribute('aria-valuetext', '剩余 $12.0000 / $12.0000')
 })
 
 test('quota period switches round trip independently and unlimited requires both off', async ({ page }) => {
@@ -92,13 +98,13 @@ test('my usage shares its balance icon and status styling across administrator a
   await page.route('**/api/account/quota', route => route.fulfill({ json: { ...quota, unpriced_records: warning ? 1 : 0 } }))
   await page.goto('/account/usage')
   const balance = page.getByTestId('usage-balance')
-  await expect(balance).toHaveText('可用余额 $2.00')
+  await expect(balance).toHaveText('可用余额 $2.0000')
   const adminIcon = await balance.locator('svg').innerHTML()
   const adminColor = await balance.evaluate(element => getComputedStyle(element).color)
   await expect(balance).not.toHaveClass(/is-warning/)
   await login(page, user.username, 'member-password')
   await page.goto('/account/usage')
-  await expect(balance).toHaveText('可用余额 $2.00')
+  await expect(balance).toHaveText('可用余额 $2.0000')
   expect(await balance.locator('svg').innerHTML()).toBe(adminIcon)
   expect(await balance.evaluate(element => getComputedStyle(element).color)).toBe(adminColor)
   warning = true
@@ -233,7 +239,7 @@ test('my quota exposes card credit and single-use reset cards without admin oper
   expect(await resetHeading.evaluate((element) => element.closest('[data-slot="card"]')?.getAttribute('data-testid'))).toBe('quota-limits')
   await expect(limitsPanel.getByRole('columnheader', { name: '恢复日配额', exact: true })).toBeVisible()
   await expect(limitsPanel.locator('[data-slot="table-pagination-footer"]')).toBeVisible()
-  await expect(page.getByText('$22.00', { exact: true })).toBeVisible()
+  await expect(page.getByText('$22.0000', { exact: true })).toBeVisible()
   await expect(page.getByTestId('quota-limits').getByRole('progressbar')).toHaveCount(2)
   await expect(page.getByTestId('quota-limits').getByRole('progressbar', { name: '日配额', exact: true })).toHaveAttribute('aria-valuenow', '100')
   await expect(page.getByText(/Personal credit #/)).toBeVisible()

@@ -1,4 +1,8 @@
+import { exchangeRate } from '@/shared/composables/useExchangeRate'
 import { currentLanguage } from '@/shared/i18n'
+import { BEIJING_OFFSET, BEIJING_OFFSET_MS } from './beijingTime'
+
+export { BEIJING_TIME_ZONE, beijingDayRange } from './beijingTime'
 
 export function formatInteger(value: number): string {
   return new Intl.NumberFormat(currentLanguage.value === 'zh' ? 'zh-CN' : 'en-US', {
@@ -14,18 +18,39 @@ export function formatCompact(value: number): string {
   }).format(value)
 }
 
-export function formatUsd(value: number | null | undefined): string {
-  const normalized = typeof value === 'number' && Number.isFinite(value) ? value : 0
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: normalized < 1 ? 6 : 2,
-  }).format(normalized)
+const moneyNumber = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4,
+})
+
+function currencyAmount(value: number, symbol: '$' | '¥'): string {
+  const amount = moneyNumber.format(Math.abs(value))
+  // A nonzero charge must not look free, even if just one currency rounds to zero.
+  if (value !== 0 && amount === '0.0000') return `${value < 0 ? '>-' : '<'}${symbol}0.0001`
+  return `${value < 0 ? '-' : ''}${symbol}${amount}`
 }
 
-export const BEIJING_TIME_ZONE = 'Asia/Shanghai'
-const BEIJING_OFFSET = '+08:00'
-const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
+export function formatApproxCny(usd: number): string {
+  const rate = exchangeRate.value?.usd_cny
+  if (!rate) return ''
+  const cny = usd * rate
+  return Number.isFinite(cny) ? currencyAmount(cny, '¥') : ''
+}
+
+export function formatUsdParts(value: number | null | undefined): [string, string?] {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return ['-']
+  const usd = currencyAmount(value, '$')
+  const cny = formatApproxCny(value)
+  return cny ? [usd, cny] : [usd]
+}
+
+export function formatUsd(value: number | null | undefined, separator: ' ' | '\n' = ' '): string {
+  return formatUsdParts(value).join(separator)
+}
+
+export function formatModelPrice(value: number, multiplier: number): string {
+  return formatUsd(value * multiplier, '\n')
+}
 
 type DateTimeValue = string | number | Date | null | undefined
 
@@ -64,16 +89,6 @@ export function formatDateTime(
   const beijing = new Date(date.getTime() + BEIJING_OFFSET_MS)
   const pad = (part: number) => String(part).padStart(2, '0')
   return `${beijing.getUTCFullYear()}-${pad(beijing.getUTCMonth() + 1)}-${pad(beijing.getUTCDate())} ${pad(beijing.getUTCHours())}:${pad(beijing.getUTCMinutes())}:${pad(beijing.getUTCSeconds())}`
-}
-
-export function beijingDayRange(dayOffset = 0, now = Date.now()): [number, number] {
-  const beijing = new Date(now + BEIJING_OFFSET_MS)
-  const start = Date.UTC(
-    beijing.getUTCFullYear(),
-    beijing.getUTCMonth(),
-    beijing.getUTCDate() + dayOffset,
-  ) - BEIJING_OFFSET_MS
-  return [start, start + 24 * 60 * 60 * 1000]
 }
 
 export function formatRelativeTime(value: string | null, now = Date.now()): string {

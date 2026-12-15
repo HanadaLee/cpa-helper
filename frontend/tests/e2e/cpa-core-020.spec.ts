@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { exchangeRate } from './helpers/exchange-rate'
 
 const account = {
   name: 'fixture.json', provider: 'codex', email: 'fixture@example.invalid', auth_index: 'fixture-index',
@@ -246,6 +247,7 @@ test('SIWC binding uses its native operation on the selected credential', async 
 
 test('request details render actual tier and canonical accounting without confusing reasoning with extra output', async ({ page }) => {
   await mockCore(page)
+  await page.route('**/api/exchange-rate', route => route.fulfill({ json: exchangeRate }))
   const record = {
     id: 1, timestamp: '2026-11-13T09:00:00+08:00', provider: 'claude', model: 'fixture-model', failed: false,
     input_tokens: 10, cached_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, output_tokens: 5,
@@ -260,8 +262,10 @@ test('request details render actual tier and canonical accounting without confus
   await page.route('**/api/usage/records?*', route => route.fulfill({ json: { items: [record], total: 1, page: 1, page_size: 50, start: '2026-11-13T00:00:00+08:00', end: '2026-11-14T00:00:00+08:00' } }))
   await page.route('**/api/usage/records/1*', route => route.fulfill({ json: record }))
   await page.goto('/admin/records')
+  await expect(page.getByRole('cell', { name: '$0.0001 ¥0.0004', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '详情', exact: true }).click()
   const detail = page.locator('[data-slot="sheet-content"]')
+  await expect(detail).toContainText('$0.0001 ¥0.0004')
   await expect(detail.getByText('default (response)', { exact: true })).toBeVisible()
   await expect(detail.getByText('计费档位', { exact: true }).locator('..')).toContainText('ultrafast')
   await expect(detail.getByText('execution-fixture', { exact: true })).toBeVisible()

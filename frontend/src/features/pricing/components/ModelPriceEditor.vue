@@ -4,7 +4,7 @@ import { toast } from 'vue-sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Separator } from '@/components/ui/separator'
@@ -14,6 +14,7 @@ import { createModelPrice, updateModelPrice } from '@/features/pricing/api/prici
 import { billingUnitForModel, type RatePrefix } from '@/features/pricing/rates'
 import { useI18n } from '@/shared/i18n'
 import type { ModelPrice, ModelPricePayload } from '@/shared/types/api'
+import { formatApproxCny } from '@/shared/utils/format'
 
 const { initial } = defineProps<{ initial: Partial<ModelPrice> }>()
 const emit = defineEmits<{ saved: []; cancel: [] }>()
@@ -52,6 +53,8 @@ const form = reactive<ModelPricePayload>({
   long_context_peak_cache_creation_usd_per_million: initial.long_context_peak_cache_creation_usd_per_million ?? 0,
 })
 const perCall = computed(() => billingUnitForModel(form.model) === 'request')
+const requestCny = computed(() => form.request_usd == null ? '' : formatApproxCny(form.request_usd))
+const peakRequestCny = computed(() => form.peak_request_usd == null ? '' : formatApproxCny(form.peak_request_usd))
 const longContext = computed(() => !perCall.value && form.long_context_enabled)
 const modes = ['fast', 'ultrafast'] as const
 const columns = computed(() => [
@@ -60,6 +63,15 @@ const columns = computed(() => [
   { key: 'cache_read', id: 'cache-read', label: t('缓存读', 'Cache read') },
   { key: 'cache_creation', id: 'cache-write', label: t('缓存写', 'Cache write') },
 ] as const)
+
+// Number('') is zero in the USD draft, but a cleared input is not a quoted zero rate.
+type RateKey = Extract<keyof ModelPricePayload, `${string}_usd_per_million`>
+const emptyRates = reactive(new Set<RateKey>())
+function updateRate(key: RateKey, value: string | number) {
+  if (value === '') emptyRates.add(key)
+  else emptyRates.delete(key)
+  form[key] = Number(value)
+}
 
 const rows = computed(() => {
   const result: { prefix: RatePrefix; label: string }[] = [
@@ -72,12 +84,15 @@ const rows = computed(() => {
   }
   return result.map(row => ({
     ...row,
-    cells: columns.value.map(column => ({
-      key: `${row.prefix}${column.key}_usd_per_million` as const,
-      label: column.label,
-      id: row.prefix.includes('peak_') ? `price-${row.prefix}${column.key}_usd_per_million`
-        : `price-${row.prefix ? 'long-context-' : ''}${column.id}`,
-    })),
+    cells: columns.value.map(column => {
+      const key = `${row.prefix}${column.key}_usd_per_million` as const
+      const value = emptyRates.has(key) ? '' : form[key]
+      return {
+        key, value, label: column.label,
+        id: row.prefix.includes('peak_') ? `price-${key}` : `price-${row.prefix ? 'long-context-' : ''}${column.id}`,
+        cny: value === '' ? '' : formatApproxCny(value),
+      }
+    }),
   }))
 })
 
@@ -212,15 +227,19 @@ async function save() {
               <FieldLabel for="price-per-request">{{ form.off_peak_enabled ? t('空闲价', 'Off-peak') : t('每次成功调用', 'Per successful call') }}</FieldLabel>
               <Input
                 id="price-per-request" type="number" min="0" step="any" required :model-value="form.request_usd ?? ''" placeholder="0.04"
+                :aria-describedby="requestCny ? 'price-per-request-cny' : undefined"
                 @update:model-value="form.request_usd = $event === '' ? null : Number($event)"
               />
+              <FieldDescription v-if="requestCny" id="price-per-request-cny" class="text-xs tabular-nums wrap-anywhere">{{ requestCny }}</FieldDescription>
             </Field>
             <Field v-if="form.off_peak_enabled">
               <FieldLabel for="price-peak-request">{{ t('高峰价', 'Peak') }}</FieldLabel>
               <Input
                 id="price-peak-request" type="number" min="0" step="any" required :model-value="form.peak_request_usd ?? ''"
+                :aria-describedby="peakRequestCny ? 'price-peak-request-cny' : undefined"
                 @update:model-value="form.peak_request_usd = $event === '' ? null : Number($event)"
               />
+              <FieldDescription v-if="peakRequestCny" id="price-peak-request-cny" class="text-xs tabular-nums wrap-anywhere">{{ peakRequestCny }}</FieldDescription>
             </Field>
           </FieldGroup>
           <FieldGroup v-else class="gap-3 sm:gap-2">
@@ -228,14 +247,16 @@ async function save() {
               <span>{{ t('费率档位', 'Rate tier') }}</span>
               <span v-for="column in columns" :key="column.key">{{ column.label }}</span>
             </div>
-            <FieldGroup v-for="row in rows" :key="row.prefix" class="rate-row grid grid-cols-2 items-center gap-3 sm:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))]">
-              <span class="col-span-2 font-medium sm:col-span-1">{{ row.label }}</span>
+            <FieldGroup v-for="row in rows" :key="row.prefix" class="rate-row grid grid-cols-2 items-start gap-3 sm:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))]">
+              <span class="col-span-2 font-medium sm:col-span-1 sm:pt-1.5">{{ row.label }}</span>
               <Field v-for="cell in row.cells" :key="cell.key" class="gap-1">
                 <FieldLabel :for="cell.id" class="sm:sr-only"><span class="sr-only">{{ row.label }} </span>{{ cell.label }}</FieldLabel>
                 <Input
-                  :id="cell.id" type="number" min="0" step="any" required :model-value="form[cell.key]"
-                  @update:model-value="form[cell.key] = Number($event)"
+                  :id="cell.id" type="number" min="0" step="any" required :model-value="cell.value"
+                  :aria-describedby="cell.cny ? `${cell.id}-cny` : undefined"
+                  @update:model-value="updateRate(cell.key, $event)"
                 />
+                <FieldDescription v-if="cell.cny" :id="`${cell.id}-cny`" class="text-xs tabular-nums wrap-anywhere">{{ cell.cny }}</FieldDescription>
               </Field>
             </FieldGroup>
           </FieldGroup>

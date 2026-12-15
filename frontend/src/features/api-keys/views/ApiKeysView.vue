@@ -81,6 +81,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import {
   Activity,
   Check,
@@ -212,7 +213,7 @@ const requestEndpointOptions = computed<RequestEndpointOption[]>(() => [
 interface ApiKeyMetricCard {
   key: string
   label: string
-  value: string
+  value: string | number
   footnote: string
   tone: 'primary' | 'blue' | 'purple' | 'green'
   icon: Component
@@ -253,7 +254,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
     {
       key: 'cost',
       label: t('今日费用', 'Cost today'),
-      value: formatUsd(todayCost),
+      value: todayCost,
       footnote: t('按现价估算', 'Estimated at current prices'),
       tone: 'green',
       icon: CircleDollarSign,
@@ -261,7 +262,7 @@ const apiKeyMetrics = computed<ApiKeyMetricCard[]>(() => {
     {
       key: 'quota',
       label: t('可用余额', 'Available balance'),
-      value: quotaValueText(quota),
+      value: quotaMetricValue(quota),
       footnote: quotaFootnote(quota),
       tone: quota?.paused ? 'purple' : 'green',
       icon: CircleDollarSign,
@@ -478,15 +479,14 @@ function modelRequestOpenAIBaseURL(value: string): string {
   return /\/v1$/i.test(normalized) ? normalized : `${normalized}/v1`
 }
 
-function quotaValueText(quota: UserQuotaStatus | null): string {
+function quotaMetricValue(quota: UserQuotaStatus | null): string | number {
   if (!quota) {
     return t('加载中', 'Loading')
   }
   if (quota.unlimited) {
     return t('无限制', 'Unlimited')
   }
-  const total = quota.available_usd
-  return formatUsd(total)
+  return quota.available_usd
 }
 
 function quotaFootnote(quota: UserQuotaStatus | null): string {
@@ -906,15 +906,18 @@ onMounted(refresh)
         :class="`is-${metric.tone}`"
       >
         <CardHeader class="flex flex-row items-start justify-between gap-3">
-          <div class="flex min-w-0 flex-col gap-1">
+          <div class="flex min-w-0 flex-1 flex-col gap-1">
             <CardDescription>{{ metric.label }}</CardDescription>
-            <CardTitle class="text-2xl tabular-nums">{{ metric.value }}</CardTitle>
+            <CardTitle class="text-2xl tabular-nums wrap-anywhere">
+              <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card />
+              <template v-else>{{ metric.value }}</template>
+            </CardTitle>
           </div>
           <div class="api-key-metric__icon" aria-hidden="true">
             <component :is="metric.icon" class="size-5" />
           </div>
         </CardHeader>
-        <CardContent class="truncate text-xs text-muted-foreground" :title="metric.footnote">
+        <CardContent class="text-xs text-muted-foreground wrap-anywhere" :title="metric.footnote">
           {{ metric.footnote }}
         </CardContent>
       </Card>

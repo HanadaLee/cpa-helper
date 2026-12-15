@@ -34,6 +34,8 @@ import ChartPanel from '@/features/usage/components/ChartPanel.vue'
 import UsageDonutChart from '@/features/usage/components/UsageDonutChart.vue'
 import UsageDashboardSkeleton from '@/features/usage/components/UsageDashboardSkeleton.vue'
 import UsageTrendChart from '@/features/usage/components/UsageTrendChart.vue'
+import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import type {
   DistributionItem,
   RankingItem,
@@ -76,7 +78,7 @@ interface Props {
 interface MetricCardConfig {
   key: string
   label: string
-  value: string
+  value: string | number
   icon: Component
   tone: string
   footnote: string
@@ -903,7 +905,7 @@ const metricCards = computed<MetricCardConfig[]>(() => {
     {
       key: 'cost',
       label: t('费用', 'Cost'),
-      value: formatUsd(currentSummary?.estimated_cost_usd ?? 0),
+      value: currentSummary?.estimated_cost_usd ?? 0,
       icon: CircleDollarSign,
       tone: 'green',
       footnote: t(
@@ -1065,11 +1067,11 @@ const maxModelRankingValue = computed(() =>
 )
 
 function rankingPrimaryText(item: RankingItem, sort: RankingSort): string {
-  return sort === 'cost' ? formatUsd(item.estimated_cost_usd) : formatCompact(item.total_tokens)
+  return sort === 'cost' ? formatUsd(item.estimated_cost_usd, '\n') : formatCompact(item.total_tokens)
 }
 
 function rankingSecondaryText(item: RankingItem, sort: RankingSort): string {
-  return sort === 'cost' ? `${formatCompact(item.total_tokens)} Token` : formatUsd(item.estimated_cost_usd)
+  return sort === 'cost' ? `${formatCompact(item.total_tokens)} Token` : formatUsd(item.estimated_cost_usd, '\n')
 }
 
 function normalizeRankingSort(value: unknown): RankingSort {
@@ -1257,19 +1259,23 @@ onBeforeUnmount(() => {
           v-for="metric in metricCards"
           :key="metric.key"
           class="metric-card dashboard-metric-card"
-          :class="`is-${metric.tone}`"
+          :class="[`is-${metric.tone}`, { 'is-cost': metric.key === 'cost' }]"
         >
           <div class="metric-icon" aria-hidden="true">
             <component :is="metric.icon" :size="20" :stroke-width="2.2" />
           </div>
           <div class="metric-label">{{ metric.label }}</div>
-          <div class="metric-value">{{ metric.value }}</div>
+          <div class="metric-value">
+            <MoneyAmount v-if="typeof metric.value === 'number'" :value="metric.value" card />
+            <template v-else>{{ metric.value }}</template>
+          </div>
           <div class="metric-footnote usage-metric-footnote" :title="metric.footnote">
             {{ metric.footnote }}
           </div>
         </div>
       </div>
 
+      <ExchangeRateNote />
       <div class="dashboard-layout">
         <div class="dashboard-top-grid">
           <ChartPanel
@@ -1742,8 +1748,8 @@ onBeforeUnmount(() => {
 
 .quota-status-pill strong {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--cpa-text-strong);
   font-size: 12px;
   font-weight: 760;
@@ -1784,6 +1790,15 @@ onBeforeUnmount(() => {
 
 .dashboard-metric-card .metric-value {
   font-size: 24px;
+}
+
+.dashboard-metric-card.is-cost {
+  grid-template-areas: "label icon" "value value" "footnote footnote";
+}
+
+.dashboard-metric-card.is-cost .metric-value {
+  min-width: 0;
+  font-size: 20px;
 }
 
 .usage-metric-footnote {
@@ -2330,10 +2345,13 @@ onBeforeUnmount(() => {
 }
 
 .ranking-label-line span {
+  max-width: 8rem;
+  white-space: pre-line;
   color: var(--cpa-text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .ranking-track {
@@ -2359,6 +2377,10 @@ onBeforeUnmount(() => {
 }
 
 .ranking-values strong {
+  max-width: 8rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  justify-self: end;
   color: var(--cpa-text-strong);
   font-size: 13px;
   font-weight: 760;

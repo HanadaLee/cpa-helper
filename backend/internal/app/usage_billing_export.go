@@ -20,7 +20,7 @@ func (a *App) exportUsageBilling(w http.ResponseWriter, r *http.Request, filters
 	if err != nil {
 		return err
 	}
-	data, err := billingWorkbook(bill, filters, r.URL.Query().Get("lang") == "en", time.Now())
+	data, err := billingWorkbook(bill, filters, r.URL.Query().Get("lang") == "en", time.Now(), a.currentExchangeRate())
 	if err != nil {
 		return err
 	}
@@ -36,7 +36,7 @@ func (a *App) exportUsageBilling(w http.ResponseWriter, r *http.Request, filters
 
 // Export the same fixed historical costs as the dashboard, with numeric cells
 // (not compact display strings) and no pagination or model-price recalculation.
-func billingWorkbook(bill usageBillingResponse, filters UsageFilters, english bool, exportedAt time.Time) (*bytes.Buffer, error) {
+func billingWorkbook(bill usageBillingResponse, filters UsageFilters, english bool, exportedAt time.Time, rate exchangeRate) (*bytes.Buffer, error) {
 	text := func(zh, en string) string {
 		if english {
 			return en
@@ -90,15 +90,32 @@ func billingWorkbook(bill usageBillingResponse, filters UsageFilters, english bo
 		filterText = text("全部", "All")
 	}
 	dateTime := func(value time.Time) string { return value.In(appTimeLocation).Format("2006-01-02 15:04:05") }
+	// One quote for the whole workbook, including historical periods. Only the
+	// source quote is per 100 USD; the stored rate is already per dollar.
+	cny := func(usd float64) any {
+		if rate.USDCNY > 0 {
+			return usd * rate.USDCNY
+		}
+		return nil
+	}
+	quoteTime := func(value time.Time) string {
+		if rate.USDCNY <= 0 || value.IsZero() {
+			return ""
+		}
+		return dateTime(value)
+	}
+	totalCNY := cny(bill.Summary.CostUSD)
 	rows := [][]any{
 		{sheet},
 		{text("统计期间（北京时间）", "Period (Beijing time)"), dateTime(start) + " — " + dateTime(end) + text("（结束时间不含）", " (end exclusive)")},
 		{text("筛选条件", "Filters"), filterText},
 		{text("导出时间（北京时间）", "Exported (Beijing time)"), dateTime(exportedAt)},
 		{text("费用合计 USD", "Total cost USD"), bill.Summary.CostUSD, text("请求数", "Requests"), bill.Summary.Records, text("总 Token", "Total tokens"), bill.Summary.TotalTokens, text("用户数", "Users"), len(bill.Items)},
-		{text("费用使用入库时固化金额；未定价请求不计入费用合计。", "Costs are fixed at ingestion; unpriced requests are excluded from the total.")},
-		{},
-		{text("用户昵称", "User nickname"), text("用户名", "Username"), text("请求数", "Requests"), text("失败数", "Failed requests"), text("总 Token", "Total tokens"), text("费用 USD", "Cost USD"), text("费用占比", "Cost share"), text("未定价请求", "Unpriced requests")},
+		{text("参考合计 CNY", "Est. total CNY"), totalCNY, text("费用按入库时的美元金额统计，未定价请求不计入合计。人民币按导出时的汇率折算，仅供参考；无汇率时留空。", "Stored USD costs exclude unpriced requests. CNY estimates use the rate at export and are blank if unavailable.")},
+		{text("中国银行 · 美元中行折算价（人民币元/100 美元）", "Bank of China · BOC conversion rate (CNY per 100 USD)"), nil, cny(100),
+			text("发布时间（北京时间）", "Published (Beijing time)"), quoteTime(rate.PublishedAt), nil,
+			text("获取时间（北京时间）", "Fetched (Beijing time)"), quoteTime(rate.FetchedAt)},
+		{text("用户昵称", "User nickname"), text("用户名", "Username"), text("请求数", "Requests"), text("失败数", "Failed requests"), text("总 Token", "Total tokens"), text("费用 USD", "Cost USD"), text("费用占比", "Cost share"), text("未定价请求", "Unpriced requests"), text("参考费用 CNY", "Est. cost CNY")},
 	}
 	for _, item := range bill.Items {
 		label := item.Label
@@ -110,19 +127,21 @@ func billingWorkbook(bill usageBillingResponse, filters UsageFilters, english bo
 			share = item.CostUSD / bill.Summary.CostUSD
 		}
 		// SetSheetRow writes strings as text, even if a nickname starts with '='.
-		rows = append(rows, []any{label, item.Username, item.Records, item.FailedRecords, item.TotalTokens, item.CostUSD, share, item.UnpricedRecords})
+		rows = append(rows, []any{label, item.Username, item.Records, item.FailedRecords, item.TotalTokens, item.CostUSD, share, item.UnpricedRecords, cny(item.CostUSD)})
 	}
 	totalShare := 0.0
 	if bill.Summary.CostUSD > 0 {
 		totalShare = 1
 	}
-	rows = append(rows, []any{text("合计", "Total"), "", bill.Summary.Records, bill.Summary.FailedRecords, bill.Summary.TotalTokens, bill.Summary.CostUSD, totalShare, bill.Summary.UnpricedRecords})
+	rows = append(rows, []any{text("合计", "Total"), "", bill.Summary.Records, bill.Summary.FailedRecords, bill.Summary.TotalTokens, bill.Summary.CostUSD, totalShare, bill.Summary.UnpricedRecords, totalCNY})
 	for i, row := range rows {
 		if err := f.SetSheetRow(sheet, fmt.Sprintf("A%d", i+1), &row); err != nil {
 			return nil, err
 		}
 	}
-	costFormat := "#,##0.00######"
+	// Let Excel round each currency for display only. A positive amount below
+	// half a display unit is not free; an actual zero still shows 0.0000.
+	costFormat := `[>=0.00005]#,##0.0000;[>0]"<0.0001";#,##0.0000`
 	styles := []excelize.Style{
 		{Font: &excelize.Font{Bold: true, Size: 18, Color: "166534"}},
 		{Font: &excelize.Font{Bold: true, Color: "FFFFFF"}, Fill: excelize.Fill{Type: "pattern", Color: []string{"166534"}, Pattern: 1}},
@@ -140,20 +159,23 @@ func billingWorkbook(bill usageBillingResponse, filters UsageFilters, english bo
 	}
 	last := len(rows)
 	if err := errors.Join(
-		f.MergeCell(sheet, "A1", "H1"), f.MergeCell(sheet, "B2", "H2"),
-		f.MergeCell(sheet, "B3", "H3"), f.MergeCell(sheet, "B4", "H4"), f.MergeCell(sheet, "A6", "H6"),
-		f.SetCellStyle(sheet, "A1", "H1", styleIDs[0]), f.SetRowHeight(sheet, 1, 32),
-		f.SetCellStyle(sheet, "A2", "H4", styleIDs[2]), f.SetRowHeight(sheet, 2, 32), f.SetRowHeight(sheet, 3, 48), f.SetRowHeight(sheet, 4, 32),
-		f.SetCellStyle(sheet, "A8", "H8", styleIDs[1]), f.SetRowHeight(sheet, 8, 28),
+		f.MergeCell(sheet, "A1", "I1"), f.MergeCell(sheet, "B2", "I2"),
+		f.MergeCell(sheet, "B3", "I3"), f.MergeCell(sheet, "B4", "I4"), f.MergeCell(sheet, "C6", "I6"),
+		f.MergeCell(sheet, "A7", "B7"), f.MergeCell(sheet, "E7", "F7"), f.MergeCell(sheet, "H7", "I7"),
+		f.SetCellStyle(sheet, "A1", "I1", styleIDs[0]), f.SetRowHeight(sheet, 1, 32),
+		f.SetCellStyle(sheet, "A2", "I4", styleIDs[2]), f.SetRowHeight(sheet, 2, 32), f.SetRowHeight(sheet, 3, 48), f.SetRowHeight(sheet, 4, 32),
+		f.SetCellStyle(sheet, "C6", "I7", styleIDs[2]), f.SetRowHeight(sheet, 6, 32), f.SetRowHeight(sheet, 7, 32),
+		f.SetCellStyle(sheet, "A8", "I8", styleIDs[1]), f.SetRowHeight(sheet, 8, 28),
 		f.SetCellStyle(sheet, "A9", fmt.Sprintf("B%d", last), styleIDs[2]),
 		f.SetCellStyle(sheet, "C9", fmt.Sprintf("E%d", last), styleIDs[3]),
 		f.SetCellStyle(sheet, "F9", fmt.Sprintf("F%d", last), styleIDs[4]),
 		f.SetCellStyle(sheet, "G9", fmt.Sprintf("G%d", last), styleIDs[5]),
 		f.SetCellStyle(sheet, "H9", fmt.Sprintf("H%d", last), styleIDs[3]),
-		f.SetCellStyle(sheet, "B5", "B5", styleIDs[4]),
-		f.SetColWidth(sheet, "A", "B", 30), f.SetColWidth(sheet, "C", "H", 20),
+		f.SetCellStyle(sheet, "I9", fmt.Sprintf("I%d", last), styleIDs[4]),
+		f.SetCellStyle(sheet, "B5", "B6", styleIDs[4]), f.SetCellStyle(sheet, "C7", "C7", styleIDs[4]),
+		f.SetColWidth(sheet, "A", "B", 30), f.SetColWidth(sheet, "C", "I", 20),
 		f.SetPanes(sheet, &excelize.Panes{Freeze: true, YSplit: 8, TopLeftCell: "A9", ActivePane: "bottomLeft"}),
-		f.AutoFilter(sheet, fmt.Sprintf("A8:H%d", 8+len(bill.Items)), nil),
+		f.AutoFilter(sheet, fmt.Sprintf("A8:I%d", 8+len(bill.Items)), nil),
 	); err != nil {
 		return nil, err
 	}

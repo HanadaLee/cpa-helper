@@ -1,4 +1,4 @@
--- PostgreSQL baseline equivalent to SQLite schema 202612150003.
+-- PostgreSQL baseline equivalent to SQLite schema 202612150004.
 -- Preserve text timestamps and integer flags for lossless cross-engine migration.
 -- Monetary/rate values use NUMERIC; counters/identities use BIGINT.
 -- Atomic import only; fresh installations use the independent goose migration chain.
@@ -274,6 +274,14 @@ CREATE TABLE usage_ingest_dedup (
             usage_record_id BIGINT UNIQUE,
             FOREIGN KEY(usage_record_id) REFERENCES usage_records(id) ON DELETE SET NULL
         );
+
+CREATE TABLE exchange_rate (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    usd_cny NUMERIC NOT NULL DEFAULT 0 CHECK (usd_cny >= 0),
+    published_at TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT '',
+    attempted_at TEXT NOT NULL DEFAULT ''
+);
 
 CREATE TABLE keeper_window_rollup_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -633,4 +641,3 @@ CREATE TABLE resource_group_oauth_pending (
     known_files TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
-

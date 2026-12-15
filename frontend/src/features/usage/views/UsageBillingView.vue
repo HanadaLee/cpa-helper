@@ -19,9 +19,11 @@ import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDial
 import { useI18n } from '@/shared/i18n'
 import type { UsageBillingItem, UsageBillingResponse, UsageFilters, UsageOptionsResponse } from '@/shared/types/api'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
+import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
-import { beijingDayRange, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
+import { beijingDayRange, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam } from '@/shared/utils/format'
 
 type QuickRange = 'today' | 'yesterday' | 'last24h' | 'last3d' | 'last7d' | 'last30d'
 const route = useRoute()
@@ -153,7 +155,7 @@ async function refresh(silent = false) {
 
 const rows = computed(() => response.value?.items.slice((page.value - 1) * pageSize.value, page.value * pageSize.value) ?? [])
 const metrics = computed(() => [
-  { label: t('费用合计', 'Total cost'), value: formatUsd(response.value?.summary.cost_usd ?? 0) },
+  { label: t('费用合计', 'Total cost'), value: response.value?.summary.cost_usd ?? 0 },
   { label: t('用户数', 'Users'), value: formatInteger(response.value?.items.length ?? 0) },
   { label: t('请求数', 'Requests'), value: formatInteger(response.value?.summary.records ?? 0) },
   { label: t('总 Token', 'Total tokens'), value: formatCompact(response.value?.summary.total_tokens ?? 0) },
@@ -242,9 +244,16 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
     <div class="grid grid-cols-2 gap-4 xl:grid-cols-4">
       <Card v-for="metric in metrics" :key="metric.label" size="sm">
         <CardHeader><CardTitle>{{ metric.label }}</CardTitle></CardHeader>
-        <CardContent><Skeleton v-if="!response && loading" class="h-8 w-28" /><div v-else class="text-2xl font-semibold tabular-nums">{{ response ? metric.value : '—' }}</div></CardContent>
+        <CardContent>
+          <Skeleton v-if="!response && loading" class="h-8 w-28 max-w-full" />
+          <div v-else class="text-2xl font-semibold tabular-nums">
+            <MoneyAmount v-if="response && typeof metric.value === 'number'" :value="metric.value" card />
+            <template v-else>{{ response ? metric.value : '—' }}</template>
+          </div>
+        </CardContent>
       </Card>
     </div>
+    <ExchangeRateNote />
     <Alert v-if="response && response.summary.unpriced_records > 0" class="border-border">
       <AlertTitle>{{ t('存在未定价用量', 'Unpriced usage exists') }}</AlertTitle>
       <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
@@ -267,7 +276,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
                 <TableHead>{{ t('用户', 'User') }}</TableHead>
                 <TableHead class="text-right">{{ t('请求数', 'Requests') }}</TableHead>
                 <TableHead class="text-right">{{ t('总 Token', 'Total tokens') }}</TableHead>
-                <TableHead class="text-right">{{ t('费用 USD', 'Cost USD') }}</TableHead>
+                <TableHead class="text-right">{{ t('费用', 'Cost') }}</TableHead>
                 <TableHead class="w-44">{{ t('费用占比', 'Cost share') }}</TableHead>
                 <TableHead v-if="response && response.summary.unpriced_records > 0" class="text-right">{{ t('未定价', 'Unpriced') }}</TableHead>
                 <TableHead class="w-16"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
@@ -287,7 +296,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
                 </TableCell>
                 <TableCell class="text-right tabular-nums">{{ formatInteger(item.records) }}</TableCell>
                 <TableCell class="text-right tabular-nums" :title="formatInteger(item.total_tokens)">{{ formatCompact(item.total_tokens) }}</TableCell>
-                <TableCell class="text-right tabular-nums">{{ formatUsd(item.cost_usd) }}</TableCell>
+                <TableCell class="text-right"><MoneyAmount :value="item.cost_usd" /></TableCell>
                 <TableCell><div class="flex min-w-28 items-center gap-2"><Progress :model-value="costShare(item)" :aria-label="t('费用占比', 'Cost share')" /><span class="text-xs tabular-nums">{{ costShare(item).toFixed(1) }}%</span></div></TableCell>
                 <TableCell v-if="response && response.summary.unpriced_records > 0" class="text-right tabular-nums">{{ formatInteger(item.unpriced_records) }}</TableCell>
                 <TableCell class="text-right"><Button v-if="item.user_id !== null" variant="ghost" size="sm" @click="openRecords(item)">{{ t('明细', 'Records') }}</Button></TableCell>

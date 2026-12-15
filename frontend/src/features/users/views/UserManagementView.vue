@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -76,7 +76,7 @@ import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
 import type { UserSummary } from '@/shared/types/api'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
-import { formatCompact, formatDateTime, formatInteger, formatUsd } from '@/shared/utils/format'
+import { formatApproxCny, formatCompact, formatDateTime, formatInteger, formatUsd } from '@/shared/utils/format'
 
 const message = toast
 const confirm = useConfirmDialog()
@@ -102,6 +102,10 @@ const quotaDailyEnabled = ref(true)
 const quotaWeeklyEnabled = ref(true)
 const quotaWeeklyUsd = ref(0)
 const quotaDailyUsd = ref(0)
+const quotaDailyEmpty = ref(false)
+const quotaWeeklyEmpty = ref(false)
+const quotaDailyCny = computed(() => quotaDailyEnabled.value && !quotaDailyEmpty.value ? formatApproxCny(quotaDailyUsd.value) : '')
+const quotaWeeklyCny = computed(() => quotaWeeklyEnabled.value && !quotaWeeklyEmpty.value ? formatApproxCny(quotaWeeklyUsd.value) : '')
 const userGroupIds = ref<number[]>([])
 const groupFilter = ref('all')
 const page = ref(1)
@@ -209,11 +213,20 @@ function todayTokenDetail(row: UserSummary): string {
   )
 }
 
+watch(editorVisible, (open) => {
+  if (open) {
+    quotaDailyEmpty.value = false
+    quotaWeeklyEmpty.value = false
+  }
+})
+
 function setQuotaWeeklyUsd(value: string | number) {
+  quotaWeeklyEmpty.value = value === ''
   quotaWeeklyUsd.value = normalizeQuotaInput(value)
 }
 
 function setQuotaDailyUsd(value: string | number) {
+  quotaDailyEmpty.value = value === ''
   quotaDailyUsd.value = normalizeQuotaInput(value)
 }
 
@@ -431,7 +444,7 @@ onMounted(refresh)
         <CardHeader class="flex flex-row items-start justify-between gap-3">
           <div class="flex min-w-0 flex-col gap-1">
             <CardDescription>{{ metric.label }}</CardDescription>
-            <CardTitle class="text-2xl tabular-nums">{{ metric.value }}</CardTitle>
+            <CardTitle class="text-2xl tabular-nums wrap-anywhere">{{ metric.value }}</CardTitle>
           </div>
           <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden="true">
             <component :is="metric.icon" class="size-5" />
@@ -546,7 +559,7 @@ onMounted(refresh)
               </TableCell>
               <TableCell>
                 <div class="metric-stack">
-                  <span class="metric-primary">{{ formatUsd(row.today_estimated_cost_usd) }}</span>
+                  <span class="metric-primary whitespace-normal tabular-nums wrap-anywhere">{{ formatUsd(row.today_estimated_cost_usd) }}</span>
                   <span class="metric-muted" :class="{ 'is-error': row.today_unpriced_records > 0 }">
                     {{ todayCostDetail(row) }}
                   </span>
@@ -718,10 +731,12 @@ onMounted(refresh)
                         type="number"
                         min="0"
                         step="0.00000001"
-                        :model-value="quotaDailyUsd"
+                        :model-value="quotaDailyEmpty ? '' : quotaDailyUsd"
                         :disabled="!quotaDailyEnabled"
+                        :aria-describedby="quotaDailyCny ? 'quota-daily-cny' : undefined"
                         @update:model-value="setQuotaDailyUsd"
                       />
+                      <FieldDescription v-if="quotaDailyCny" id="quota-daily-cny" class="text-xs tabular-nums wrap-anywhere">{{ quotaDailyCny }}</FieldDescription>
                     </Field>
                   </FieldGroup>
                   <FieldGroup>
@@ -736,10 +751,12 @@ onMounted(refresh)
                         type="number"
                         min="0"
                         step="0.00000001"
-                        :model-value="quotaWeeklyUsd"
+                        :model-value="quotaWeeklyEmpty ? '' : quotaWeeklyUsd"
                         :disabled="!quotaWeeklyEnabled"
+                        :aria-describedby="quotaWeeklyCny ? 'quota-weekly-cny' : undefined"
                         @update:model-value="setQuotaWeeklyUsd"
                       />
+                      <FieldDescription v-if="quotaWeeklyCny" id="quota-weekly-cny" class="text-xs tabular-nums wrap-anywhere">{{ quotaWeeklyCny }}</FieldDescription>
                     </Field>
                   </FieldGroup>
                 </FieldGroup>

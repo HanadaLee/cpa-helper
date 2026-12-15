@@ -157,6 +157,11 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 	id := seedQuotaTestUser(t, a, "migration-用户")
 	seedQuotaTestAPIKey(t, a, id, "sk-test-migrate")
 	seedQuotaTestPrice(t, a, "openai", "migrate-model", 2.12345678)
+	quoteTime := time.Date(2026, 12, 15, 10, 0, 0, 0, appTimeLocation)
+	quote := exchangeRate{USDCNY: 6.7066, PublishedAt: quoteTime.Add(-time.Minute), FetchedAt: quoteTime}
+	if _, err := a.refreshExchangeRate(ctx, quoteTime, func(context.Context) (exchangeRate, error) { return quote, nil }); err != nil {
+		t.Fatal(err)
+	}
 	a.rememberProxies(ctx, "socks5://proxy.example:1080")
 	daily, weekly := 0.0, 0.0
 	if _, err := a.updateUserQuota(ctx, id, userQuotaPayload{DailyQuotaUSD: &daily, WeeklyQuotaUSD: &weekly}); err != nil {
@@ -217,6 +222,9 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer migrated.Close()
+	if got := migrated.currentExchangeRate(); got != quote {
+		t.Fatalf("exchange rate after transfer: %+v, want %+v", got, quote)
+	}
 	migrated.rememberProxies(ctx, "socks5://proxy.example:1080", "https://second.example")
 	var proxies int
 	if err := migrated.db.QueryRow("SELECT count(*) FROM proxy_servers").Scan(&proxies); err != nil || proxies != 2 {

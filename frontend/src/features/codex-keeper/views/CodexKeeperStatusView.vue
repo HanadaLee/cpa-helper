@@ -117,6 +117,7 @@ import {
 import CodexKeeperLogsPanel from '@/features/codex-keeper/components/CodexKeeperLogsPanel.vue'
 import { listResourceGroups, type ResourceGroup } from '@/features/groups/api/groupsApi'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
+import { exchangeRate } from '@/shared/composables/useExchangeRate'
 import type {
   CodexKeeperAccount,
   CodexKeeperAuthFileFields,
@@ -1162,7 +1163,7 @@ function quotaWindowUsageTags(item: QuotaWindowItem): QuotaUsageTag[] {
   return [
     { label: t('请求', 'Requests'), value: formatInteger(usage?.records ?? 0) },
     { label: 'Tokens', value: formatCompact(usage?.total_tokens ?? 0) },
-    { label: t('费用', 'Cost'), value: formatUsd(usage?.estimated_cost_usd ?? 0) },
+    { label: t('费用', 'Cost'), value: formatUsd(usage?.estimated_cost_usd ?? 0, '\n') },
   ]
 }
 
@@ -2947,7 +2948,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="account-table-shell">
+          <div class="account-table-shell" :class="{ 'dual-currency': exchangeRate }">
             <Table class="account-table table-fixed" :style="{ minWidth: `${accountTableScrollX}px` }">
               <TableHeader>
                 <TableRow>
@@ -2964,8 +2965,8 @@ onBeforeUnmount(() => {
                   <TableHead class="w-[88px]">{{ t('优先级', 'Priority') }}</TableHead>
                   <TableHead class="w-[168px]">{{ t('额度窗口', 'Quota Window') }}</TableHead>
                   <TableHead class="w-[152px]">{{ t('重置时间', 'Reset Time') }}</TableHead>
-                  <TableHead class="w-[266px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
-                  <TableHead class="w-[116px]">{{ t('窗口预测', 'Window Projection') }}</TableHead>
+                  <TableHead class="w-[296px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
+                  <TableHead class="w-[140px]">{{ t('窗口预测', 'Window Projection') }}</TableHead>
                   <TableHead class="w-[100px]">{{ t('最近活动', 'Last Activity') }}</TableHead>
                   <TableHead class="w-[152px]">{{ t('最近操作', 'Latest Action') }}</TableHead>
                   <TableHead class="w-[52px]"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
@@ -3055,7 +3056,7 @@ onBeforeUnmount(() => {
                               ? t('需刷新', 'Refresh needed')
                               : quotaWindowProjectedCost(item) === null
                                 ? '-'
-                                : formatUsd(quotaWindowProjectedCost(item) ?? 0) }}
+                                : formatUsd(quotaWindowProjectedCost(item) ?? 0, '\n') }}
                           </strong>
                         </span>
                       </div>
@@ -3265,7 +3266,7 @@ onBeforeUnmount(() => {
                         ? t('需刷新', 'Refresh needed')
                         : quotaWindowProjectedCost(item) === null
                           ? '-'
-                          : formatUsd(quotaWindowProjectedCost(item) ?? 0) }}</strong>
+                          : formatUsd(quotaWindowProjectedCost(item) ?? 0, '\n') }}</strong>
                     </div>
                   </div>
                   <div class="detail-quota-usage" :title="quotaWindowUsageTitle(item)">
@@ -4327,9 +4328,15 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.detail-quota-metrics > div:last-child strong,
+.detail-quota-usage > span:last-child strong {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .detail-quota-usage {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
   gap: 6px;
 }
 
@@ -4591,7 +4598,7 @@ onBeforeUnmount(() => {
 
 :global(.quota-usage-item) {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
   gap: 6px;
   min-width: 0;
   min-height: 38px;
@@ -4599,6 +4606,10 @@ onBeforeUnmount(() => {
 
 :global(.quota-usage-item.is-projection) {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.dual-currency :is(.quota-window-item, .quota-reset-item, .quota-usage-item) {
+  min-height: 56px;
 }
 
 :global(.quota-usage-chip) {
@@ -4654,6 +4665,11 @@ onBeforeUnmount(() => {
   font-weight: 800;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
+}
+
+:global(.quota-usage-chip:last-child .quota-usage-chip-value) {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 :global(.quota-usage-chip.is-stale) {

@@ -38,8 +38,11 @@ import {
 } from '@/components/ui/table'
 
 import { listAvailableModels } from '@/features/models/api/availableModelsApi'
+import { exchangeRate } from '@/shared/composables/useExchangeRate'
 import { useI18n } from '@/shared/i18n'
 import type { AvailableModel, AvailableModelPrice, AvailableModelsResponse } from '@/shared/types/api'
+import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
+import { formatModelPrice } from '@/shared/utils/format'
 
 type BillingUnit = 'token' | 'request'
 type RateField = 'input' | 'output' | 'cache_read' | 'cache_creation' | 'request'
@@ -48,7 +51,7 @@ type RateTier = { key: string; label: string; prefix: RatePrefix; multiplier: nu
 const rateFields: RateField[] = ['request', 'input', 'output', 'cache_read', 'cache_creation']
 
 const router = useRouter()
-const { currentLanguage, errorText, serverText, t } = useI18n()
+const { errorText, serverText, t } = useI18n()
 const isLoading = ref(false)
 const errorMessage = ref<string | null>(null)
 const response = ref<AvailableModelsResponse | null>(null)
@@ -62,12 +65,6 @@ const pagedModels = computed(() => {
 })
 function displayText(value: string | null | undefined): string {
   return value?.trim() || '-'
-}
-
-function formatUsdPerMtok(value: number): string {
-  return value.toLocaleString(currentLanguage.value === 'zh' ? 'zh-CN' : 'en-US', {
-    maximumFractionDigits: 6,
-  })
 }
 
 function billingUnitForModel(model: string): BillingUnit {
@@ -115,12 +112,12 @@ function rateValue(row: AvailableModel, tier: RateTier, field: RateField): strin
   if (field === 'request') {
     if (modelBillingUnit(row) !== 'request') return '-'
     const value = tier.prefix === 'peak_' ? price.peak_request_usd ?? price.request_usd : price.request_usd
-    return value === null ? t('未定价', 'Unpriced') : formatUsdPerMtok(Number((value * tier.multiplier).toPrecision(12)))
+    return value === null ? t('未定价', 'Unpriced') : formatModelPrice(value, tier.multiplier)
   }
   if (modelBillingUnit(row) === 'request') return '-'
   const key = `${tier.prefix}${field}_usd_per_million` as keyof AvailableModelPrice
   const value = price[key]
-  return typeof value === 'number' ? formatUsdPerMtok(Number((value * tier.multiplier).toPrecision(12))) : '-'
+  return typeof value === 'number' ? formatModelPrice(value, tier.multiplier) : '-'
 }
 
 function goToApiKeys() {
@@ -187,6 +184,7 @@ onMounted(refresh)
             </AlertDescription>
           </Alert>
 
+          <ExchangeRateNote v-if="modelCount" />
           <div v-if="isLoading && !response" class="loading-state">
             <Spinner class="size-5" />
             <span>{{ t('正在查询模型', 'Querying models') }}</span>
@@ -237,18 +235,18 @@ onMounted(refresh)
           </Empty>
 
           <div v-else-if="response" class="available-models-table">
-            <Table class="table-fixed">
+            <Table class="rate-tier-table" :class="{ 'dual-price-table': exchangeRate }">
               <TableHeader class="sticky top-0 bg-card">
                 <TableRow>
                   <TableHead class="w-[170px]">{{ t('模型 ID', 'Model ID') }}</TableHead>
                   <TableHead class="model-secondary-column w-[115px]">{{ t('名称', 'Name') }}</TableHead>
                   <TableHead class="w-[80px] text-center">{{ t('计费方式', 'Billing') }}</TableHead>
                   <TableHead class="w-[175px]">{{ t('费率档位', 'Rate tier') }}</TableHead>
-                  <TableHead class="w-[75px] text-right whitespace-normal leading-tight">{{ t('每次 ($)', 'Per request ($)') }}</TableHead>
-                  <TableHead class="w-[80px] text-right whitespace-normal leading-tight">{{ t('输入 $/MTok', 'Input $/MTok') }}</TableHead>
-                  <TableHead class="w-[80px] text-right whitespace-normal leading-tight">{{ t('输出 $/MTok', 'Output $/MTok') }}</TableHead>
-                  <TableHead class="model-secondary-column w-[80px] text-right">{{ t('缓存读 $/MTok', 'Cache read $/MTok') }}</TableHead>
-                  <TableHead class="model-secondary-column w-[80px] text-right">{{ t('缓存写 $/MTok', 'Cache write $/MTok') }}</TableHead>
+                  <TableHead class="w-[88px] text-right whitespace-normal leading-tight">{{ t('每次', 'Per request') }}</TableHead>
+                  <TableHead class="w-[88px] text-right whitespace-normal leading-tight">{{ t('输入 /MTok', 'Input /MTok') }}</TableHead>
+                  <TableHead class="w-[88px] text-right whitespace-normal leading-tight">{{ t('输出 /MTok', 'Output /MTok') }}</TableHead>
+                  <TableHead class="model-secondary-column w-[88px] text-right whitespace-normal leading-tight">{{ t('缓存读 /MTok', 'Cache read /MTok') }}</TableHead>
+                  <TableHead class="model-secondary-column w-[88px] text-right whitespace-normal leading-tight">{{ t('缓存写 /MTok', 'Cache write /MTok') }}</TableHead>
                 </TableRow>
               </TableHeader>
 
@@ -316,21 +314,8 @@ onMounted(refresh)
   </section>
 </template>
 
+<style src="@/styles/rate-tiers.css"></style>
 <style scoped>
-.rate-tier-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.rate-tier-line {
-  min-height: 1.5rem;
-  overflow: hidden;
-  line-height: 1.5rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 @media (max-width: 1100px) {
   .model-secondary-column {
     display: none;

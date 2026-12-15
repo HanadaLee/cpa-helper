@@ -12,7 +12,9 @@ import { confirmUsageRepricing, previewUsageRepricing, type RepricingPreview } f
 import { useI18n } from '@/shared/i18n'
 import type { UsageFilters } from '@/shared/types/api'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
-import { formatLocalDateTimeParam } from '@/shared/utils/format'
+import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
+import { formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
 
 const props = defineProps<{ filters: UsageFilters }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -27,7 +29,6 @@ const selected = ref(new Set<string>())
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 })
 const totals = computed(() => {
   let records = 0, cost = 0, deducted = 0
   for (const item of preview.value?.items ?? []) {
@@ -36,8 +37,18 @@ const totals = computed(() => {
     cost += Math.round(item.cost_usd * 1e8)
     deducted += Math.round(item.deducted_usd * 1e8)
   }
-  return { records, cost: usd.format(cost / 1e8), deducted: usd.format(deducted / 1e8) }
+  return { records, cost: cost / 1e8, deducted: deducted / 1e8 }
 })
+
+// Preview and settlement amounts are recorded in hundred-millionths of a dollar.
+function exactUsd(value: number): string {
+  return `$${value.toFixed(8)}`
+}
+
+function selectionText(format: (value: number) => string): string {
+  const { records, cost, deducted } = totals.value
+  return t(`已选 ${records} 条 · 补计 ${format(cost)} · 扣减 ${format(deducted)}`, `${records} requests · cost ${format(cost)} · debit ${format(deducted)}`)
+}
 
 async function load(next?: [number, number] | null) {
   if (loading.value || saving.value) return
@@ -60,7 +71,8 @@ async function confirm() {
   saving.value = true
   try {
     await confirmUsageRepricing(scope.value, [...selected.value])
-    toast.success(t(`已补计 ${totals.value.records} 条，实际扣减 ${totals.value.deducted}`, `Settled ${totals.value.records} requests, deducted ${totals.value.deducted}`))
+    const deducted = formatUsd(totals.value.deducted)
+    toast.success(t(`已补计 ${totals.value.records} 条，实际扣减 ${deducted}`, `Settled ${totals.value.records} requests, deducted ${deducted}`))
     emit('saved')
     emit('close')
   } catch (cause) {
@@ -97,6 +109,7 @@ onMounted(() => load())
           <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
         <template v-if="preview">
+          <ExchangeRateNote />
           <Table v-if="preview.items.length">
             <TableHeader>
               <TableRow>
@@ -123,8 +136,8 @@ onMounted(() => load())
                 <TableCell>{{ item.username || t('未关联用户', 'Unassigned') }}</TableCell>
                 <TableCell class="whitespace-normal break-all">{{ item.model }}</TableCell>
                 <TableCell class="text-right tabular-nums">{{ item.records }}</TableCell>
-                <TableCell class="text-right tabular-nums">{{ usd.format(item.cost_usd) }}</TableCell>
-                <TableCell class="text-right tabular-nums">{{ usd.format(item.deducted_usd) }}</TableCell>
+                <TableCell class="text-right" :title="exactUsd(item.cost_usd)"><MoneyAmount :value="item.cost_usd" /></TableCell>
+                <TableCell class="text-right" :title="exactUsd(item.deducted_usd)"><MoneyAmount :value="item.deducted_usd" /></TableCell>
               </TableRow>
             </TableBody>
           </Table>
@@ -137,7 +150,7 @@ onMounted(() => load())
         {{ t('确认后按到期顺序扣减当前配额和额度卡。未关联用户或配额不限时只补记费用。配额不足时整批取消。', 'Debits current quota and credits by expiry. Unlimited accounts and unassigned requests are cost-only. Insufficient quota cancels the batch.') }}
       </p>
       <DialogFooter class="items-center">
-        <span v-if="selected.size" class="mr-auto text-sm tabular-nums">{{ t(`已选 ${totals.records} 条 · 补计 ${totals.cost} · 扣减 ${totals.deducted}`, `${totals.records} requests · cost ${totals.cost} · debit ${totals.deducted}`) }}</span>
+        <span v-if="selected.size" class="mr-auto min-w-0 text-sm tabular-nums" :title="selectionText(exactUsd)">{{ selectionText(formatUsd) }}</span>
         <Button variant="outline" :disabled="saving" @click="emit('close')">{{ t('取消', 'Cancel') }}</Button>
         <Button :disabled="!selected.size || saving" @click="confirm"><Spinner v-if="saving" data-icon="inline-start" />{{ t('确认补计', 'Confirm settlement') }}</Button>
       </DialogFooter>

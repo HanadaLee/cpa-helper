@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { missingExchangeRate } from './helpers/exchange-rate'
 
 const adminRoutes = [
   ['/admin/usage', /用量分析|Usage Analytics/i],
@@ -420,6 +421,7 @@ test('request test uses the selected configured endpoint and usage analytics omi
 })
 
 test('all migrated routes render and core controls remain interactive', async ({ page }) => {
+  await page.route('**/api/exchange-rate', route => route.fulfill({ json: missingExchangeRate }))
   const consoleErrors: string[] = []
   page.on('console', (message) => {
     if (message.type() === 'error' && !message.text().startsWith('Failed to load resource:')) {
@@ -908,7 +910,7 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.getByRole('columnheader', { name: /^(接口|Endpoint)$/ })).toHaveCount(0)
   await expect(page.getByRole('columnheader', { name: /^(费用|Cost)$/ })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: /^(服务商|Provider)$/ })).toHaveCount(0)
-  await expect(page.getByRole('cell', { name: '$0.012', exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: '$0.0120', exact: true })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: /^(KEY 描述|Key description)$/ })).toHaveCount(0)
   await expect(page.locator('.records-table')).toHaveCSS('border-top-left-radius', /[1-9]/)
   await expectTableInsidePanel(page, '.records-table', '.records-table-panel')
@@ -936,8 +938,8 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.getByRole('columnheader', { name: /^(用户昵称|User nickname)$/ })).toHaveCount(0)
   await expect(page.getByRole('columnheader', { name: /^(费用|Cost)$/ })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: /^(服务商|Provider)$/ })).toHaveCount(0)
-  await expect(page.getByRole('cell', { name: '$0.012', exact: true })).toBeVisible()
-  await page.getByRole('cell', { name: '$0.012', exact: true }).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('cell', { name: '$0.0120', exact: true })).toBeVisible()
+  await page.getByRole('cell', { name: '$0.0120', exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: 'test-results/account-records-cost.png', fullPage: true })
 
   usageRecordFixture.estimated_cost_usd = 0
@@ -945,7 +947,7 @@ test('all migrated routes render and core controls remain interactive', async ({
     usageRecordFixture.unpriced = unpriced
     for (const path of ['/admin/records', '/account/records']) {
       await page.goto(path)
-      await expect(page.getByRole('cell', { name: unpriced ? /^(未定价|Unpriced)$/ : '$0.00', exact: true })).toBeVisible()
+      await expect(page.getByRole('cell', { name: unpriced ? /^(未定价|Unpriced)$/ : '$0.0000', exact: true })).toBeVisible()
     }
   }
 
@@ -1043,6 +1045,7 @@ test('all migrated routes render and core controls remain interactive', async ({
 })
 
 test('available models shows the regular, peak, long-context and FAST rate tiers', async ({ page }) => {
+  await page.route('**/api/exchange-rate', route => route.fulfill({ json: missingExchangeRate }))
   await setupOrLogin(page)
   await page.route('**/api/account/models', async (route) => {
     await route.fulfill({
@@ -1107,7 +1110,9 @@ test('available models shows the regular, peak, long-context and FAST rate tiers
   await expect(tiers.locator('.rate-tier-line')).toHaveCount(8)
   await expect(tiers).toContainText('FAST')
   await expect(tiers).not.toContainText('×1.8')
-  await expect(page.getByRole('row').filter({ hasText: 'gpt-5.6-terra' }).getByRole('cell').nth(5).locator('.rate-tier-line')).toHaveText(['2', '3.6', '3', '5.4', '4', '7.2', '6', '10.8'])
+  await expect(page.getByRole('row').filter({ hasText: 'gpt-5.6-terra' }).getByRole('cell').nth(5).locator('.rate-tier-line')).toHaveText([
+    '$2.0000', '$3.6000', '$3.0000', '$5.4000', '$4.0000', '$7.2000', '$6.0000', '$10.8000',
+  ])
   await expect(page.locator('.models-page .metric-card')).toHaveCount(0)
   await expect(page.getByRole('columnheader', { name: /所有者|Owner|来源 Key|Source Key/ })).toHaveCount(0)
   await page.setViewportSize({ width: 1024, height: 1000 })

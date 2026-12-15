@@ -50,7 +50,7 @@ import {
 } from '@/features/settings/api/settingsApi'
 import { useI18n } from '@/shared/i18n'
 import type { CollectorStatus, ModelRequestExtraEndpoint, SettingsUpdatePayload, SSODefaultLogin } from '@/shared/types/api'
-import { formatDateTime, formatInteger } from '@/shared/utils/format'
+import { formatApproxCny, formatDateTime, formatInteger } from '@/shared/utils/format'
 
 const message = toast
 const { errorText, serverText, t } = useI18n()
@@ -101,6 +101,13 @@ const settingsForm = reactive({
   new_user_quota_weekly_usd: 0,
 })
 
+const dailyQuotaEmpty = ref(false)
+const weeklyQuotaEmpty = ref(false)
+const dailyQuotaCny = computed(() => settingsForm.new_user_quota_unlimited || dailyQuotaEmpty.value
+  ? '' : formatApproxCny(settingsForm.new_user_quota_daily_usd))
+const weeklyQuotaCny = computed(() => settingsForm.new_user_quota_unlimited || weeklyQuotaEmpty.value
+  ? '' : formatApproxCny(settingsForm.new_user_quota_weekly_usd))
+
 const ssoDefaultLogin = computed({
   get: () => settingsForm.sso_default_login || 'none',
   set: (value: string) => { settingsForm.sso_default_login = value === 'cas' || value === 'oidc' ? value : '' },
@@ -144,6 +151,8 @@ function updateNumericSetting(
     | 'new_user_quota_daily_usd' | 'new_user_quota_weekly_usd',
   value: string | number,
 ) {
+  if (key === 'new_user_quota_daily_usd') dailyQuotaEmpty.value = value === ''
+  if (key === 'new_user_quota_weekly_usd') weeklyQuotaEmpty.value = value === ''
   const nextValue = Number(value)
   if (Number.isFinite(nextValue)) {
     settingsForm[key] = nextValue
@@ -205,6 +214,8 @@ async function refresh(reloadPanels = false) {
     settingsForm.new_user_quota_unlimited = settings.new_user_quota_unlimited
     settingsForm.new_user_quota_daily_usd = settings.new_user_quota_daily_usd
     settingsForm.new_user_quota_weekly_usd = settings.new_user_quota_weekly_usd
+    dailyQuotaEmpty.value = false
+    weeklyQuotaEmpty.value = false
     collectorStatus.value = status
   } catch (error) {
     message.error(errorText(error, '加载设置失败', 'Failed to load settings'))
@@ -763,11 +774,23 @@ onMounted(() => refresh(false))
                 <FieldGroup class="form-grid">
                   <Field :data-disabled="settingsForm.new_user_quota_unlimited || undefined">
                     <FieldLabel for="new-user-daily-quota">{{ t('日配额', 'Daily quota') }}</FieldLabel>
-                    <Input id="new-user-daily-quota" type="number" :model-value="settingsForm.new_user_quota_daily_usd" :min="0" step="0.01" :disabled="settingsForm.new_user_quota_unlimited" @update:model-value="updateNumericSetting('new_user_quota_daily_usd', $event)" />
+                    <Input
+                      id="new-user-daily-quota" type="number" :min="0" step="0.01" :disabled="settingsForm.new_user_quota_unlimited"
+                      :model-value="dailyQuotaEmpty ? '' : settingsForm.new_user_quota_daily_usd"
+                      :aria-describedby="dailyQuotaCny ? 'new-user-daily-quota-cny' : undefined"
+                      @update:model-value="updateNumericSetting('new_user_quota_daily_usd', $event)"
+                    />
+                    <FieldDescription v-if="dailyQuotaCny" id="new-user-daily-quota-cny" class="text-xs tabular-nums wrap-anywhere">{{ dailyQuotaCny }}</FieldDescription>
                   </Field>
                   <Field :data-disabled="settingsForm.new_user_quota_unlimited || undefined">
                     <FieldLabel for="new-user-weekly-quota">{{ t('周配额', 'Weekly quota') }}</FieldLabel>
-                    <Input id="new-user-weekly-quota" type="number" :model-value="settingsForm.new_user_quota_weekly_usd" :min="0" step="0.01" :disabled="settingsForm.new_user_quota_unlimited" @update:model-value="updateNumericSetting('new_user_quota_weekly_usd', $event)" />
+                    <Input
+                      id="new-user-weekly-quota" type="number" :min="0" step="0.01" :disabled="settingsForm.new_user_quota_unlimited"
+                      :model-value="weeklyQuotaEmpty ? '' : settingsForm.new_user_quota_weekly_usd"
+                      :aria-describedby="weeklyQuotaCny ? 'new-user-weekly-quota-cny' : undefined"
+                      @update:model-value="updateNumericSetting('new_user_quota_weekly_usd', $event)"
+                    />
+                    <FieldDescription v-if="weeklyQuotaCny" id="new-user-weekly-quota-cny" class="text-xs tabular-nums wrap-anywhere">{{ weeklyQuotaCny }}</FieldDescription>
                   </Field>
                 </FieldGroup>
               </FieldSet>

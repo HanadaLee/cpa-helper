@@ -50,6 +50,8 @@ func TestUsageBillingExportMatchesDashboard(t *testing.T) {
 	insert("user-00", 15, 12.34567891, false, false)
 	insert("user-00", 20, 0, true, true)
 	insert("former-user", 25, 0.00000013, false, false)
+	insert("user-02", 26, 0.00004, false, false) // Only the USD amount rounds to zero.
+	insert("user-03", 27, 0.00005, false, false) // Rounds up at the four-decimal boundary.
 	insert("", 30, 1, false, false)
 	insert("user-00", 180, 999, false, false)
 	if _, err := a.rollupUsageBatch(context.Background(), usageRollupBatchSize); err != nil {
@@ -57,12 +59,22 @@ func TestUsageBillingExportMatchesDashboard(t *testing.T) {
 	}
 	insert("user-01", 75, 2.5, false, false) // Unaggregated tail.
 
-	for _, tc := range []struct{ name, language, extra string }{
-		{"all", "zh", ""},
-		{"filtered", "en", fmt.Sprintf("&user_id=%d&provider=openai&model=test-model&endpoint=%%2Fv1%%2Fresponses&failed=false", selected)},
-		{"zero-cost", "zh", "&failed=true"},
+	quote := &exchangeRate{
+		USDCNY:      7.12345678,
+		PublishedAt: time.Date(2026, 12, 15, 1, 0, 0, 0, time.UTC),
+		FetchedAt:   time.Date(2026, 12, 15, 2, 59, 0, 0, time.UTC),
+	}
+	for _, tc := range []struct {
+		name, language, extra string
+		rate                  *exchangeRate
+	}{
+		{"all", "zh", "", quote},
+		{"filtered", "en", fmt.Sprintf("&user_id=%d&provider=openai&model=test-model&endpoint=%%2Fv1%%2Fresponses&failed=false", selected), quote},
+		{"zero-cost", "zh", "&failed=true", quote},
+		{"no-rate", "zh", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			a.exchangeRate.Store(tc.rate)
 			query := "?scope=admin&start=" + url.QueryEscape(usageAPITime(start)) + "&end=" + url.QueryEscape(usageAPITime(end)) + tc.extra
 			var bill usageBillingResponse
 			requestJSONForPricingTest(t, handler, http.MethodGet, "/api/usage/billing"+query, nil, admin, &bill)
@@ -98,12 +110,62 @@ func TestUsageBillingExportMatchesDashboard(t *testing.T) {
 			}
 			assertNumber := func(cell string, want float64) {
 				t.Helper()
+				// Excelize writes numbers with either the default cell type or explicit n.
+				kind, err := book.GetCellType(sheet, cell)
+				if err != nil || (kind != excelize.CellTypeUnset && kind != excelize.CellTypeNumber) {
+					t.Fatalf("%s is not a numeric cell: type=%v err=%v", cell, kind, err)
+				}
 				got, err := strconv.ParseFloat(get(cell), 64)
 				if err != nil || got != want {
 					t.Fatalf("%s numeric value=%v err=%v want=%v", cell, got, err, want)
 				}
 			}
-			assertNumber("B5", bill.Summary.CostUSD)
+			assertAmount := func(cell string, want float64) {
+				t.Helper()
+				assertNumber(cell, want)
+				// Excelize does not evaluate conditional number formats. Check
+				// the actual format saved in the XLSX, including the zero case.
+				styleID, err := book.GetCellStyle(sheet, cell)
+				if err != nil {
+					t.Fatal(err)
+				}
+				style, err := book.GetStyle(styleID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				const format = `[>=0.00005]#,##0.0000;[>0]"<0.0001";#,##0.0000`
+				if style.CustomNumFmt == nil {
+					t.Fatalf("%s: missing amount format", cell)
+				}
+				if *style.CustomNumFmt != format {
+					t.Fatalf("%s: format=%q want=%q", cell, *style.CustomNumFmt, format)
+				}
+			}
+			assertCNY := func(cell string, usd float64) {
+				t.Helper()
+				if tc.rate != nil {
+					assertAmount(cell, usd*tc.rate.USDCNY)
+				} else if got := get(cell); got != "" {
+					t.Fatalf("unavailable rate: %s=%q want blank", cell, got)
+				}
+			}
+			source := "中国银行 · 美元中行折算价（人民币元/100 美元）"
+			if tc.language == "en" {
+				source = "Bank of China · BOC conversion rate (CNY per 100 USD)"
+			}
+			if get("A7") != source || !strings.Contains(get("I8"), "CNY") {
+				t.Fatalf("incorrect rate source or currency: %s, %s", get("A7"), get("I8"))
+			}
+			if tc.rate != nil {
+				assertAmount("C7", 100*tc.rate.USDCNY)
+				if get("E7") != "2026-12-15 09:00:00" || get("H7") != "2026-12-15 10:59:00" {
+					t.Fatalf("wrong quote times: published=%s fetched=%s", get("E7"), get("H7"))
+				}
+			} else if get("C7") != "" || get("E7") != "" || get("H7") != "" {
+				t.Fatal("missing quote must not produce a rate or timestamps")
+			}
+			assertAmount("B5", bill.Summary.CostUSD)
+			assertCNY("B6", bill.Summary.CostUSD)
 			assertNumber("D5", float64(bill.Summary.Records))
 			assertNumber("F5", float64(bill.Summary.TotalTokens))
 			assertNumber("H5", float64(len(bill.Items)))
@@ -118,6 +180,8 @@ func TestUsageBillingExportMatchesDashboard(t *testing.T) {
 			}
 			for i, item := range bill.Items {
 				row := i + 9
+				assertAmount(fmt.Sprintf("F%d", row), item.CostUSD)
+				assertCNY(fmt.Sprintf("I%d", row), item.CostUSD)
 				if get(fmt.Sprintf("B%d", row)) != item.Username {
 					t.Fatalf("row %d has wrong username", row)
 				}
@@ -135,13 +199,14 @@ func TestUsageBillingExportMatchesDashboard(t *testing.T) {
 				}
 				for column, value := range map[string]float64{
 					"C": float64(item.Records), "D": float64(item.FailedRecords), "E": float64(item.TotalTokens),
-					"F": item.CostUSD, "G": share, "H": float64(item.UnpricedRecords),
+					"G": share, "H": float64(item.UnpricedRecords),
 				} {
 					assertNumber(fmt.Sprintf("%s%d", column, row), value)
 				}
 			}
 			last := len(bill.Items) + 9
-			assertNumber(fmt.Sprintf("F%d", last), bill.Summary.CostUSD)
+			assertCNY(fmt.Sprintf("I%d", last), bill.Summary.CostUSD)
+			assertAmount(fmt.Sprintf("F%d", last), bill.Summary.CostUSD)
 			assertNumber(fmt.Sprintf("C%d", last), float64(bill.Summary.Records))
 			assertNumber(fmt.Sprintf("H%d", last), float64(bill.Summary.UnpricedRecords))
 			rows, err := book.GetRows(sheet)
@@ -155,7 +220,7 @@ func TestUsageBillingExportMatchesDashboard(t *testing.T) {
 func TestBillingWorkbookEmpty(t *testing.T) {
 	for _, english := range []bool{false, true} {
 		bill := usageBillingResponse{Start: "2026-10-16T00:00:00+08:00", End: "2026-10-17T00:00:00+08:00"}
-		buffer, err := billingWorkbook(bill, UsageFilters{}, english, time.Date(2026, 10, 17, 1, 2, 3, 0, time.UTC))
+		buffer, err := billingWorkbook(bill, UsageFilters{}, english, time.Date(2026, 10, 17, 1, 2, 3, 0, time.UTC), exchangeRate{})
 		if err != nil {
 			t.Fatal(err)
 		}

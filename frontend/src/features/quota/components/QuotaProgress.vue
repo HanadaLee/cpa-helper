@@ -25,14 +25,14 @@ const color = computed(() => props.inactive ? 'var(--muted-foreground)' :
 
 <template>
   <div class="quota-progress flex min-w-0 flex-col gap-1.5" :style="{ '--quota-progress-color': color }">
-    <div :class="cn('flex items-center justify-between gap-y-1', compact ? 'gap-x-2 text-xs' : 'flex-wrap gap-x-3 text-sm')">
+    <div :class="cn('flex flex-wrap items-center justify-between gap-y-1', compact ? 'gap-x-2 text-xs' : 'gap-x-3 text-sm')">
       <span class="shrink-0">{{ label }}</span>
-      <span v-if="compact" class="min-w-0 truncate tabular-nums text-muted-foreground" :title="`${t('剩余', 'Remaining')} ${amount}`">{{ amount }}</span>
+      <span v-if="compact" class="min-w-0 whitespace-normal text-muted-foreground tabular-nums wrap-anywhere" :title="`${t('剩余', 'Remaining')} ${amount}`">{{ amount }}</span>
       <span v-else class="tabular-nums">{{ unlimited ? t('无限制', 'Unlimited') : `${Math.round(percent)}%` }}</span>
     </div>
     <Progress :model-value="percent" :aria-label="label" :aria-valuetext="`${t('剩余', 'Remaining')} ${amount}`" />
     <div v-if="!compact" class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      <span class="tabular-nums">{{ t('剩余', 'Remaining') }} {{ amount }}</span>
+      <span class="whitespace-normal tabular-nums wrap-anywhere">{{ t('剩余', 'Remaining') }} {{ amount }}</span>
       <slot />
     </div>
   </div>

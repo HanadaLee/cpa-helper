@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cpa-helper/backend/internal/app/web"
@@ -68,6 +69,9 @@ type App struct {
 	usageMaintenance          *UsageMaintenanceRunner
 	pricingCalendarSyncCancel context.CancelFunc
 	pricingCalendarSyncDone   chan struct{}
+	exchangeRate              atomic.Pointer[exchangeRate]
+	exchangeRateCancel        context.CancelFunc
+	exchangeRateDone          chan struct{}
 	keeperWindowRollupCancel  context.CancelFunc
 	keeperWindowRollupDone    chan struct{}
 	keeperResetCache          keeperResetCreditCache
@@ -170,10 +174,14 @@ func NewWithOptions(ctx context.Context, options NewOptions) (*App, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := app.loadExchangeRate(ctx); err != nil {
+		log.Printf("load exchange rate: %v", err)
+	}
 	if options.StartBackground {
 		app.startBackground(ctx)
 		if options.RequireReady {
 			app.startPricingCalendarSync()
+			app.startExchangeRateSync(ctx, fetchBOCExchangeRate)
 		}
 	}
 	return app, nil
@@ -193,6 +201,10 @@ func (a *App) startBackground(ctx context.Context) {
 }
 
 func (a *App) Close() {
+	if a.exchangeRateCancel != nil {
+		a.exchangeRateCancel()
+		<-a.exchangeRateDone
+	}
 	if a.keeperWindowRollupCancel != nil {
 		a.keeperWindowRollupCancel()
 		<-a.keeperWindowRollupDone
@@ -320,6 +332,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/settings/cpa-config", a.wrap(a.handleCPAConfig))
 	mux.HandleFunc("/api/collector/status", a.wrap(a.handleCollectorStatus))
 	mux.HandleFunc("/api/usage/", a.wrap(a.handleUsage))
+	mux.HandleFunc("/api/exchange-rate", a.wrap(a.handleExchangeRate))
 	mux.HandleFunc("/api/model-prices", a.wrap(a.handleModelPrices))
 	mux.HandleFunc("/api/model-prices/", a.wrap(a.handleModelPriceByPath))
 	mux.HandleFunc("/api/users", a.wrap(a.handleUsers))

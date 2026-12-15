@@ -90,7 +90,9 @@ import type {
   ModelPriceCatalogResponse,
   PricingHolidayCalendar,
 } from '@/shared/types/api'
-import { formatDateTime, formatInteger } from '@/shared/utils/format'
+import { exchangeRate } from '@/shared/composables/useExchangeRate'
+import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
+import { formatDateTime, formatInteger, formatModelPrice } from '@/shared/utils/format'
 import { billingUnitForModel, type RatePrefix } from '@/features/pricing/rates'
 import { useI18n } from '@/shared/i18n'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
@@ -502,10 +504,6 @@ function confirmDelete(row: ModelPrice) {
   })
 }
 
-function formatPriceValue(value: number | null | undefined): string {
-  return typeof value === 'number' ? String(value) : '-'
-}
-
 function priceTiers(row: PriceDisplayRow): PriceTier[] {
   const price = row.price
   if (!price) return [{ key: 'base', label: '-', prefix: '', multiplier: 1 }]
@@ -532,7 +530,7 @@ function priceTiers(row: PriceDisplayRow): PriceTier[] {
 
 function multipliedPriceValue(value: number | null | undefined, multiplier: number): string {
   if (typeof value !== 'number') return '-'
-  return formatPriceValue(Number((value * multiplier).toPrecision(12)))
+  return formatModelPrice(value, multiplier)
 }
 
 function tierPriceValue(row: PriceDisplayRow, tier: PriceTier, field: 'input' | 'output' | 'cache_read' | 'cache_creation' | 'request'): string {
@@ -676,6 +674,7 @@ onMounted(() => {
 
     <section class="panel table-panel price-table-panel">
       <div class="price-table-top">
+        <ExchangeRateNote />
         <Alert v-if="catalogNotice" class="price-alert">
           <CircleAlert />
           <AlertDescription>{{ catalogNotice }}</AlertDescription>
@@ -726,17 +725,17 @@ onMounted(() => {
       </div>
 
       <div class="price-table">
-        <Table class="table-fixed">
+        <Table class="rate-tier-table" :class="{ 'dual-price-table': exchangeRate }">
           <TableHeader class="sticky top-0 bg-card">
             <TableRow>
               <TableHead class="price-model-column w-[190px]">{{ t('模型', 'Model') }}</TableHead>
               <TableHead class="price-secondary-column w-[70px]">{{ t('服务商', 'Provider') }}</TableHead>
               <TableHead class="w-[175px]">{{ t('费率档位', 'Rate tier') }}</TableHead>
-              <TableHead class="w-[65px] whitespace-normal text-right">{{ t('每次 ($)', 'Per call ($)') }}</TableHead>
-              <TableHead class="w-[75px] whitespace-normal text-right">{{ t('输入 ($/MTok)', 'Input ($/MTok)') }}</TableHead>
-              <TableHead class="w-[75px] whitespace-normal text-right">{{ t('输出 ($/MTok)', 'Output ($/MTok)') }}</TableHead>
-              <TableHead class="price-secondary-column w-[75px] whitespace-normal text-right">{{ t('缓存读 ($/MTok)', 'Cache read ($/MTok)') }}</TableHead>
-              <TableHead class="price-secondary-column w-[75px] whitespace-normal text-right">{{ t('缓存写 ($/MTok)', 'Cache write ($/MTok)') }}</TableHead>
+              <TableHead class="w-[88px] text-right whitespace-normal leading-tight">{{ t('每次', 'Per call') }}</TableHead>
+              <TableHead class="w-[88px] text-right whitespace-normal leading-tight">{{ t('输入 /MTok', 'Input /MTok') }}</TableHead>
+              <TableHead class="w-[88px] text-right whitespace-normal leading-tight">{{ t('输出 /MTok', 'Output /MTok') }}</TableHead>
+              <TableHead class="price-secondary-column w-[88px] text-right whitespace-normal leading-tight">{{ t('缓存读 /MTok', 'Cache read /MTok') }}</TableHead>
+              <TableHead class="price-secondary-column w-[88px] text-right whitespace-normal leading-tight">{{ t('缓存写 /MTok', 'Cache write /MTok') }}</TableHead>
               <TableHead class="w-[70px]">
                 <span class="sr-only">{{ t('操作', 'Actions') }}</span>
               </TableHead>
@@ -986,6 +985,7 @@ onMounted(() => {
     </Dialog>
   </section>
 </template>
+<style src="@/styles/rate-tiers.css"></style>
 <style scoped>
 .price-metrics {
   grid-template-columns: repeat(4, minmax(150px, 1fr));
@@ -993,20 +993,6 @@ onMounted(() => {
 
 .price-metric-card {
   min-width: 0;
-}
-
-.rate-tier-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.rate-tier-line {
-  min-height: 1.5rem;
-  overflow: hidden;
-  line-height: 1.5rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @media (max-width: 1100px) {

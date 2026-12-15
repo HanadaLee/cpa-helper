@@ -41,7 +41,7 @@ import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 import QuotaProgress from './QuotaProgress.vue'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
-import { formatDateTime } from '@/shared/utils/format'
+import { formatApproxCny, formatDateTime } from '@/shared/utils/format'
 import type { QuotaCard, QuotaTargets, UserSummary } from '@/shared/types/api'
 import {
   editQuotaCard,
@@ -90,6 +90,7 @@ const editingId = ref<number | null>(null)
 const cardKind = ref<'credit' | 'reset'>('credit')
 const name = ref('')
 const amount = ref<string | number>(10)
+const amountCny = computed(() => amount.value === '' ? '' : formatApproxCny(Number(amount.value)))
 const count = ref<string | number>(1)
 const permanent = ref(true)
 const expires = ref('')
@@ -457,7 +458,7 @@ defineExpose({ refresh: load })
   </Card>
 
   <Dialog v-model:open="editorOpen">
-    <DialogContent class="sm:max-w-lg">
+    <DialogContent class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
       <form class="flex flex-col gap-5" @submit.prevent="save">
         <DialogHeader>
           <DialogTitle>
@@ -489,11 +490,13 @@ defineExpose({ refresh: load })
             <FieldLabel for="card-amount">{{ t('总额度 USD', 'Total credit USD') }}</FieldLabel><Input
               id="card-amount"
               v-model="amount"
+              :aria-describedby="amountCny ? 'card-amount-cny' : undefined"
               required
               type="number"
               min="0.00000001"
               step="0.00000001"
             />
+            <FieldDescription v-if="amountCny" id="card-amount-cny" class="text-xs tabular-nums wrap-anywhere">{{ amountCny }}</FieldDescription>
           </Field>
           <Field v-if="!editingId">
             <FieldLabel for="card-count">{{ t('每位用户发放数量', 'Cards per user') }}</FieldLabel><Input

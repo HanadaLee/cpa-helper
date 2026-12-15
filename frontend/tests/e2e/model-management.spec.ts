@@ -1,14 +1,16 @@
 import { expect, test } from '@playwright/test'
+import { exchangeRate, missingExchangeRate } from './helpers/exchange-rate'
 
 test('model management defaults to CPA, compares tiers and opens a read-only settlement preview', async ({ page }) => {
   const price = { id: 1, provider: 'openai', model: 'test-chat', input_usd_per_million: 8, output_usd_per_million: 40,
-    cache_read_usd_per_million: 0.4, cache_creation_usd_per_million: 10, fast_enabled: true, fast_multiplier: 2,
+    cache_read_usd_per_million: 0.00004, cache_creation_usd_per_million: 10, fast_enabled: true, fast_multiplier: 2,
     ultrafast_enabled: true, ultrafast_multiplier: 6, auto_synced: true, source: 'models.dev' }
   const writes: unknown[] = []
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const req = route.request()
     const { pathname, searchParams } = new URL(req.url())
+    if (pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (req.method() === 'POST' || req.method() === 'PUT') writes.push(req.postDataJSON())
     if (pathname === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', is_admin: true,
       email: '', avatar: '', created_at: '2026-12-01', cas_bound: false, can_change_password: true,
@@ -28,6 +30,10 @@ test('model management defaults to CPA, compares tiers and opens a read-only set
   const status = page.getByRole('combobox', { name: '状态', exact: true })
   await expect(status).toContainText('CPA 可用模型')
   await expect(page.getByText('pending', { exact: true })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'pending' })).not.toContainText('¥')
+  const priced = page.getByRole('row').filter({ hasText: 'test-chat' })
+  await expect(priced).toContainText('$8.0000 ¥58.0000')
+  await expect(priced.getByText('<$0.0001 ¥0.0003', { exact: true })).toBeVisible()
   await expect(page.getByText('only-local', { exact: true })).toHaveCount(0)
   await status.click()
   await page.getByRole('option', { name: '清除筛选' }).click()
@@ -61,7 +67,13 @@ test('model management defaults to CPA, compares tiers and opens a read-only set
   const review = page.getByRole('dialog', { name: '补计费用' })
   await expect(review.getByRole('button', { name: '确认补计' })).toBeDisabled()
   await review.getByRole('checkbox', { name: 'alice / test-chat' }).check()
-  await expect(review).toContainText('扣减 $1.12345678')
+  await expect(review).toContainText('扣减 $1.1235 ¥8.1451')
   await review.getByRole('button', { name: '取消' }).click()
   expect(writes).toEqual([])
+
+  await page.route('**/api/exchange-rate', route => route.fulfill({ json: missingExchangeRate }))
+  await page.reload()
+  await expect(priced.getByText('$8.0000', { exact: true })).toBeVisible()
+  await expect(priced.getByText('<$0.0001', { exact: true })).toBeVisible()
+  await expect(priced).not.toContainText('¥')
 })

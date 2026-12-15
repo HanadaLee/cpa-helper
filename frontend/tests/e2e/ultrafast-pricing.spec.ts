@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { exchangeRate } from './helpers/exchange-rate'
 
 test('ULTRAFAST uses independent controls and appears in administrator and member rate tiers', async ({ page }) => {
   let price = { id: 1, provider: 'openai', model: 'gpt-ultra-test',
@@ -19,6 +20,7 @@ test('ULTRAFAST uses independent controls and appears in administrator and membe
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', is_admin: true,
       email: '', avatar: '', created_at: '2026-12-01', cas_bound: false, can_view_account_status: true,
       can_view_usage_history: true, can_change_password: true, must_change_password: false } })
@@ -40,6 +42,9 @@ test('ULTRAFAST uses independent controls and appears in administrator and membe
   const row = page.getByRole('row').filter({ hasText: price.model })
   await expect(row.locator('.rate-tier-stack').first().locator('.rate-tier-line')).toHaveCount(12)
   await expect(row).toContainText('ULTRAFAST')
+  const input = row.locator('.rate-tier-stack').nth(2).locator('.rate-tier-line')
+  await expect(input.nth(0)).toHaveText('$2.0000 ¥14.5000')
+  await expect(input.nth(2)).toHaveText('$12.0000 ¥87.0000')
   await expect(row).not.toContainText('×6')
   await page.getByRole('button', { name: `打开 ${price.model} 的操作菜单`, exact: true }).click()
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
@@ -52,7 +57,7 @@ test('ULTRAFAST uses independent controls and appears in administrator and membe
   await page.screenshot({ path: 'test-results/ultrafast-price-editor.png', fullPage: true, animations: 'disabled' })
   await editor.getByRole('button', { name: '保存', exact: true }).click()
   await expect(editor).toBeHidden()
-  expect(writes[0]).toMatchObject({ ultrafast_enabled: true, ultrafast_multiplier: 7, fast_enabled: false,
+  expect(writes[0]).toMatchObject({ input_usd_per_million: 2, ultrafast_enabled: true, ultrafast_multiplier: 7, fast_enabled: false,
     fast_multiplier: 1, long_context_ultrafast_unsupported: true })
   await expect(row.locator('.rate-tier-stack').first().locator('.rate-tier-line')).toHaveCount(6)
   await page.goto('/account/models')
@@ -60,5 +65,6 @@ test('ULTRAFAST uses independent controls and appears in administrator and membe
   await expect(member.locator('.rate-tier-stack').first().locator('.rate-tier-line')).toHaveCount(6)
   await expect(member).toContainText('常规 · 空闲 · ULTRAFAST')
   await expect(member).toContainText('长上下文 · 空闲 · 无 ULTRAFAST')
+  await expect(member.locator('.rate-tier-stack').nth(2).locator('.rate-tier-line').nth(1)).toHaveText('$14.0000 ¥101.5000')
   await page.screenshot({ path: 'test-results/ultrafast-model-tiers.png', fullPage: true, animations: 'disabled' })
 })

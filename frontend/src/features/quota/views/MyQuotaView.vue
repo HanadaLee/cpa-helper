@@ -16,8 +16,10 @@ import {
   TableEmpty,
 } from '@/components/ui/table'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
+import ExchangeRateNote from '@/shared/ui/ExchangeRateNote.vue'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import { useI18n } from '@/shared/i18n'
-import { formatDateTime, formatUsd } from '@/shared/utils/format'
+import { formatDateTime } from '@/shared/utils/format'
 import type { QuotaReset, UserQuotaStatus } from '@/shared/types/api'
 import { getCurrentUserQuota } from '@/features/users/api/usersApi'
 import { listQuotaResets } from '../api/quotaApi'
@@ -84,6 +86,7 @@ onMounted(load)
         <RefreshCw data-icon="inline-start" />{{ t('刷新', 'Refresh') }}
       </Button>
     </div>
+    <ExchangeRateNote />
     <Alert v-if="quota?.paused" variant="destructive">
       <AlertDescription>
         {{
@@ -104,11 +107,8 @@ onMounted(load)
       <Card v-for="metric in metrics" :key="metric.label">
         <CardHeader>
           <CardDescription>{{ metric.label }}</CardDescription><CardTitle v-if="quota">
-            {{
-              quota.unlimited && !metric.card
-                ? t('无限制', 'Unlimited')
-                : formatUsd(metric.value ?? 0)
-            }}
+            <template v-if="quota.unlimited && !metric.card">{{ t('无限制', 'Unlimited') }}</template>
+            <MoneyAmount v-else :value="metric.value ?? 0" card />
           </CardTitle><Skeleton v-else class="h-7 w-28" />
         </CardHeader>
         <CardContent class="flex flex-col gap-2 text-sm text-muted-foreground">
@@ -151,8 +151,8 @@ onMounted(load)
                   <TableCell>
                     {{ reset.card_id ? t(`重置卡 #${reset.card_id}`, `Reset card #${reset.card_id}`) : t('管理员重置', 'Administrator reset') }}
                   </TableCell>
-                  <TableCell>{{ formatUsd(reset.daily_used_usd) }}</TableCell>
-                  <TableCell>{{ formatUsd(reset.weekly_used_usd) }}</TableCell>
+                  <TableCell><MoneyAmount :value="reset.daily_used_usd" /></TableCell>
+                  <TableCell><MoneyAmount :value="reset.weekly_used_usd" /></TableCell>
                 </TableRow>
               </TableBody>
             </Table>

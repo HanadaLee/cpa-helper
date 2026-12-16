@@ -21,11 +21,12 @@ const generatedAPIKeyLength = 52
 const generatedAPIKeyAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 type userPayload struct {
-	Username string  `json:"username"`
-	Password *string `json:"password"`
-	IsAdmin  bool    `json:"is_admin"`
-	Nickname string  `json:"nickname"`
-	GroupIDs *[]int  `json:"group_ids"`
+	Username       string  `json:"username"`
+	Password       *string `json:"password"`
+	IsAdmin        bool    `json:"is_admin"`
+	Nickname       string  `json:"nickname"`
+	TagIDs         *[]int  `json:"tag_ids"`
+	LegacyGroupIDs *[]int  `json:"group_ids"`
 }
 
 type userAPIKeyBindPayload struct {
@@ -136,7 +137,7 @@ type UserSummaryResponse struct {
 	Providers             []string                `json:"providers"`
 	Models                []string                `json:"models"`
 	Quota                 UserQuotaStatusResponse `json:"quota"`
-	Groups                []resourceGroupRef      `json:"groups"`
+	Tags                  []resourceGroupRef      `json:"tags"`
 }
 
 func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) error {
@@ -367,7 +368,7 @@ func (a *App) listUsers(ctx context.Context) ([]UserSummaryResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	groups, err := a.listUserResourceGroups(ctx)
+	tags, err := a.listAccessUserTags(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -383,13 +384,16 @@ func (a *App) listUsers(ctx context.Context) ([]UserSummaryResponse, error) {
 		if err != nil {
 			return nil, err
 		}
-		responses = append(responses, userSummaryResponse(user, keysByUser[user.ID], usage[user.Username], quota, groups[user.ID]))
+		responses = append(responses, userSummaryResponse(user, keysByUser[user.ID], usage[user.Username], quota, tags[user.ID]))
 	}
 	sort.Slice(responses, func(i, j int) bool { return responses[i].ID < responses[j].ID })
 	return responses, nil
 }
 
 func (a *App) createUser(ctx context.Context, payload userPayload) (UserSummaryResponse, error) {
+	if payload.LegacyGroupIDs != nil && len(*payload.LegacyGroupIDs) > 0 {
+		return UserSummaryResponse{}, validationError("分组接口已停用，请刷新页面后使用用户标签")
+	}
 	if err := a.ensureUsersInitialized(ctx); err != nil {
 		return UserSummaryResponse{}, err
 	}
@@ -404,8 +408,8 @@ func (a *App) createUser(ctx context.Context, payload userPayload) (UserSummaryR
 	if err := a.ensureUsernameAvailable(ctx, username, nil); err != nil {
 		return UserSummaryResponse{}, err
 	}
-	if payload.GroupIDs != nil {
-		if _, err := a.validateResourceGroupIDs(ctx, *payload.GroupIDs); err != nil {
+	if payload.TagIDs != nil {
+		if _, err := a.validateExistingAccessIDs(ctx, "user_tags", *payload.TagIDs); err != nil {
 			return UserSummaryResponse{}, err
 		}
 	}
@@ -440,20 +444,23 @@ func (a *App) createUser(ctx context.Context, payload userPayload) (UserSummaryR
 	if err != nil {
 		return UserSummaryResponse{}, err
 	}
-	if payload.GroupIDs != nil && len(*payload.GroupIDs) > 0 {
-		if err := a.replaceUserResourceGroups(ctx, int(id), *payload.GroupIDs); err != nil {
+	if payload.TagIDs != nil && len(*payload.TagIDs) > 0 {
+		if err := a.replaceUserTags(ctx, int(id), *payload.TagIDs); err != nil {
 			return UserSummaryResponse{}, err
 		}
 		a.notifyResourceGroupsChanged(ctx)
 	}
-	groups, err := a.listUserResourceGroups(ctx)
+	tags, err := a.listAccessUserTags(ctx)
 	if err != nil {
 		return UserSummaryResponse{}, err
 	}
-	return userSummaryResponse(user, nil, emptyUserUsageSummary(), quotaStatusFromUser(user), groups[user.ID]), nil
+	return userSummaryResponse(user, nil, emptyUserUsageSummary(), quotaStatusFromUser(user), tags[user.ID]), nil
 }
 
 func (a *App) updateUser(ctx context.Context, id int, payload userPayload) (UserSummaryResponse, error) {
+	if payload.LegacyGroupIDs != nil && len(*payload.LegacyGroupIDs) > 0 {
+		return UserSummaryResponse{}, validationError("分组接口已停用，请刷新页面后使用用户标签")
+	}
 	user, err := a.getUser(ctx, id)
 	if err != nil {
 		return UserSummaryResponse{}, err
@@ -473,8 +480,8 @@ func (a *App) updateUser(ctx context.Context, id int, payload userPayload) (User
 	if nickname == "" {
 		return UserSummaryResponse{}, validationError("昵称不能为空")
 	}
-	if payload.GroupIDs != nil {
-		if _, err := a.validateResourceGroupIDs(ctx, *payload.GroupIDs); err != nil {
+	if payload.TagIDs != nil {
+		if _, err := a.validateExistingAccessIDs(ctx, "user_tags", *payload.TagIDs); err != nil {
 			return UserSummaryResponse{}, err
 		}
 	}
@@ -493,8 +500,8 @@ func (a *App) updateUser(ctx context.Context, id int, payload userPayload) (User
 			return UserSummaryResponse{}, err
 		}
 	}
-	if payload.GroupIDs != nil {
-		if err := a.replaceUserResourceGroups(ctx, id, *payload.GroupIDs); err != nil {
+	if payload.TagIDs != nil {
+		if err := a.replaceUserTags(ctx, id, *payload.TagIDs); err != nil {
 			return UserSummaryResponse{}, err
 		}
 		a.notifyResourceGroupsChanged(ctx)
@@ -532,6 +539,7 @@ func (a *App) disableUser(ctx context.Context, id int) error {
 	_, err = a.db.ExecContext(ctx, `UPDATE users SET disabled_at = ?, updated_at = ? WHERE id = ?`, dbTime(time.Now()), dbTime(time.Now()), id)
 	if err == nil {
 		a.invalidateUsageUsers()
+		a.notifyResourceGroupsChanged(ctx)
 	}
 	return err
 }
@@ -579,6 +587,7 @@ func (a *App) enableUser(ctx context.Context, id int) error {
 	_, err = a.db.ExecContext(ctx, `UPDATE users SET disabled_at = NULL, quota_paused_at = NULL, quota_pause_reason = NULL, quota_sync_error = NULL, updated_at = ? WHERE id = ?`, dbTime(time.Now()), id)
 	if err == nil {
 		a.invalidateUsageUsers()
+		a.notifyResourceGroupsChanged(ctx)
 	}
 	return err
 }
@@ -1200,6 +1209,6 @@ func userSummaryResponse(user UserRecord, keys []UserApiKeySummary, usage userUs
 		Providers:             usage.Providers,
 		Models:                usage.Models,
 		Quota:                 quota,
-		Groups:                groups,
+		Tags:                  groups,
 	}
 }

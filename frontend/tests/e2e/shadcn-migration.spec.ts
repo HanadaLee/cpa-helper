@@ -5,7 +5,8 @@ const adminRoutes = [
   ['/admin/usage', /用量分析|Usage Analytics/i],
   ['/admin/records', /请求明细|Request Records/i],
   ['/admin/users', /用户管理|Users/i],
-  ['/admin/groups', /分组管理|Resource Groups/i],
+  ['/admin/tags', /标签管理|Tag Management/i],
+  ['/admin/access-policies', /授权策略|Authorization Policies/i],
   ['/admin/models', /模型管理|Model Management/i],
   ['/admin/upstreams', /上游管理|Upstreams/i],
   ['/admin/credential-mgmt', /凭证管理|Credential Management/i],
@@ -431,7 +432,7 @@ test('all migrated routes render and core controls remain interactive', async ({
   page.on('pageerror', (error) => consoleErrors.push(error.message))
 
   await setupOrLogin(page)
-  await expect(page.getByText(/管理中心|Admin Center/, { exact: true })).toBeVisible()
+  await expect(page.getByText(/访问控制|Access Control/, { exact: true })).toBeVisible()
 
   for (const [route, title] of adminRoutes) {
     await page.goto(route)
@@ -682,6 +683,7 @@ test('all migrated routes render and core controls remain interactive', async ({
     })
   })
   await page.goto('/admin/credential-mgmt')
+  await expect(page.locator('.account-list-panel .toolbar-heading')).not.toContainText(/份凭证|credentials/i)
   const providerFilter = page.getByRole('combobox', { name: /提供商|Provider/ })
   await providerFilter.click()
   const providerPopup = page.locator('[data-slot="combobox-content"]')
@@ -689,7 +691,6 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.getByPlaceholder(/搜索提供商|Search providers/)).toHaveCount(0)
   await page.keyboard.press('Escape')
   const credentialTable = page.locator('.account-table')
-  await expect(credentialTable.getByText('Claude', { exact: true })).toBeVisible()
   const codexCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'menu-test.json' })
   await expect(codexCredentialRow.getByText('Codex', { exact: true })).toBeVisible()
   await expect(codexCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/配额受限|Quota limited/])
@@ -701,6 +702,7 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(codexCredentialRow.getByText(/额度耗尽|Quota Exhausted/, { exact: true })).toHaveCount(0)
   await expect(codexCredentialRow.getByText(/启用中|Enabled/, { exact: true })).toHaveCount(0)
   const claudeCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'claude-test.json' })
+  await expect(claudeCredentialRow.getByText('Claude', { exact: true })).toBeVisible()
   await expect(claudeCredentialRow.locator('.account-table-meta')).toHaveCount(0)
   const overloadedCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'overloaded-test.json' })
   await expect(overloadedCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/上游繁忙|Upstream busy/])

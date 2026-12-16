@@ -58,3 +58,47 @@ func TestReconcileResourceGroupRulesEmptyGroupDeniesAll(t *testing.T) {
 		t.Fatalf("empty group generated state = %#v", state)
 	}
 }
+
+func TestReconcileResourceAccessRulesDenyWinsAndManualRefReturns(t *testing.T) {
+	manual := "1111111111111111111111111111111111111111111111111111111111111111"
+	managed := map[string]bool{"fixture.json": true}
+	next, state, changed := reconcileResourceAccessRules(map[string][]string{"fixture.json": {manual}}, nil, map[string][]string{"fixture.json": {manual}}, managed, nil)
+	if !changed || len(next["fixture.json"]) != 0 || !reflect.DeepEqual(state["fixture.json"].ManualRefs, []string{manual}) || !reflect.DeepEqual(state["fixture.json"].DeniedRefs, []string{manual}) {
+		t.Fatalf("deny snapshot next=%#v state=%#v changed=%v", next, state, changed)
+	}
+	next, restored, changed := reconcileResourceAccessRules(nil, nil, nil, managed, state)
+	if !changed || !reflect.DeepEqual(next["fixture.json"], []string{manual}) || len(restored["fixture.json"].DeniedRefs) != 0 {
+		t.Fatalf("manual restore next=%#v state=%#v changed=%v", next, restored, changed)
+	}
+}
+
+func TestAccessPolicyReferencesEvaluateAllowAndDeny(t *testing.T) {
+	ref := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	state := accessState{UserTags: []accessUserTag{{ID: 7, UserIDs: []int{42}}}, ResourceTags: []accessResourceTag{{ID: 12}}, Policies: []accessPolicy{
+		{ID: 1, Effect: "allow", Enabled: true, UserTagIDs: []int{7}, ResourceTagIDs: []int{12}},
+		{ID: 2, Effect: "deny", Enabled: true, UserTagIDs: []int{7}, ResourceTagIDs: []int{12}},
+	}, RefsByUser: map[int][]string{42: {ref}}}
+	if got := accessAllowedRefs(state, []int{12}); len(got) != 0 {
+		t.Fatalf("allowed=%v", got)
+	}
+	if got := accessDeniedRefs(state, []int{12}); !reflect.DeepEqual(got, []string{ref}) {
+		t.Fatalf("denied=%v", got)
+	}
+}
+
+func TestReconcileDenyOnlyDoesNotBecomeManualAfterDenyRemoval(t *testing.T) {
+	denied := "2222222222222222222222222222222222222222222222222222222222222222"
+	managed := map[string]bool{"fixture.json": true}
+	next, state, changed := reconcileResourceAccessRules(nil, nil, map[string][]string{"fixture.json": {denied}}, managed, nil)
+	if !changed || len(next["fixture.json"]) != 0 || len(state["fixture.json"].ManualRefs) != 0 || !reflect.DeepEqual(state["fixture.json"].DeniedRefs, []string{denied}) {
+		t.Fatalf("initial deny next=%#v state=%#v changed=%v", next, state, changed)
+	}
+	next, state, changed = reconcileResourceAccessRules(map[string][]string{"fixture.json": {}}, nil, map[string][]string{"fixture.json": {denied}}, managed, state)
+	if changed || len(next["fixture.json"]) != 0 || len(state["fixture.json"].ManualRefs) != 0 {
+		t.Fatalf("repeated deny next=%#v state=%#v changed=%v", next, state, changed)
+	}
+	next, state, changed = reconcileResourceAccessRules(map[string][]string{"fixture.json": {}}, nil, nil, managed, state)
+	if changed || len(next["fixture.json"]) != 0 || len(state["fixture.json"].ManualRefs) != 0 || len(state["fixture.json"].DeniedRefs) != 0 {
+		t.Fatalf("revoked deny authorized a key next=%#v state=%#v changed=%v", next, state, changed)
+	}
+}

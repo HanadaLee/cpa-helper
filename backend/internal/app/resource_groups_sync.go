@@ -33,6 +33,7 @@ type resourceAllowlistRules struct {
 type resourceGroupSyncState struct {
 	ManualRefs    []string `json:"manual_refs"`
 	GeneratedRefs []string `json:"generated_refs"`
+	DeniedRefs    []string `json:"denied_refs"`
 }
 
 type resourceGroupUpstreamInventory struct {
@@ -339,6 +340,7 @@ func normalizeResourceGroupSyncState(previous map[string]resourceGroupSyncState)
 		result[normalized] = resourceGroupSyncState{
 			ManualRefs:    normalizeResourceGroupRefs(state.ManualRefs),
 			GeneratedRefs: normalizeResourceGroupRefs(state.GeneratedRefs),
+			DeniedRefs:    normalizeResourceGroupRefs(state.DeniedRefs),
 		}
 	}
 	return result
@@ -356,14 +358,25 @@ func mergeRefSets(values ...[]string) []string {
 // outside the group manager. State records what was generated last time so
 // removing a group never removes an administrator's manual allowlist entries.
 func reconcileResourceGroupRules(current map[string][]string, desired map[string][]string, managed map[string]bool, previous map[string]resourceGroupSyncState) (map[string][]string, map[string]resourceGroupSyncState, bool) {
+	return reconcileResourceAccessRules(current, desired, nil, managed, previous)
+}
+
+// reconcileResourceAccessRules keeps administrator-maintained refs, adds
+// policy-generated refs, and subtracts explicit denies. Manual refs hidden by
+// a deny remain recorded in sync state and return when the deny is removed.
+func reconcileResourceAccessRules(current map[string][]string, desired map[string][]string, denied map[string][]string, managed map[string]bool, previous map[string]resourceGroupSyncState) (map[string][]string, map[string]resourceGroupSyncState, bool) {
 	normalizedCurrent := normalizeResourceGroupRuleMap(current)
 	normalizedDesired := normalizeResourceGroupRuleMap(desired)
+	normalizedDenied := normalizeResourceGroupRuleMap(denied)
 	normalizedPrevious := normalizeResourceGroupSyncState(previous)
 	keys := map[string]struct{}{}
 	for key := range normalizedCurrent {
 		keys[key] = struct{}{}
 	}
 	for key := range normalizedDesired {
+		keys[key] = struct{}{}
+	}
+	for key := range normalizedDenied {
 		keys[key] = struct{}{}
 	}
 	for key := range normalizedPrevious {
@@ -409,6 +422,22 @@ func reconcileResourceGroupRules(current map[string][]string, desired map[string
 				manualNow[ref] = struct{}{}
 			}
 		}
+		if previousExists {
+			currentSet := map[string]struct{}{}
+			for _, ref := range currentRefs {
+				currentSet[ref] = struct{}{}
+			}
+			priorManual := map[string]struct{}{}
+			for _, ref := range previousState.ManualRefs {
+				priorManual[ref] = struct{}{}
+			}
+			for _, ref := range previousState.DeniedRefs {
+				_, wasManual := priorManual[ref]
+				if _, exists := currentSet[ref]; !exists && wasManual {
+					manualNow[ref] = struct{}{}
+				}
+			}
+		}
 
 		if isManaged {
 			generatedNow := normalizedDesired[key]
@@ -421,11 +450,23 @@ func reconcileResourceGroupRules(current map[string][]string, desired map[string
 			}
 			sort.Strings(manualList)
 			manualList = normalizeResourceGroupRefs(manualList)
-			finalRefs := mergeRefSets(manualList, generatedNow)
+			deniedNow := normalizedDenied[key]
+			deniedSet := map[string]struct{}{}
+			for _, ref := range deniedNow {
+				deniedSet[ref] = struct{}{}
+			}
+			visible := make([]string, 0, len(manualList)+len(generatedNow))
+			for _, ref := range mergeRefSets(manualList, generatedNow) {
+				if _, blocked := deniedSet[ref]; !blocked {
+					visible = append(visible, ref)
+				}
+			}
+			finalRefs := normalizeResourceGroupRefs(visible)
 			next[key] = finalRefs
 			nextState[key] = resourceGroupSyncState{
 				ManualRefs:    manualList,
 				GeneratedRefs: normalizeResourceGroupRefs(generatedNow),
+				DeniedRefs:    normalizeResourceGroupRefs(deniedNow),
 			}
 			continue
 		}
@@ -445,7 +486,7 @@ func reconcileResourceGroupRules(current map[string][]string, desired map[string
 func (a *App) resourceGroupSyncMeta(ctx context.Context) (resourceGroupSyncMeta, error) {
 	var lastSuccess, updated sql.NullString
 	var lastError string
-	err := a.db.QueryRowContext(ctx, `SELECT CAST(last_success_at AS TEXT), last_error, CAST(updated_at AS TEXT) FROM resource_group_sync_meta WHERE id = 1`).Scan(&lastSuccess, &lastError, &updated)
+	err := a.db.QueryRowContext(ctx, `SELECT CAST(last_success_at AS TEXT), last_error, CAST(updated_at AS TEXT) FROM authorization_sync_meta WHERE id = 1`).Scan(&lastSuccess, &lastError, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resourceGroupSyncMeta{}, nil
 	}
@@ -473,14 +514,14 @@ func (a *App) recordResourceGroupSyncError(ctx context.Context, syncErr error) {
 	}
 	now := dbTime(time.Now())
 	_, _ = a.db.ExecContext(ctx, `
-		INSERT INTO resource_group_sync_meta(id, last_success_at, last_error, updated_at)
+		INSERT INTO authorization_sync_meta(id, last_success_at, last_error, updated_at)
 		VALUES (1, NULL, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET last_error = excluded.last_error, updated_at = excluded.updated_at
 	`, message, now)
 }
 
 func (a *App) loadResourceGroupPreviousState(ctx context.Context) (map[string]resourceGroupSyncState, map[string]resourceGroupSyncState, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT resource_type, resource_name, manual_refs, generated_refs FROM resource_group_sync_state`)
+	rows, err := a.db.QueryContext(ctx, `SELECT resource_type, resource_name, manual_refs, generated_refs, denied_refs FROM authorization_sync_state`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -488,8 +529,8 @@ func (a *App) loadResourceGroupPreviousState(ctx context.Context) (map[string]re
 	auth := map[string]resourceGroupSyncState{}
 	upstreams := map[string]resourceGroupSyncState{}
 	for rows.Next() {
-		var resourceType, name, manualRaw, generatedRaw string
-		if err := rows.Scan(&resourceType, &name, &manualRaw, &generatedRaw); err != nil {
+		var resourceType, name, manualRaw, generatedRaw, deniedRaw string
+		if err := rows.Scan(&resourceType, &name, &manualRaw, &generatedRaw, &deniedRaw); err != nil {
 			return nil, nil, err
 		}
 		state := resourceGroupSyncState{}
@@ -498,6 +539,9 @@ func (a *App) loadResourceGroupPreviousState(ctx context.Context) (map[string]re
 		}
 		if err := json.Unmarshal([]byte(generatedRaw), &state.GeneratedRefs); err != nil {
 			return nil, nil, fmt.Errorf("resource group sync state is invalid for %s/%s", resourceType, name)
+		}
+		if err := json.Unmarshal([]byte(deniedRaw), &state.DeniedRefs); err != nil {
+			return nil, nil, fmt.Errorf("resource access sync deny state is invalid for %s/%s", resourceType, name)
 		}
 		switch resourceType {
 		case resourceGroupTypeAuthFile:
@@ -510,17 +554,20 @@ func (a *App) loadResourceGroupPreviousState(ctx context.Context) (map[string]re
 }
 
 func (a *App) resourceGroupHasActiveState(ctx context.Context) bool {
-	var groups, state, memberships int
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_groups`).Scan(&groups); err != nil {
+	var policies, state, memberships, authMemberships int
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies`).Scan(&policies); err != nil {
 		return false
 	}
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_group_sync_state`).Scan(&state); err != nil {
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_sync_state`).Scan(&state); err != nil {
 		return false
 	}
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_group_upstreams`).Scan(&memberships); err != nil {
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_tag_upstreams`).Scan(&memberships); err != nil {
 		return false
 	}
-	return groups > 0 || state > 0 || memberships > 0
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_tag_auth_files`).Scan(&authMemberships); err != nil {
+		return false
+	}
+	return policies > 0 || state > 0 || memberships > 0 || authMemberships > 0
 }
 
 func (a *App) notifyResourceGroupsChanged(ctx context.Context) {
@@ -641,20 +688,12 @@ func (i *resourceGroupUpstreamInventory) KeyMap() map[string]any {
 	return i.keyMap
 }
 
-func resourceGroupRefsForUsers(state resourceGroupStateSnapshot, userIDs []int) []string {
-	refs := []string{}
-	for _, userID := range userIDs {
-		refs = append(refs, state.refsByUser[userID]...)
-	}
-	return normalizeResourceGroupRefs(refs)
-}
-
 func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncMeta, error) {
 	cfg, err := a.loadConfig(ctx)
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
-	state, err := a.loadResourceGroupState(ctx)
+	state, err := a.loadAccessState(ctx)
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
@@ -666,22 +705,22 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 	for name := range keeperRemoteAuthFilesByName(authFiles) {
 		availableAuth[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
 	}
-	for index := range state.groups {
-		retained := make([]string, 0, len(state.groups[index].AuthFiles))
-		for _, name := range state.groups[index].AuthFiles {
+	for index := range state.ResourceTags {
+		retained := make([]string, 0, len(state.ResourceTags[index].AuthFiles))
+		for _, name := range state.ResourceTags[index].AuthFiles {
 			if _, ok := availableAuth[strings.ToLower(strings.TrimSpace(name))]; ok {
 				retained = append(retained, name)
 			}
 		}
-		state.groups[index].AuthFiles = retained
+		state.ResourceTags[index].AuthFiles = retained
 	}
 	config, revision, err := a.loadResourceGroupUpstreamConfig(ctx, cfg)
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
 	upstreamMemberships := make([]resourceGroupUpstreamRecord, 0)
-	for _, group := range state.groups {
-		upstreamMemberships = append(upstreamMemberships, group.Upstreams...)
+	for _, tag := range state.ResourceTags {
+		upstreamMemberships = append(upstreamMemberships, tag.Upstreams...)
 	}
 	resolvedUpstreams, _, configChanged, err := resolveResourceGroupUpstreamMemberships(config, upstreamMemberships)
 	if err != nil {
@@ -695,31 +734,35 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 
 	managedAuth := map[string]bool{}
 	desiredAuth := map[string][]string{}
+	deniedAuth := map[string][]string{}
 	managedUpstream := map[string]bool{}
 	desiredUpstream := map[string][]string{}
-	for _, group := range state.groups {
-		refs := resourceGroupRefsForUsers(state, group.UserIDs)
-		for _, authFile := range group.AuthFiles {
+	deniedUpstream := map[string][]string{}
+	tagsByAuth := map[string][]int{}
+	for _, tag := range state.ResourceTags {
+		for _, authFile := range tag.AuthFiles {
 			name := strings.ToLower(strings.TrimSpace(authFile))
-			if name == "" {
-				continue
+			if name != "" {
+				managedAuth[name] = true
+				tagsByAuth[name] = append(tagsByAuth[name], int(tag.ID))
 			}
-			managedAuth[name] = true
-			desiredAuth[name] = mergeRefSets(desiredAuth[name], refs)
 		}
 	}
-	groupUsers := map[int64][]int{}
-	for _, group := range state.groups {
-		groupUsers[group.ID] = group.UserIDs
+	for name, tagIDs := range tagsByAuth {
+		desiredAuth[name] = mergeRefSets(desiredAuth[name], accessAllowedRefs(state, tagIDs))
+		deniedAuth[name] = mergeRefSets(deniedAuth[name], accessDeniedRefs(state, tagIDs))
 	}
+	tagsByCredential := map[string][]int{}
 	for _, membership := range resolvedUpstreams {
 		name := strings.ToLower(strings.TrimSpace(membership.CredentialID))
-		if name == "" {
-			continue
+		if name != "" {
+			managedUpstream[name] = true
+			tagsByCredential[name] = append(tagsByCredential[name], int(membership.GroupID))
 		}
-		managedUpstream[name] = true
-		refs := resourceGroupRefsForUsers(state, groupUsers[membership.GroupID])
-		desiredUpstream[name] = mergeRefSets(desiredUpstream[name], refs)
+	}
+	for name, tagIDs := range tagsByCredential {
+		desiredUpstream[name] = mergeRefSets(desiredUpstream[name], accessAllowedRefs(state, tagIDs))
+		deniedUpstream[name] = mergeRefSets(deniedUpstream[name], accessDeniedRefs(state, tagIDs))
 	}
 
 	current, allowRevision, err := a.loadResourceGroupAllowlists(ctx, cfg)
@@ -730,8 +773,8 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
-	nextAuth, nextAuthState, authChanged := reconcileResourceGroupRules(current.AuthFiles, desiredAuth, managedAuth, previousAuth)
-	nextUpstream, nextUpstreamState, upstreamChanged := reconcileResourceGroupRules(current.UpstreamAPIKeys, desiredUpstream, managedUpstream, previousUpstream)
+	nextAuth, nextAuthState, authChanged := reconcileResourceAccessRules(current.AuthFiles, desiredAuth, deniedAuth, managedAuth, previousAuth)
+	nextUpstream, nextUpstreamState, upstreamChanged := reconcileResourceAccessRules(current.UpstreamAPIKeys, desiredUpstream, deniedUpstream, managedUpstream, previousUpstream)
 	nextRules := resourceAllowlistRules{
 		AuthFiles:       nextAuth,
 		UpstreamAPIKeys: nextUpstream,
@@ -749,32 +792,33 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 		return resourceGroupSyncMeta{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_group_upstreams`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_tag_upstreams`); err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
 	for _, membership := range resolvedUpstreams {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_group_upstreams(group_id, credential_id, fingerprint) VALUES (?, ?, ?)`, membership.GroupID, membership.CredentialID, membership.Fingerprint); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_tag_upstreams(tag_id, credential_id, fingerprint) VALUES (?, ?, ?)`, membership.GroupID, membership.CredentialID, membership.Fingerprint); err != nil {
 			return resourceGroupSyncMeta{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_group_auth_files`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_tag_auth_files`); err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
-	for _, group := range state.groups {
-		for _, authFile := range group.AuthFiles {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO resource_group_auth_files(group_id, auth_file) VALUES (?, ?)`, group.ID, authFile); err != nil {
+	for _, tag := range state.ResourceTags {
+		for _, authFile := range tag.AuthFiles {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO resource_tag_auth_files(tag_id, auth_file) VALUES (?, ?)`, tag.ID, authFile); err != nil {
 				return resourceGroupSyncMeta{}, err
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM resource_group_sync_state WHERE resource_type IN (?, ?)`, resourceGroupTypeAuthFile, resourceGroupTypeUpstream); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM authorization_sync_state WHERE resource_type IN (?, ?)`, resourceGroupTypeAuthFile, resourceGroupTypeUpstream); err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
 	insertState := func(resourceType string, states map[string]resourceGroupSyncState) error {
 		for name, item := range states {
 			manual, _ := json.Marshal(item.ManualRefs)
 			generated, _ := json.Marshal(item.GeneratedRefs)
-			if _, err := tx.ExecContext(ctx, `INSERT INTO resource_group_sync_state(resource_type, resource_name, manual_refs, generated_refs, updated_at) VALUES (?, ?, ?, ?, ?)`, resourceType, name, string(manual), string(generated), now); err != nil {
+			denied, _ := json.Marshal(item.DeniedRefs)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO authorization_sync_state(resource_type, resource_name, manual_refs, generated_refs, denied_refs, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, resourceType, name, string(manual), string(generated), string(denied), now); err != nil {
 				return err
 			}
 		}
@@ -787,7 +831,7 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 		return resourceGroupSyncMeta{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO resource_group_sync_meta(id, last_success_at, last_error, updated_at)
+		INSERT INTO authorization_sync_meta(id, last_success_at, last_error, updated_at)
 		VALUES (1, ?, '', ?)
 		ON CONFLICT(id) DO UPDATE SET last_success_at = excluded.last_success_at, last_error = '', updated_at = excluded.updated_at
 	`, now, now); err != nil {

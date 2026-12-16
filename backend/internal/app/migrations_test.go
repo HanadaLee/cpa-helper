@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -619,6 +620,78 @@ func TestRunMigrationsBackfillsUsageTokenBreakdownZeros(t *testing.T) {
 	}
 	if version != backendMigrations.LatestVersion {
 		t.Fatalf("goose version = %d, want %d", version, backendMigrations.LatestVersion)
+	}
+}
+
+func TestAccessTagsMigrationPreservesLegacyGroupsWithIDGaps(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "access-tags.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	goose.SetBaseFS(backendMigrations.FS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpToContext(ctx, db, ".", 202612170001); err != nil {
+		t.Fatalf("migrate to previous version: %v", err)
+	}
+	now := "2026-12-17T00:00:00+08:00"
+	if _, err := db.Exec(`INSERT INTO users(id,username,username_key,password_hash,password_salt,is_admin,nickname,created_at,updated_at) VALUES (1,'alice','alice','h','s',0,'Alice',?,?),(2,'bob','bob','h','s',0,'Bob',?,?)`, now, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_groups(id,name,description,created_at,updated_at) VALUES (1,'Legacy A','',?,?),(6,'Legacy B','',?,?)`, now, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_group_users(group_id,user_id) VALUES (1,1),(6,2)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_group_upstreams(group_id,credential_id,fingerprint) VALUES (1,'cred-a',''),(6,'cred-b','')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_group_auth_files(group_id,auth_file) VALUES (6,'b.json')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_group_sync_state(resource_type,resource_name,manual_refs,generated_refs,updated_at) VALUES ('auth_file','b.json','["manual"]','[]',?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_group_oauth_pending(state,group_ids,known_files,created_at) VALUES ('old-state','[6]','[]',?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpContext(ctx, db, "."); err != nil {
+		t.Fatalf("migrate access tags: %v", err)
+	}
+	var userTags, resourceTags, policies, policyUsers, policyResources, syncStates int
+	for _, check := range []struct {
+		query  string
+		target *int
+	}{
+		{`SELECT COUNT(*) FROM user_tags`, &userTags}, {`SELECT COUNT(*) FROM resource_tags`, &resourceTags}, {`SELECT COUNT(*) FROM authorization_policies`, &policies},
+		{`SELECT COUNT(*) FROM authorization_policy_user_tags`, &policyUsers}, {`SELECT COUNT(*) FROM authorization_policy_resource_tags`, &policyResources},
+		{`SELECT COUNT(*) FROM authorization_sync_state WHERE manual_refs='["manual"]'`, &syncStates},
+	} {
+		if err := db.QueryRow(check.query).Scan(check.target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if userTags != 2 || resourceTags != 2 || policies != 2 || policyUsers != 2 || policyResources != 2 || syncStates != 1 {
+		t.Fatalf("migrated counts user/resources/policies/policy users/resources/sync = %d/%d/%d/%d/%d/%d", userTags, resourceTags, policies, policyUsers, policyResources, syncStates)
+	}
+	var pending string
+	if err := db.QueryRow(`SELECT resource_tag_ids FROM authorization_oauth_pending WHERE state='old-state'`).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	var mappedID int64
+	if err := db.QueryRow(`SELECT id FROM resource_tags WHERE legacy_group_id=6`).Scan(&mappedID); err != nil {
+		t.Fatal(err)
+	}
+	if pending != fmt.Sprintf(`[%d]`, mappedID) || mappedID == 6 {
+		t.Fatalf("pending tags=%s mappedID=%d, want remapped legacy id 6", pending, mappedID)
+	}
+	if _, err := db.Exec(`DELETE FROM resource_tags WHERE id=?`, mappedID); err == nil {
+		t.Fatal("deleting a policy-referenced resource tag must be rejected")
 	}
 }
 

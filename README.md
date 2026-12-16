@@ -87,9 +87,13 @@ Admins can filter global request events, while regular users can inspect records
 
 **User management**
 
-Admins can create or disable regular accounts, manage nicknames, roles and enabled status, and review per-user daily usage, monthly balance and lifetime balance.
+Admins can manage users, roles and user tags, and review daily usage, daily and weekly quotas, and credit card balances.
 
 ![User management](pictures/用户管理.png)
+
+**Tags and authorization policies**
+
+Under Access Control, manage user tags separately from resource tags. Resource tags identify upstreams and credentials. Authorization policies connect the two types of tags and apply to all API keys belonging to the same user. Enabled allow rules combine, and matching deny rules take precedence. Tagged resources grant no policy-based access without a matching allow rule. Untagged resources follow CPA's own access configuration.
 
 **Model Management**
 
@@ -115,6 +119,8 @@ Configure the CLIProxyAPI / CPAMC endpoint, model request URL, management key, l
 
 Configure Codex auth file inspection with Cron schedules, quota thresholds, conditional scanning, timeouts, retries, worker count and priority rules.
 
+The local collector checks each newly stored failure against the cooldown rules in order. The first rule matching both the HTTP status and at least one keyword pauses the entire credential for the specified duration. Dry runs only log matches. Collection polls every two seconds by default. A separate task checks for expired cooldowns every five seconds, independently of scheduled and conditional inspections.
+
 ![Inspection settings](pictures/巡检设置.png)
 
 **Credential status**
@@ -123,7 +129,7 @@ Review auth file health, quota windows, credential types, priorities and the lat
 
 ![Credential status](pictures/账号状态.png)
 
-### Account Views
+### My Gateway
 
 **My usage**
 

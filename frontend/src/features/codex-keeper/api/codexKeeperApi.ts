@@ -33,14 +33,14 @@ export function startCodexKeeperOAuth(
   projectId?: string,
   target?: { name: string; auth_index?: string | null },
   proxyUrl?: string,
-  groupIds?: number[],
+  tagIds?: number[],
 ): Promise<CodexKeeperOAuthStartResponse> {
   return apiClient.post<CodexKeeperOAuthStartResponse>('/codex-keeper/oauth/start', {
     provider,
     ...target,
     project_id: projectId?.trim() || undefined,
     proxy_url: proxyUrl?.trim() || undefined,
-    group_ids: groupIds?.length ? groupIds : undefined,
+    tag_ids: tagIds?.length ? tagIds : undefined,
   })
 }
 

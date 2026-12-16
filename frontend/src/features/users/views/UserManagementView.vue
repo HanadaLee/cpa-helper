@@ -1,17 +1,9 @@
 <script setup lang="ts">
-import type { Component } from 'vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -46,14 +38,10 @@ import {
 } from '@/components/ui/table'
 import {
   AlertTriangle,
-  CircleDollarSign,
   FolderKanban,
-  KeyRound,
   Pencil,
   Plus,
   RefreshCw,
-  ShieldCheck,
-  UserRound,
   WalletCards,
   RotateCcw,
   Ban,
@@ -71,7 +59,7 @@ import QuotaCardsPanel from '@/features/quota/components/QuotaCardsPanel.vue'
 import QuotaProgress from '@/features/quota/components/QuotaProgress.vue'
 import { getSettings } from '@/features/settings/api/settingsApi'
 import { resetQuotas, revokeQuotaCards } from '@/features/quota/api/quotaApi'
-import { listResourceGroups, type ResourceGroup } from '@/features/groups/api/groupsApi'
+import { listUserTags, type AccessUserTag } from '@/features/access/api/accessApi'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
 import type { UserSummary } from '@/shared/types/api'
@@ -90,7 +78,7 @@ const { errorText, t } = useI18n()
 const isLoading = ref(false)
 const isSavingUser = ref(false)
 const users = ref<UserSummary[]>([])
-const resourceGroups = ref<ResourceGroup[]>([])
+const userTags = ref<AccessUserTag[]>([])
 const editorVisible = ref(false)
 const editingUserId = ref<number | null>(null)
 const userAccount = ref('')
@@ -105,57 +93,12 @@ const quotaWeeklyUsd = ref(0)
 const quotaDailyUsd = ref(0)
 const quotaDailyEmpty = ref(false)
 const quotaWeeklyEmpty = ref(false)
-const userGroupIds = ref<number[]>([])
-const groupFilter = ref('all')
+const userTagIds = ref<number[]>([])
+const tagFilter = ref('all')
 const page = ref(1)
 const pageSize = ref(10)
 const pageSizeOptions = [10, 20, 50, 100]
 const isEditingFirstUser = computed(() => editingUserId.value === 1)
-
-interface UserMetricCard {
-  key: string
-  label: string
-  value: string | number
-  footnote: string
-  icon: Component
-}
-
-const userMetrics = computed<UserMetricCard[]>(() => {
-  const activeUsers = users.value.filter((user) => user.disabled_at === null).length
-  const adminUsers = users.value.filter((user) => user.is_admin).length
-  const boundKeys = users.value.reduce((total, user) => total + user.key_count, 0)
-  const todayCost = users.value.reduce((total, user) => total + user.today_estimated_cost_usd, 0)
-  return [
-    {
-      key: 'active',
-      label: t('启用用户', 'Active users'),
-      value: formatInteger(activeUsers),
-      footnote: t(`共 ${formatInteger(users.value.length)} 个账号`, `${formatInteger(users.value.length)} accounts total`),
-      icon: UserRound,
-    },
-    {
-      key: 'admins',
-      label: t('管理员', 'Admins'),
-      value: formatInteger(adminUsers),
-      footnote: t('拥有管理权限', 'Have admin access'),
-      icon: ShieldCheck,
-    },
-    {
-      key: 'keys',
-      label: t('绑定 Key', 'Bound keys'),
-      value: formatInteger(boundKeys),
-      footnote: t('当前用户集合', 'Current users'),
-      icon: KeyRound,
-    },
-    {
-      key: 'cost',
-      label: t('今日费用', 'Today cost'),
-      value: todayCost,
-      footnote: '',
-      icon: CircleDollarSign,
-    },
-  ]
-})
 
 function userLabel(row: UserSummary): string {
   return row.nickname.trim() || row.username.trim() || t('未知用户', 'Unknown user')
@@ -230,9 +173,9 @@ function setQuotaDailyUsd(value: string | number) {
 }
 
 const filteredUsers = computed(() => {
-  if (groupFilter.value === 'all') return users.value
-  const groupID = Number(groupFilter.value)
-  return users.value.filter(user => (user.groups ?? []).some(group => group.id === groupID))
+  if (tagFilter.value === 'all') return users.value
+  const tagId = Number(tagFilter.value)
+  return users.value.filter(user => (user.tags ?? []).some(tag => tag.id === tagId))
 })
 
 const pagedUsers = computed(() => {
@@ -261,7 +204,7 @@ function resetEditor() {
   quotaWeeklyEnabled.value = true
   quotaWeeklyUsd.value = 0
   quotaDailyUsd.value = 0
-  userGroupIds.value = []
+  userTagIds.value = []
 }
 
 async function openCreateUser() {
@@ -292,19 +235,19 @@ function editUser(row: UserSummary) {
   quotaWeeklyEnabled.value = row.quota.weekly_quota_usd !== null
   quotaWeeklyUsd.value = row.quota.weekly_quota_usd ?? 0
   quotaDailyUsd.value = row.quota.daily_quota_usd ?? 0
-  userGroupIds.value = row.groups?.map(group => group.id) ?? []
+  userTagIds.value = row.tags?.map(tag => tag.id) ?? []
   editorVisible.value = true
 }
 
 async function refresh() {
   isLoading.value = true
   try {
-    const [userList, groupResponse] = await Promise.all([
+    const [userList, tagResponse] = await Promise.all([
       listUsers(),
-      listResourceGroups().catch(() => ({ items: [], sync: { last_success_at: null, last_error: '', updated_at: null } })),
+      listUserTags().catch(() => ({ items: [], sync: { last_success_at: null, last_error: '', updated_at: null } })),
     ])
     users.value = userList
-    resourceGroups.value = Array.isArray(groupResponse.items) ? groupResponse.items : []
+    userTags.value = Array.isArray(tagResponse.items) ? tagResponse.items : []
     const lastPage = Math.max(1, Math.ceil(filteredUsers.value.length / pageSize.value))
     page.value = Math.min(page.value, lastPage)
   } catch (error) {
@@ -342,7 +285,7 @@ async function saveUser() {
       password: password || undefined,
       is_admin: isEditingFirstUser.value ? true : isUserAdmin.value,
       nickname,
-      group_ids: [...userGroupIds.value],
+      tag_ids: [...userTagIds.value],
     }
     const saved =
       editingUserId.value !== null
@@ -371,11 +314,11 @@ function selectUser(id: number, checked: boolean | 'indeterminate') {
   selectedUsers.value = checked === true ? [...new Set([...selectedUsers.value, id])] : selectedUsers.value.filter(value => value !== id)
 }
 
-function toggleUserGroup(groupID: number, checked: boolean | 'indeterminate') {
+function toggleUserTag(tagId: number, checked: boolean | 'indeterminate') {
   if (checked === true) {
-    if (!userGroupIds.value.includes(groupID)) userGroupIds.value.push(groupID)
+    if (!userTagIds.value.includes(tagId)) userTagIds.value.push(tagId)
   } else {
-    userGroupIds.value = userGroupIds.value.filter(id => id !== groupID)
+    userTagIds.value = userTagIds.value.filter(id => id !== tagId)
   }
 }
 
@@ -438,36 +381,16 @@ onMounted(refresh)
       </div>
     </div>
 
-    <div class="metric-grid user-metrics">
-      <Card v-for="metric in userMetrics" :key="metric.key" class="user-metric-card">
-        <CardHeader class="flex flex-row items-start justify-between gap-3">
-          <div class="flex min-w-0 flex-1 flex-col gap-1">
-            <CardDescription>{{ metric.label }}</CardDescription>
-            <CardTitle class="text-2xl tabular-nums wrap-anywhere">
-              <MoneyAmount v-if="metric.key === 'cost' && typeof metric.value === 'number'" :value="metric.value" card />
-              <template v-else>{{ metric.value }}</template>
-            </CardTitle>
-          </div>
-          <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden="true">
-            <component :is="metric.icon" class="size-5" />
-          </div>
-        </CardHeader>
-        <CardContent v-if="metric.footnote" class="text-xs text-muted-foreground tabular-nums">
-          {{ metric.footnote }}
-        </CardContent>
-      </Card>
-    </div>
-
-    <section class="panel table-panel user-table-panel">
-      <div class="flex flex-wrap items-center gap-2 p-4">
-        <Select v-model="groupFilter" @update:model-value="page = 1">
-          <SelectTrigger class="w-44" :aria-label="t('按分组筛选', 'Filter by group')">
+    <section class="panel user-table-panel">
+      <div class="user-table-toolbar">
+        <Select v-model="tagFilter" @update:model-value="page = 1">
+          <SelectTrigger class="w-44" :aria-label="t('按用户标签筛选', 'Filter by user tag')">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              <SelectItem value="all">{{ t('全部分组', 'All groups') }}</SelectItem>
-              <SelectItem v-for="group in resourceGroups" :key="group.id" :value="String(group.id)">{{ group.name }}</SelectItem>
+              <SelectItem value="all">{{ t('全部用户标签', 'All user tags') }}</SelectItem>
+              <SelectItem v-for="tag in userTags" :key="tag.id" :value="String(tag.id)">{{ tag.name }}</SelectItem>
             </SelectGroup>
           </SelectContent>
         </Select>
@@ -476,123 +399,122 @@ onMounted(refresh)
         <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="revokeUsersCards"><Ban data-icon="inline-start" />{{ t('吊销额度卡', 'Revoke credit cards') }}</Button>
         <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="resetQuota()"><RotateCcw data-icon="inline-start" />{{ t('重置额度', 'Reset quotas') }}</Button>
       </div>
-      <div class="user-table">
-        <Table class="min-w-[1000px] table-fixed">
-          <TableHeader>
-            <TableRow>
-              <TableHead class="w-[4%]"><Checkbox :model-value="allUsersSelected" :aria-label="t('选择本页用户', 'Select users on this page')" @update:model-value="selectPage" /></TableHead>
-              <TableHead class="w-[14%]">{{ t('用户', 'User') }}</TableHead>
-              <TableHead class="w-[9%]">{{ t('角色 / 状态', 'Role / status') }}</TableHead>
-              <TableHead class="w-[11%]">{{ t('分组', 'Groups') }}</TableHead>
-              <TableHead class="w-[13%]">{{ t('配额 / 额度卡', 'Quotas / Cards') }}</TableHead>
-              <TableHead class="w-[6%]">{{ t('密钥', 'Keys') }}</TableHead>
-              <TableHead class="w-[9%]">{{ t('今日请求', 'Today requests') }}</TableHead>
-              <TableHead class="w-[10%]">{{ t('今日 Token', 'Today tokens') }}</TableHead>
-              <TableHead class="w-[8%]">{{ t('今日费用', 'Today cost') }}</TableHead>
-              <TableHead class="w-[9%]">{{ t('最近使用', 'Last used') }}</TableHead>
-              <TableHead class="w-[7%]">
-                <span class="sr-only">{{ t('操作', 'Actions') }}</span>
-              </TableHead>
+      <Table class="min-w-[1000px] table-fixed">
+        <TableHeader>
+          <TableRow>
+            <TableHead class="w-[4%]"><Checkbox :model-value="allUsersSelected" :aria-label="t('选择本页用户', 'Select users on this page')" @update:model-value="selectPage" /></TableHead>
+            <TableHead class="w-[14%]">{{ t('用户', 'User') }}</TableHead>
+            <TableHead class="w-[9%]">{{ t('角色 / 状态', 'Role / status') }}</TableHead>
+            <TableHead class="w-[11%]">{{ t('用户标签', 'User tags') }}</TableHead>
+            <TableHead class="w-[13%]">{{ t('配额 / 额度卡', 'Quotas / Cards') }}</TableHead>
+            <TableHead class="w-[6%]">{{ t('密钥', 'Keys') }}</TableHead>
+            <TableHead class="w-[9%]">{{ t('今日请求', 'Today requests') }}</TableHead>
+            <TableHead class="w-[10%]">{{ t('今日 Token', 'Today tokens') }}</TableHead>
+            <TableHead class="w-[8%]">{{ t('今日费用', 'Today cost') }}</TableHead>
+            <TableHead class="w-[9%]">{{ t('最近使用', 'Last used') }}</TableHead>
+            <TableHead class="w-[7%]">
+              <span class="sr-only">{{ t('操作', 'Actions') }}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <template v-if="isLoading && filteredUsers.length === 0">
+            <TableRow v-for="rowIndex in 8" :key="`user-skeleton-${rowIndex}`">
+              <TableCell v-for="columnIndex in 11" :key="columnIndex">
+                <Skeleton class="h-4 w-full" />
+              </TableCell>
             </TableRow>
-          </TableHeader>
-          <TableBody>
-            <template v-if="isLoading && filteredUsers.length === 0">
-              <TableRow v-for="rowIndex in 8" :key="`user-skeleton-${rowIndex}`">
-                <TableCell v-for="columnIndex in 11" :key="columnIndex">
-                  <Skeleton class="h-4 w-full" />
-                </TableCell>
-              </TableRow>
-            </template>
+          </template>
 
-            <TableEmpty v-else-if="filteredUsers.length === 0" :colspan="11">
-              {{ groupFilter === 'all' ? t('暂无用户', 'No users') : t('该分组暂无用户', 'No users in this group') }}
-            </TableEmpty>
+          <TableEmpty v-else-if="filteredUsers.length === 0" :colspan="11">
+            {{ tagFilter === 'all' ? t('暂无用户', 'No users') : t('该用户标签暂无用户', 'No users have this tag') }}
+          </TableEmpty>
 
-            <TableRow v-for="row in pagedUsers" v-else :key="row.id">
-              <TableCell><Checkbox :model-value="selectedUsers.includes(row.id)" :aria-label="t(`选择 ${userLabel(row)}`, `Select ${userLabel(row)}`)" @update:model-value="selectUser(row.id, $event)" /></TableCell>
-              <TableCell>
-                <div class="metric-stack overflow-hidden">
-                  <span class="metric-primary truncate" :title="userLabel(row)">{{ userLabel(row) }}</span>
-                  <span class="metric-muted" :title="row.username">{{ row.username }}</span>
-                </div>
-              </TableCell>
-              <TableCell>
-                <div class="metric-stack is-compact">
-                  <Badge :variant="row.is_admin ? 'default' : 'secondary'">
-                    {{ row.is_admin ? t('管理员', 'Admin') : t('普通用户', 'Standard user') }}
-                  </Badge>
-                  <Badge :variant="isUserDisabled(row) ? 'destructive' : 'outline'">
-                    {{ isUserDisabled(row) ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}
-                  </Badge>
-                </div>
-              </TableCell>
-              <TableCell>
-                <div v-if="row.groups?.length" class="flex flex-wrap gap-1">
-                  <Badge v-for="group in row.groups" :key="group.id" variant="secondary">{{ group.name }}</Badge>
-                </div>
-                <span v-else class="text-muted-foreground">—</span>
-              </TableCell>
-              <TableCell>
-                <div class="flex min-w-0 flex-col gap-2">
-                  <QuotaProgress compact :label="t('日配额', 'Daily quota')" :remaining="row.quota.daily_remaining_usd" :total="row.quota.daily_quota_usd" :unlimited="row.quota.daily_quota_usd === null" />
-                  <QuotaProgress compact :label="t('周配额', 'Weekly quota')" :remaining="row.quota.weekly_remaining_usd" :total="row.quota.weekly_quota_usd" :unlimited="row.quota.weekly_quota_usd === null" />
-                  <QuotaProgress compact :label="t('额度卡', 'Cards')" :remaining="row.quota.cards_remaining_usd" :total="row.quota.cards_total_usd" />
-                  <span
-                    v-if="quotaDetail(row)"
-                    class="metric-muted quota-balance-detail"
-                    :class="{ 'is-error': row.quota.sync_error || row.quota.paused }"
-                  >
-                    {{ quotaDetail(row) }}
-                  </span>
-                </div>
-              </TableCell>
-              <TableCell>{{ t(`${formatInteger(row.key_count)} 个`, `${formatInteger(row.key_count)} keys`) }}</TableCell>
-              <TableCell>
-                <div class="metric-stack">
-                  <span class="metric-primary">{{ formatInteger(row.today_records) }}</span>
-                  <span class="metric-muted">{{ todayRequestDetail(row) }}</span>
-                </div>
-              </TableCell>
-              <TableCell>
-                <div class="metric-stack">
-                  <span class="metric-primary">{{ formatCompact(row.today_total_tokens) }}</span>
-                  <span class="metric-muted" :title="todayTokenDetail(row)">{{ todayTokenDetail(row) }}</span>
-                </div>
-              </TableCell>
-              <TableCell>
-                <div class="metric-stack">
-                  <MoneyAmount :value="row.today_estimated_cost_usd" />
-                  <span v-if="todayCostDetail(row)" class="metric-muted" :class="{ 'is-error': row.today_unpriced_records > 0 }">
-                    {{ todayCostDetail(row) }}
-                  </span>
-                </div>
-              </TableCell>
-              <TableCell>
-                <div class="metric-stack">
-                  <span class="model-value" :title="lastModelLabel(row)">{{ lastModelLabel(row) }}</span>
-                  <span class="metric-muted">{{ lastProviderLabel(row) }}</span>
-                  <span class="metric-muted">{{ formatDateTime(row.last_seen_at) }}</span>
-                </div>
-              </TableCell>
-              <TableCell class="text-right">
-                <Button variant="ghost" size="icon-sm" :aria-label="t(`管理 ${userLabel(row)} 的额度卡`, `Manage cards for ${userLabel(row)}`)" @click="manageCards(row.id)"><WalletCards /></Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="row-actions-trigger"
-                  :aria-label="t(`编辑 ${userLabel(row)}`, `Edit ${userLabel(row)}`)"
-                  :title="t('编辑', 'Edit')"
-                  @click="editUser(row)"
+          <TableRow v-for="row in pagedUsers" v-else :key="row.id">
+            <TableCell><Checkbox :model-value="selectedUsers.includes(row.id)" :aria-label="t(`选择 ${userLabel(row)}`, `Select ${userLabel(row)}`)" @update:model-value="selectUser(row.id, $event)" /></TableCell>
+            <TableCell>
+              <div class="metric-stack overflow-hidden">
+                <span class="metric-primary truncate" :title="userLabel(row)">{{ userLabel(row) }}</span>
+                <span class="metric-muted" :title="row.username">{{ row.username }}</span>
+              </div>
+            </TableCell>
+            <TableCell>
+              <div class="metric-stack is-compact">
+                <Badge :variant="row.is_admin ? 'default' : 'secondary'">
+                  {{ row.is_admin ? t('管理员', 'Admin') : t('普通用户', 'Standard user') }}
+                </Badge>
+                <Badge :variant="isUserDisabled(row) ? 'destructive' : 'outline'">
+                  {{ isUserDisabled(row) ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}
+                </Badge>
+              </div>
+            </TableCell>
+            <TableCell>
+              <div v-if="row.tags?.length" class="flex flex-wrap gap-1">
+                <Badge v-for="tag in row.tags" :key="tag.id" variant="secondary">{{ tag.name }}</Badge>
+              </div>
+              <span v-else class="text-muted-foreground">—</span>
+            </TableCell>
+            <TableCell>
+              <div class="flex min-w-0 flex-col gap-2">
+                <QuotaProgress compact :label="t('日配额', 'Daily quota')" :remaining="row.quota.daily_remaining_usd" :total="row.quota.daily_quota_usd" :unlimited="row.quota.daily_quota_usd === null" />
+                <QuotaProgress compact :label="t('周配额', 'Weekly quota')" :remaining="row.quota.weekly_remaining_usd" :total="row.quota.weekly_quota_usd" :unlimited="row.quota.weekly_quota_usd === null" />
+                <QuotaProgress compact :label="t('额度卡', 'Cards')" :remaining="row.quota.cards_remaining_usd" :total="row.quota.cards_total_usd" />
+                <span
+                  v-if="quotaDetail(row)"
+                  class="metric-muted quota-balance-detail"
+                  :class="{ 'is-error': row.quota.sync_error || row.quota.paused }"
                 >
-                  <Pencil />
-                </Button>
-              </TableCell>
-            </TableRow>
-          </TableBody>
-        </Table>
-      </div>
+                  {{ quotaDetail(row) }}
+                </span>
+              </div>
+            </TableCell>
+            <TableCell>{{ t(`${formatInteger(row.key_count)} 个`, `${formatInteger(row.key_count)} keys`) }}</TableCell>
+            <TableCell>
+              <div class="metric-stack">
+                <span class="metric-primary">{{ formatInteger(row.today_records) }}</span>
+                <span class="metric-muted">{{ todayRequestDetail(row) }}</span>
+              </div>
+            </TableCell>
+            <TableCell>
+              <div class="metric-stack">
+                <span class="metric-primary">{{ formatCompact(row.today_total_tokens) }}</span>
+                <span class="metric-muted" :title="todayTokenDetail(row)">{{ todayTokenDetail(row) }}</span>
+              </div>
+            </TableCell>
+            <TableCell>
+              <div class="metric-stack">
+                <MoneyAmount :value="row.today_estimated_cost_usd" />
+                <span v-if="todayCostDetail(row)" class="metric-muted" :class="{ 'is-error': row.today_unpriced_records > 0 }">
+                  {{ todayCostDetail(row) }}
+                </span>
+              </div>
+            </TableCell>
+            <TableCell>
+              <div class="metric-stack">
+                <span class="model-value" :title="lastModelLabel(row)">{{ lastModelLabel(row) }}</span>
+                <span class="metric-muted">{{ lastProviderLabel(row) }}</span>
+                <span class="metric-muted">{{ formatDateTime(row.last_seen_at) }}</span>
+              </div>
+            </TableCell>
+            <TableCell class="text-right">
+              <Button variant="ghost" size="icon-sm" :aria-label="t(`管理 ${userLabel(row)} 的额度卡`, `Manage cards for ${userLabel(row)}`)" @click="manageCards(row.id)"><WalletCards /></Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="row-actions-trigger"
+                :aria-label="t(`编辑 ${userLabel(row)}`, `Edit ${userLabel(row)}`)"
+                :title="t('编辑', 'Edit')"
+                @click="editUser(row)"
+              >
+                <Pencil />
+              </Button>
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
 
       <TablePaginationFooter
+        embedded
         :page="page"
         :page-size="pageSize"
         :page-size-options="pageSizeOptions"
@@ -673,33 +595,30 @@ onMounted(refresh)
             </Field>
 
             <FieldSet>
-              <FieldLegend>{{ t('资源分组', 'Resource groups') }}</FieldLegend>
-              <FieldDescription>
-                {{ t('同一用户名下的所有 API Key 使用相同授权策略。未加入分组时只能使用公共资源。', 'All API keys of a user share the same policy. Users outside every group can use shared resources only.') }}
-              </FieldDescription>
-              <div v-if="resourceGroups.length" class="grid gap-2 sm:grid-cols-2">
+              <FieldLegend>{{ t('用户标签', 'User tags') }}</FieldLegend>
+              <div v-if="userTags.length" class="grid gap-2 sm:grid-cols-2">
                 <label
-                  v-for="group in resourceGroups"
-                  :key="group.id"
+                  v-for="tag in userTags"
+                  :key="tag.id"
                   class="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 hover:bg-muted/50"
                 >
                   <Checkbox
-                    :model-value="userGroupIds.includes(group.id)"
-                    :aria-label="t(`将用户加入 ${group.name}`, `Add user to ${group.name}`)"
-                    @update:model-value="toggleUserGroup(group.id, $event)"
+                    :model-value="userTagIds.includes(tag.id)"
+                    :aria-label="t(`将用户加入 ${tag.name}`, `Add user to ${tag.name}`)"
+                    @update:model-value="toggleUserTag(tag.id, $event)"
                   />
                   <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span class="flex items-center gap-1.5 text-sm font-medium">
                       <FolderKanban class="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      {{ group.name }}
+                      {{ tag.name }}
                     </span>
-                    <span class="truncate text-xs text-muted-foreground">{{ group.description || t('暂无描述', 'No description') }}</span>
+                    <span class="truncate text-xs text-muted-foreground">{{ tag.description || t('暂无描述', 'No description') }}</span>
                   </span>
                 </label>
               </div>
               <Alert v-else>
                 <AlertDescription>
-                  {{ t('还没有分组。可先到「分组管理」创建分组，再来为用户分配。', 'No groups exist yet. Create one in Resource Groups first, then assign users here.') }}
+                  {{ t('还没有用户标签。可先到「标签管理」创建用户标签，再来为用户分配。', 'No user tags exist yet. Create one in Tag Management first, then assign users here.') }}
                 </AlertDescription>
               </Alert>
             </FieldSet>
@@ -791,33 +710,18 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-.user-metrics {
-  grid-template-columns: repeat(4, minmax(150px, 1fr));
-}
-
-.user-metric-card {
-  min-width: 0;
-}
-
-.user-metric-card :deep([data-slot="card-header"]) {
-  padding-bottom: 10px;
-}
-
-.user-metric-card :deep([data-slot="card-content"]) {
-  padding-top: 0;
-}
-
 .user-table-panel {
   min-width: 0;
   overflow: hidden;
 }
 
-.user-table {
-  min-width: 0;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: var(--card);
+.user-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
 }
 
 .identity-fields,
@@ -883,12 +787,6 @@ onMounted(refresh)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@media (max-width: 900px) {
-  .user-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 560px) {

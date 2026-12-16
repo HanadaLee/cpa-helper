@@ -21,7 +21,7 @@ interface ChartDatum {
   count: number
 }
 
-const histogramLabels = ['0–100ms', '100–250ms', '250–500ms', '0.5–1s', '1–2.5s', '2.5–5s', '5–10s', '≥10s']
+const histogramLabels = ['0–1s', '1–2.5s', '2.5–5s', '5–10s', '10–30s', '≥30s']
 
 const props = defineProps<{
   histogram: UsageLatencyHistogram

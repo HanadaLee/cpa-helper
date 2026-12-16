@@ -2,7 +2,7 @@ import { displayCurrency, exchangeRate } from '@/shared/composables/useExchangeR
 import { currentLanguage } from '@/shared/i18n'
 import { BEIJING_OFFSET, BEIJING_OFFSET_MS } from './beijingTime'
 
-export { BEIJING_TIME_ZONE, beijingDayRange } from './beijingTime'
+export { BEIJING_TIME_ZONE, beijingDayRange, clampDateRangeToNow } from './beijingTime'
 
 export function formatInteger(value: number): string {
   return new Intl.NumberFormat(currentLanguage.value === 'zh' ? 'zh-CN' : 'en-US', {

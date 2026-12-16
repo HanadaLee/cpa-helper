@@ -23,7 +23,7 @@ const (
 	usageObservabilityWebsocket = "websocket"
 )
 
-var usageLatencyHistogramEdgesMS = []int64{0, 100, 250, 500, 1_000, 2_500, 5_000, 10_000}
+var usageLatencyHistogramEdgesMS = []int64{0, 1_000, 2_500, 5_000, 10_000, 30_000}
 
 var usageRequestSizeEdges = []int64{
 	0,
@@ -172,7 +172,11 @@ type usageObservabilityAccumulator struct {
 
 func (a *App) usageObservability(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
 	scope := accessScope(user, filters.Scope)
-	scoped, err := a.scopedFilters(r.Context(), normalizedUsageFilters(filters), scope)
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	scoped, err := a.scopedFilters(r.Context(), normalized, scope)
 	if err != nil {
 		return err
 	}
@@ -238,15 +242,22 @@ func newUsageObservabilityAccumulator() *usageObservabilityAccumulator {
 }
 
 func (a *App) loadUsageObservability(ctx context.Context, filters UsageFilters) (usageObservabilityResponse, error) {
-	start := time.Now().In(appTimeLocation).Add(-24 * time.Hour)
-	end := time.Now().In(appTimeLocation)
+	now := time.Now()
+	start := now.In(appTimeLocation).Add(-24 * time.Hour)
+	end := now.In(appTimeLocation)
 	if filters.Start != nil {
 		start = *filters.Start
 	}
 	if filters.End != nil {
 		end = *filters.End
 	}
-	where, args := usageWhere(filters)
+	if end.After(now) {
+		end = now
+	}
+	effectiveFilters := filters
+	effectiveFilters.Start = &start
+	effectiveFilters.End = &end
+	where, args := usageWhere(effectiveFilters)
 	rows, err := a.db.QueryContext(ctx, `
 		SELECT CAST(timestamp AS TEXT), latency_ms, failed, input_tokens, output_tokens, cached_tokens,
 		       cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens,

@@ -599,6 +599,7 @@ for (const language of ['zh', 'en']) {
 
 test('upstream usage list shows requests, tokens, estimated cost, unpriced usage and ambiguity', async ({ page }) => {
   await mockConfig(page)
+  await page.clock.setFixedTime(new Date('2026-12-17T06:30:00Z'))
   await page.route('**/api/upstreams', route => route.fulfill({ json: {
     sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
   } }))
@@ -613,8 +614,8 @@ test('upstream usage list shows requests, tokens, estimated cost, unpriced usage
 
   await page.goto('/admin/upstreams')
   await expect.poll(() => usageRequests.length).toBe(1)
-  expect(usageRequests[0]!.searchParams.get('start')).toContain('T00:00:00')
-  expect(usageRequests[0]!.searchParams.get('end')).toContain('T00:00:00')
+  expect(usageRequests[0]!.searchParams.get('start')).toBe('2026-12-17T00:00:00+08:00')
+  expect(usageRequests[0]!.searchParams.get('end')).toBe('2026-12-17T14:30:00+08:00')
   await expect(page.getByRole('columnheader', { name: '用量', exact: true })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: '请求', exact: true })).toHaveCount(0)
   await expect(page.getByRole('columnheader', { name: 'Token', exact: true })).toHaveCount(0)
@@ -686,6 +687,7 @@ test('upstream usage detail shows token breakdown, trend, model costs and ambigu
 
 test('upstream usage range controls reload the selected Beijing window and support custom time', async ({ page }) => {
   await mockConfig(page)
+  await page.clock.setFixedTime(new Date('2026-12-17T06:30:00Z'))
   await page.route('**/api/upstreams', route => route.fulfill({ json: {
     sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
   } }))
@@ -712,9 +714,12 @@ test('upstream usage range controls reload the selected Beijing window and suppo
     const params = new URL((await request).url()).searchParams
     const start = params.get('start')!
     const end = params.get('end')!
-    if (name === '昨日' || name === '今日') {
-      expect(start).toContain('T00:00:00')
-      expect(end).toContain('T00:00:00')
+    if (name === '昨日') {
+      expect(start).toBe('2026-12-16T00:00:00+08:00')
+      expect(end).toBe('2026-12-17T00:00:00+08:00')
+    } else if (name === '今日') {
+      expect(start).toBe('2026-12-17T00:00:00+08:00')
+      expect(end).toBe('2026-12-17T14:30:00+08:00')
     } else {
       expect(new Date(end).getTime() - new Date(start).getTime()).toBe(days * 86_400_000)
     }

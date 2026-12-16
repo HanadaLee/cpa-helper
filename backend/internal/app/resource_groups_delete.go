@@ -22,7 +22,7 @@ func (a *App) detachResourceGroupUpstreamsLocked(ctx context.Context, credential
 	if len(wanted) == 0 {
 		return nil, nil
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT group_id, credential_id, fingerprint FROM resource_group_upstreams`)
+	rows, err := a.db.QueryContext(ctx, `SELECT tag_id, credential_id, fingerprint FROM resource_tag_upstreams`)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (a *App) detachResourceGroupUpstreamsLocked(ctx context.Context, credential
 	}
 	defer tx.Rollback()
 	for _, row := range removed {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM resource_group_upstreams WHERE group_id = ? AND credential_id = ?`, row.GroupID, row.CredentialID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM resource_tag_upstreams WHERE tag_id = ? AND credential_id = ?`, row.GroupID, row.CredentialID); err != nil {
 			return nil, err
 		}
 	}
@@ -72,7 +72,7 @@ func (a *App) restoreResourceGroupUpstreamsLocked(ctx context.Context, rows []re
 	}
 	defer tx.Rollback()
 	for _, row := range rows {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_group_upstreams(group_id, credential_id, fingerprint) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, row.GroupID, row.CredentialID, row.Fingerprint); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_tag_upstreams(tag_id, credential_id, fingerprint) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, row.GroupID, row.CredentialID, row.Fingerprint); err != nil {
 			return err
 		}
 	}
@@ -94,7 +94,7 @@ func (a *App) detachResourceGroupAuthFilesLocked(ctx context.Context, authNames 
 	if len(wanted) == 0 {
 		return nil, nil
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT group_id, auth_file FROM resource_group_auth_files`)
+	rows, err := a.db.QueryContext(ctx, `SELECT tag_id, auth_file FROM resource_tag_auth_files`)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (a *App) detachResourceGroupAuthFilesLocked(ctx context.Context, authNames 
 	}
 	defer tx.Rollback()
 	for _, row := range removed {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM resource_group_auth_files WHERE group_id = ? AND auth_file = ?`, row.GroupID, row.AuthFile); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM resource_tag_auth_files WHERE tag_id = ? AND auth_file = ?`, row.GroupID, row.AuthFile); err != nil {
 			return nil, err
 		}
 	}
@@ -144,7 +144,7 @@ func (a *App) restoreResourceGroupAuthFilesLocked(ctx context.Context, rows []re
 	}
 	defer tx.Rollback()
 	for _, row := range rows {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_group_auth_files(group_id, auth_file) VALUES (?, ?) ON CONFLICT DO NOTHING`, row.GroupID, row.AuthFile); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_tag_auth_files(tag_id, auth_file) VALUES (?, ?) ON CONFLICT DO NOTHING`, row.GroupID, row.AuthFile); err != nil {
 			return err
 		}
 	}
@@ -280,7 +280,7 @@ func (a *App) deleteResourceGroupSyncStatesLocked(ctx context.Context, resourceT
 		return nil
 	}
 	for _, name := range names {
-		if _, err := a.db.ExecContext(ctx, `DELETE FROM resource_group_sync_state WHERE resource_type = ? AND resource_name = ?`, resourceType, strings.ToLower(strings.TrimSpace(name))); err != nil {
+		if _, err := a.db.ExecContext(ctx, `DELETE FROM authorization_sync_state WHERE resource_type = ? AND resource_name = ?`, resourceType, strings.ToLower(strings.TrimSpace(name))); err != nil {
 			return err
 		}
 	}

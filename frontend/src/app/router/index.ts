@@ -81,10 +81,20 @@ export const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
-          path: 'admin/groups',
-          name: 'admin-groups',
-          component: () => import('@/features/groups/views/ResourceGroupsView.vue'),
+          path: 'admin/tags',
+          name: 'admin-tags',
+          component: () => import('@/features/access/views/AccessTagsView.vue'),
           meta: { requiresAdmin: true },
+        },
+        {
+          path: 'admin/access-policies',
+          name: 'admin-access-policies',
+          component: () => import('@/features/access/views/AccessPoliciesView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'admin/groups',
+          redirect: to => ({ name: 'admin-tags', query: to.query }),
         },
         {
           path: 'admin/credential-mgmt',

@@ -35,7 +35,7 @@ async function mockCore(
     }
     if (path === '/api/codex-keeper/oauth/status') return route.fulfill({ json: { status: 'wait' } })
     if (path === '/api/codex-keeper/oauth/session') return route.fulfill({ status: 204 })
-    if (path === '/api/groups') return route.fulfill({ json: { items: [{ id: 7, name: 'VIP', description: '', created_at: '', updated_at: '', user_ids: [], upstreams: [], auth_files: [] }], sync: { last_success_at: null, last_error: '', updated_at: null } } })
+    if (path === '/api/access/resource-tags') return route.fulfill({ json: { items: [{ id: 7, name: 'VIP', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [] }], sync: { last_success_at: null, last_error: '', updated_at: null } } })
     return route.fulfill({ json: {} })
   })
   return { actions, oauthRequests }
@@ -303,7 +303,7 @@ test('upload and OAuth select a saved proxy from the dropdown', async ({ page })
   const body = (await upload).postDataBuffer()?.toString()
   expect(body).toContain(url)
   expect(body).toContain('override')
-  expect(body).toContain('group_ids')
+  expect(body).toContain('tag_ids')
   expect(body).toContain('[7]')
   await page.getByRole('button', { name: 'OAuth 登录' }).click()
   await dialog.locator('#oauth-proxy').click()
@@ -311,7 +311,7 @@ test('upload and OAuth select a saved proxy from the dropdown', async ({ page })
   await dialog.getByRole('checkbox').first().click()
   await dialog.getByRole('button', { name: /开始 .* 登录/ }).click()
   await expect.poll(() => oauthRequests[0]?.proxy_url).toBe(url)
-  await expect.poll(() => oauthRequests[0]?.group_ids).toEqual([7])
+  await expect.poll(() => oauthRequests[0]?.tag_ids).toEqual([7])
 })
 
 test('proxy dropdown offers clear, create and no manual input', async ({ page }) => {

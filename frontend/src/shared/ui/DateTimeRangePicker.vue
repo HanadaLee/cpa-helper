@@ -14,7 +14,7 @@ import {
 import { RangeCalendar } from '@/components/ui/range-calendar'
 import { Separator } from '@/components/ui/separator'
 import { useI18n } from '@/shared/i18n'
-import { formatDateTime } from '@/shared/utils/format'
+import { clampDateRangeToNow, formatDateTime } from '@/shared/utils/format'
 import TimePicker from './TimePicker.vue'
 
 const props = withDefaults(defineProps<{
@@ -74,7 +74,8 @@ const endText = computed(() => props.modelValue ? formatRangePart(props.modelVal
 const canApply = computed(() => {
   const start = parseDateTimeLocal(draftStart.value)
   const end = parseDateTimeLocal(draftEnd.value)
-  return start !== null && end !== null && start <= end
+  if (start === null || end === null) return false
+  return start <= clampDateRangeToNow([start, end])[1]
 })
 
 function syncDraft(value: [number, number] | null | undefined) {
@@ -128,10 +129,14 @@ function updateTime(target: 'start' | 'end', value: string | number) {
 function apply() {
   const start = parseDateTimeLocal(draftStart.value)
   const end = parseDateTimeLocal(draftEnd.value)
-  if (start === null || end === null || start > end) {
+  if (start === null || end === null) {
     return
   }
-  emit('update:modelValue', [start, end])
+  const clamped = clampDateRangeToNow([start, end])
+  if (start > clamped[1]) {
+    return
+  }
+  emit('update:modelValue', clamped)
   open.value = false
 }
 

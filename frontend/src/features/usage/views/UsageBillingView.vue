@@ -22,7 +22,7 @@ import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
-import { beijingDayRange, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
+import { beijingDayRange, clampDateRangeToNow, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
 
 type QuickRange = 'today' | 'yesterday' | 'last24h' | 'last3d' | 'last7d' | 'last30d'
 const route = useRoute()
@@ -36,7 +36,7 @@ const loading = ref(false)
 const exporting = ref(false)
 const page = ref(1)
 const pageSize = ref(50)
-const dateRange = ref<[number, number]>(beijingDayRange())
+const dateRange = ref<[number, number]>(clampDateRangeToNow(beijingDayRange()))
 const loadedFilters = ref<UsageFilters>({})
 const repricingFilters = ref<UsageFilters | null>(null)
 const refreshedAt = ref<number | null>(null)
@@ -65,7 +65,10 @@ const activeQuickRange = computed<QuickRange | null>(() => {
 
 function buildRange(): [number, number] {
   const quick = activeQuickRange.value
-  if (quick === 'today') return beijingDayRange()
+  if (quick === 'today') {
+    const now = Date.now()
+    return [beijingDayRange(0, now)[0], now]
+  }
   if (quick === 'yesterday') return beijingDayRange(-1)
   if (quick) {
     const days = { last24h: 1, last3d: 3, last7d: 7, last30d: 30 }[quick]
@@ -74,7 +77,7 @@ function buildRange(): [number, number] {
   }
   // Query parameters without an offset follow the API's Beijing-time convention.
   const parse = (value: string) => new Date(/(?:Z|[+-]\d\d:\d\d)$/i.test(value) ? value : `${value}+08:00`).getTime()
-  return [parse(queryValue('start')!), parse(queryValue('end')!)]
+  return clampDateRangeToNow([parse(queryValue('start')!), parse(queryValue('end')!)])
 }
 
 async function setFilter(key: string, value: string | number | null) {
@@ -88,9 +91,10 @@ function setQuickRange(value: unknown) {
 
 function setCustomRange(value: [number, number] | null) {
   if (!value) return
+  const range = clampDateRangeToNow(value)
   void router.replace({ query: {
     ...route.query, quick_range: undefined,
-    start: formatLocalDateTimeParam(value[0]), end: formatLocalDateTimeParam(value[1]),
+    start: formatLocalDateTimeParam(range[0]), end: formatLocalDateTimeParam(range[1]),
   } })
 }
 

@@ -47,6 +47,7 @@ import type {
 } from '@/shared/types/api'
 import {
   beijingDayRange,
+  clampDateRangeToNow,
   formatDateTime,
   formatInteger,
   formatLocalDateTimeParam,
@@ -125,7 +126,7 @@ function initialRange(): [number, number] | null {
 }
 
 function todayRange(): [number, number] {
-  return beijingDayRange()
+  return clampDateRangeToNow(beijingDayRange())
 }
 
 function yesterdayRange(): [number, number] {
@@ -136,7 +137,7 @@ function isTodayRange(range: [number, number] | null): boolean {
   if (!range) {
     return false
   }
-  const [todayStart, tomorrowStart] = todayRange()
+  const [todayStart, tomorrowStart] = beijingDayRange()
   return range[0] === todayStart && range[1] === tomorrowStart
 }
 
@@ -159,11 +160,12 @@ function numberFromQuery(value: unknown): number | null {
 }
 
 const initialIsAllRange = route.query.range === 'all'
-const initialDateRange = initialIsAllRange ? null : initialRange()
+const rawInitialDateRange = initialIsAllRange ? null : initialRange()
+const initialDateRange = rawInitialDateRange ? clampDateRangeToNow(rawInitialDateRange) : null
 let initialQuickRange: QuickRangeKey | null = initialIsAllRange ? 'all' : quickRangeFromQuery()
-if (!initialQuickRange && isTodayRange(initialDateRange)) {
+if (!initialQuickRange && isTodayRange(rawInitialDateRange)) {
   initialQuickRange = 'today'
-} else if (!initialQuickRange && isYesterdayRange(initialDateRange)) {
+} else if (!initialQuickRange && isYesterdayRange(rawInitialDateRange)) {
   initialQuickRange = 'yesterday'
 }
 const dateRange = ref<[number, number] | null>(
@@ -488,7 +490,7 @@ function normalizeRangeValue(value: unknown): [number, number] | null {
     typeof value[0] === 'number' &&
     typeof value[1] === 'number'
   ) {
-    return [value[0], value[1]]
+    return clampDateRangeToNow([value[0], value[1]])
   }
   return null
 }

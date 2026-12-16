@@ -358,6 +358,51 @@ func TestUpstreamUsageRequiresAdministratorAndValidatesRange(t *testing.T) {
 	upstreamUsageTestExpectStatus(t, h, valid, admin, http.StatusOK)
 }
 
+func TestUpstreamUsageClampsFutureEndAndRejectsFutureStart(t *testing.T) {
+	a, h, admin, _ := newUpstreamUsageTestEnvironment(t, "sqlite", upstreamUsageTestFixture())
+	now := time.Now().In(appTimeLocation)
+	start := now.Add(-2 * time.Hour).Truncate(time.Hour)
+	futureStart := now.Add(time.Hour)
+	futureEnd := now.Add(24 * time.Hour)
+	insertUpstreamUsageForTest(t, a, upstreamUsageTestSeed{
+		Timestamp: now.Add(-30 * time.Minute), Dedupe: "upstream-range-past", Provider: "openai-compatible-team-relay",
+		Model: "model-one", Auth: "apikey", AuthIndex: "idx-compat-one", Source: "compat-secret-one",
+		InputTokens: 100, TotalTokens: 100, BaseCostUSD: 1, CostUSD: 1,
+	})
+	insertUpstreamUsageForTest(t, a, upstreamUsageTestSeed{
+		Timestamp: now.Add(30 * time.Minute), Dedupe: "upstream-range-future", Provider: "openai-compatible-team-relay",
+		Model: "model-one", Auth: "apikey", AuthIndex: "idx-compat-one", Source: "compat-secret-one",
+		InputTokens: 900, TotalTokens: 900, BaseCostUSD: 9, CostUSD: 9,
+	})
+
+	upstreamUsageTestExpectStatus(t, h, upstreamUsageTestURL(futureStart, futureEnd), admin, http.StatusUnprocessableEntity)
+
+	before := time.Now()
+	recorder := upstreamUsageTestRequest(t, h, upstreamUsageTestURL(start, futureEnd), admin)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("future end request returned %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var response upstreamUsageTestResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode upstream usage response: %v", err)
+	}
+	gotStart, err := parseQueryTime(response.Start)
+	if err != nil || !gotStart.Equal(start) {
+		t.Fatalf("response start = %q (%v), want %v", response.Start, err, start)
+	}
+	gotEnd, err := parseQueryTime(response.End)
+	if err != nil {
+		t.Fatalf("parse response end %q: %v", response.End, err)
+	}
+	if gotEnd.After(before.Add(time.Second)) || !gotEnd.Before(futureEnd) {
+		t.Fatalf("response end = %v, want clamped to now (requested %v)", gotEnd, futureEnd)
+	}
+	rows := response.Sections["openai-compatibility"]
+	if len(rows) == 0 || rows[0].Records != 1 || rows[0].TotalTokens != 100 || math.Abs(rows[0].BaseCostUSD-1) > 1e-9 {
+		t.Fatalf("future-dated upstream usage was not excluded: %+v", rows)
+	}
+}
+
 func TestUpstreamUsageAggregatesBaseCostAndSurvivesRollupAndTail(t *testing.T) {
 	for _, engine := range []string{"sqlite", "postgres"} {
 		t.Run(engine, func(t *testing.T) {

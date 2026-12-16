@@ -15,7 +15,10 @@ import (
 const billingWorkbookContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 func (a *App) exportUsageBilling(w http.ResponseWriter, r *http.Request, filters UsageFilters) error {
-	filters = normalizedUsageFilters(filters)
+	filters, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
 	bill, err := a.buildUsageBilling(r.Context(), filters)
 	if err != nil {
 		return err

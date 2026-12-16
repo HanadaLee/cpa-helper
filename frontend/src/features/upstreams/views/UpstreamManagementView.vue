@@ -106,11 +106,11 @@ import {
   type UpstreamUsageResponse,
   type UpstreamUsageRow,
 } from '@/features/upstreams/api/upstreamApi'
-import { listResourceGroups } from '@/features/groups/api/groupsApi'
+import { listResourceTags } from '@/features/access/api/accessApi'
 import { useI18n } from '@/shared/i18n'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
-import { beijingDayRange, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam } from '@/shared/utils/format'
+import { beijingDayRange, clampDateRangeToNow, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam } from '@/shared/utils/format'
 
 interface SectionDefinition {
   name: UpstreamSection
@@ -189,7 +189,7 @@ const configRevision = ref('')
 const usageResponse = ref<UpstreamUsageResponse | null>(null)
 const usageLoading = ref(false)
 const usageError = ref('')
-const dateRange = ref<[number, number]>(beijingDayRange())
+const dateRange = ref<[number, number]>(clampDateRangeToNow(beijingDayRange()))
 const activeQuickRange = ref<QuickRange | null>('today')
 const activeSection = ref<UpstreamSection>('gemini-api-key')
 const searchText = ref('')
@@ -214,7 +214,7 @@ const sections = reactive<Record<UpstreamSection, UpstreamItem[]>>({
   'vertex-api-key': [],
   'openai-compatibility': [],
 })
-const groupNamesByCredential = ref<Record<string, string[]>>({})
+const tagNamesByCredential = ref<Record<string, string[]>>({})
 const form = reactive<UpstreamForm>(emptyForm())
 let usageSequence = 0
 
@@ -432,7 +432,7 @@ function formatUsageRangeLabel(): string {
 
 function buildQuickRange(value: QuickRange): [number, number] {
   const now = Date.now()
-  if (value === 'today') return beijingDayRange(0, now)
+  if (value === 'today') return [beijingDayRange(0, now)[0], now]
   if (value === 'yesterday') return beijingDayRange(-1, now)
   const days = { last24h: 1, last3d: 3, last7d: 7, last30d: 30 }[value]
   return [now - days * 86_400_000, now]
@@ -479,7 +479,7 @@ function selectQuickRange(value: unknown) {
 function setCustomRange(value: [number, number] | null) {
   if (!value) return
   activeQuickRange.value = null
-  dateRange.value = value
+  dateRange.value = clampDateRangeToNow(value)
   void loadUsage()
 }
 
@@ -527,33 +527,33 @@ async function reloadAfterMutation() {
   if (!loadError.value) await loadUsage()
 }
 
-async function loadGroupMemberships() {
+async function loadTagMemberships() {
   try {
-    const response = await listResourceGroups()
+    const response = await listResourceTags()
     const next: Record<string, string[]> = {}
-    for (const group of Array.isArray(response.items) ? response.items : []) {
-      for (const upstream of group.upstreams ?? []) {
+    for (const tag of Array.isArray(response.items) ? response.items : []) {
+      for (const upstream of tag.upstreams ?? []) {
         const credentialID = upstream.credential_id || upstream.key
         if (!credentialID) continue
-        next[credentialID] = [...(next[credentialID] ?? []), group.name]
+        next[credentialID] = [...(next[credentialID] ?? []), tag.name]
       }
     }
-    groupNamesByCredential.value = next
+    tagNamesByCredential.value = next
   } catch {
-    groupNamesByCredential.value = {}
+    tagNamesByCredential.value = {}
   }
 }
 
-function upstreamGroupNames(section: UpstreamSection, item: UpstreamItem): string[] {
+function upstreamTagNames(section: UpstreamSection, item: UpstreamItem): string[] {
   if (section === 'openai-compatibility') {
     const names = new Set<string>()
     for (const entry of readObjectArray(item, 'api-key-entries')) {
       const credentialID = readString(entry, 'credential-id').toLowerCase()
-      for (const name of groupNamesByCredential.value[credentialID] ?? []) names.add(name)
+      for (const name of tagNamesByCredential.value[credentialID] ?? []) names.add(name)
     }
     return [...names]
   }
-  return groupNamesByCredential.value[readString(item, 'credential-id').toLowerCase()] ?? []
+  return tagNamesByCredential.value[readString(item, 'credential-id').toLowerCase()] ?? []
 }
 
 function formFromItem(item: UpstreamItem): UpstreamForm {
@@ -1003,7 +1003,7 @@ function confirmDelete(row: UpstreamTableRow) {
 }
 
 void loadAll()
-void loadGroupMemberships()
+void loadTagMemberships()
 </script>
 
 <template>
@@ -1165,8 +1165,8 @@ void loadGroupMemberships()
                         {{ upstreamTitle(row.section, row.item, row.index) }}
                       </strong>
                       <code>{{ maskSecret(primaryAPIKey(row.section, row.item)) }}</code>
-                      <div v-if="upstreamGroupNames(row.section, row.item).length" class="flex flex-wrap gap-1">
-                        <Badge v-for="groupName in upstreamGroupNames(row.section, row.item)" :key="groupName" variant="outline">{{ groupName }}</Badge>
+                      <div v-if="upstreamTagNames(row.section, row.item).length" class="flex flex-wrap gap-1">
+                        <Badge v-for="tagName in upstreamTagNames(row.section, row.item)" :key="tagName" variant="outline">{{ tagName }}</Badge>
                       </div>
                     </div>
                   </TableCell>

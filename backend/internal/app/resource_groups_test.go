@@ -30,6 +30,7 @@ type rgFakeCore struct {
 	apiKeyConfigPuts int
 	enforceRules     bool
 	failConfigPut    bool
+	failAllowlistPut bool
 }
 
 func newRGFakeCore() *rgFakeCore {
@@ -266,6 +267,10 @@ func (f *rgFakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = json.NewEncoder(w).Encode(f.rules)
 		case http.MethodPut:
+			if f.failAllowlistPut {
+				http.Error(w, "injected authorization sync failure", http.StatusInternalServerError)
+				return
+			}
 			if r.Header.Get("If-Match") != f.etagLocked() {
 				w.WriteHeader(http.StatusPreconditionFailed)
 				_, _ = w.Write([]byte(`{"error":"config_revision_conflict"}`))
@@ -423,173 +428,6 @@ func rgRequireAbsent(t *testing.T, core *rgFakeCore, section, resource string) {
 	}
 }
 
-func TestDeletingGroupedUpstreamReleasesMembershipAndAllowlist(t *testing.T) {
-	core := newRGFakeCore()
-	core.enforceRules = true
-	h, adminCookies := cpaManagementTestClient(t, core)
-	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
-	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
-	aliceScope := rgCallerScope(aliceKey.APIKey)
-
-	var resources struct {
-		Upstreams []rgUpstreamInventory `json:"upstreams"`
-	}
-	requestJSON(t, h, http.MethodGet, "/api/groups/resources", nil, adminCookies, &resources)
-	if len(resources.Upstreams) < 2 {
-		t.Fatalf("upstream inventory = %+v", resources.Upstreams)
-	}
-	credentialID := core.credentialIDs("codex", 0, 0)
-	var created rgGroupEnvelope
-	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
-		"name": "VIP", "description": "", "user_ids": []int{alice.ID},
-		"upstreams": []string{resources.Upstreams[0].Key}, "auth_files": []string{},
-	}, adminCookies, &created)
-	credentialID = core.credentialIDs("codex", 0, 0)
-	if credentialID == "" || created.Item.ID == 0 || len(created.Item.Upstreams) != 1 {
-		t.Fatalf("created group = %+v, credential = %q", created, credentialID)
-	}
-	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
-
-	var section struct {
-		Items      []map[string]any `json:"items"`
-		APIVersion int              `json:"api_version"`
-		Revision   string           `json:"revision"`
-	}
-	requestJSON(t, h, http.MethodGet, "/api/upstreams/codex-api-key", nil, adminCookies, &section)
-	if len(section.Items) != 2 || section.APIVersion != 8 {
-		t.Fatalf("upstream section = %+v", section)
-	}
-	remaining := make([]map[string]any, 0, len(section.Items)-1)
-	for _, item := range section.Items {
-		if item["api-key"] != "upstream-secret-one" {
-			remaining = append(remaining, item)
-		}
-	}
-
-	requestJSON(t, h, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{
-		"items": remaining, "api_version": section.APIVersion, "revision": section.Revision,
-	}, adminCookies, nil)
-
-	if credentialID = core.credentialIDs("codex", 0, 1); credentialID != "" {
-		t.Fatalf("deleted upstream still has credential id %q", credentialID)
-	}
-	rgRequireAbsent(t, core, "upstream-api-keys", strings.ToLower(created.Item.Upstreams[0].CredentialID))
-	var groups rgGroupList
-	requestJSON(t, h, http.MethodGet, "/api/groups", nil, adminCookies, &groups)
-	if len(groups.Items) != 1 || len(groups.Items[0].Upstreams) != 0 || groups.Sync.LastError != "" {
-		t.Fatalf("group after upstream delete = %+v", groups)
-	}
-}
-
-func TestDeletingGroupedCredentialReleasesMembershipAndAllowlist(t *testing.T) {
-	core := newRGFakeCore()
-	core.enforceRules = true
-	h, adminCookies := cpaManagementTestClient(t, core)
-	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
-	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
-	aliceScope := rgCallerScope(aliceKey.APIKey)
-
-	var created rgGroupEnvelope
-	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
-		"name": "VIP", "description": "", "user_ids": []int{alice.ID},
-		"upstreams": []string{}, "auth_files": []string{"fixture.json"},
-	}, adminCookies, &created)
-	if created.Item.ID == 0 {
-		t.Fatalf("created group = %+v", created)
-	}
-	rgRequireRefs(t, core, "auth-files", "fixture.json", aliceScope)
-
-	requestJSON(t, h, http.MethodDelete, "/api/codex-keeper/accounts/fixture.json", nil, adminCookies, nil)
-
-	rgRequireAbsent(t, core, "auth-files", "fixture.json")
-	core.mu.Lock()
-	remainingFiles := len(core.files)
-	core.mu.Unlock()
-	if remainingFiles != 1 {
-		t.Fatalf("remaining auth files = %d, want 1", remainingFiles)
-	}
-	var groups rgGroupList
-	requestJSON(t, h, http.MethodGet, "/api/groups", nil, adminCookies, &groups)
-	if len(groups.Items) != 1 || len(groups.Items[0].AuthFiles) != 0 || groups.Sync.LastError != "" {
-		t.Fatalf("group after credential delete = %+v", groups)
-	}
-}
-
-func TestFailedGroupedUpstreamDeleteRestoresMembershipAndAllowlist(t *testing.T) {
-	core := newRGFakeCore()
-	core.enforceRules = true
-	h, adminCookies := cpaManagementTestClient(t, core)
-	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
-	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
-	aliceScope := rgCallerScope(aliceKey.APIKey)
-
-	var resources struct {
-		Upstreams []rgUpstreamInventory `json:"upstreams"`
-	}
-	requestJSON(t, h, http.MethodGet, "/api/groups/resources", nil, adminCookies, &resources)
-	var created rgGroupEnvelope
-	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
-		"name": "VIP", "description": "", "user_ids": []int{alice.ID},
-		"upstreams": []string{resources.Upstreams[0].Key}, "auth_files": []string{},
-	}, adminCookies, &created)
-	credentialID := core.credentialIDs("codex", 0, 0)
-	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
-
-	var section struct {
-		Items      []map[string]any `json:"items"`
-		APIVersion int              `json:"api_version"`
-		Revision   string           `json:"revision"`
-	}
-	requestJSON(t, h, http.MethodGet, "/api/upstreams/codex-api-key", nil, adminCookies, &section)
-	remaining := make([]map[string]any, 0, len(section.Items)-1)
-	for _, item := range section.Items {
-		if item["api-key"] != "upstream-secret-one" {
-			remaining = append(remaining, item)
-		}
-	}
-	core.mu.Lock()
-	core.failConfigPut = true
-	core.mu.Unlock()
-	requestJSONExpectStatus(t, h, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{
-		"items": remaining, "api_version": section.APIVersion, "revision": section.Revision,
-	}, adminCookies, http.StatusUnprocessableEntity)
-
-	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
-	if got := core.credentialIDs("codex", 0, 0); got != credentialID {
-		t.Fatalf("upstream credential after rollback = %q, want %q", got, credentialID)
-	}
-	var groups rgGroupList
-	requestJSON(t, h, http.MethodGet, "/api/groups", nil, adminCookies, &groups)
-	if len(groups.Items) != 1 || len(groups.Items[0].Upstreams) != 1 || groups.Items[0].Upstreams[0].CredentialID != credentialID {
-		t.Fatalf("group after failed upstream delete = %+v", groups)
-	}
-}
-
-func rgCreateUser(t *testing.T, h http.Handler, adminCookies []*http.Cookie, username string) (backendApp.UserSummaryResponse, []*http.Cookie) {
-	t.Helper()
-	var user backendApp.UserSummaryResponse
-	requestJSON(t, h, http.MethodPost, "/api/users", map[string]any{
-		"username": username, "password": "test-password", "nickname": strings.ToUpper(username[:1]) + username[1:], "is_admin": false,
-	}, adminCookies, &user)
-	requestJSON(t, h, http.MethodPut, fmt.Sprintf("/api/users/%d/quota", user.ID), map[string]any{
-		"daily_quota_usd": 1000, "weekly_quota_usd": 1000,
-	}, adminCookies, nil)
-	loginCookies := requestJSON(t, h, http.MethodPost, "/api/auth/login", map[string]any{
-		"username": username, "password": "test-password",
-	}, nil, nil)
-	return user, loginCookies
-}
-
-func rgCreateKey(t *testing.T, h http.Handler, cookies []*http.Cookie, description string) apiKeyCreateResponse {
-	t.Helper()
-	var key apiKeyCreateResponse
-	requestJSON(t, h, http.MethodPost, "/api/api-keys", map[string]any{"description": description}, cookies, &key)
-	if key.APIKey == "" || key.APIKeyHash == "" {
-		t.Fatalf("empty API key response: %+v", key)
-	}
-	return key
-}
-
 type rgUpstreamInventory struct {
 	Key          string `json:"key"`
 	CredentialID string `json:"credential_id"`
@@ -601,199 +439,132 @@ type rgUpstreamInventory struct {
 	Assignable   bool   `json:"assignable"`
 }
 
-type rgGroupResponse struct {
-	ID        int64    `json:"id"`
-	Name      string   `json:"name"`
-	UserIDs   []int    `json:"user_ids"`
-	AuthFiles []string `json:"auth_files"`
+type rgSyncResponse struct {
+	LastSuccessAt *string `json:"last_success_at"`
+	LastError     string  `json:"last_error"`
+	UpdatedAt     *string `json:"updated_at"`
+}
+type accessResourceTagResponse struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
 	Upstreams []struct {
 		CredentialID string `json:"credential_id"`
 		Fingerprint  string `json:"fingerprint"`
 		Key          string `json:"key"`
 	} `json:"upstreams"`
+	AuthFiles []string `json:"auth_files"`
 }
 
-type rgSyncResponse struct {
-	LastError string `json:"last_error"`
+func rgCreateUser(t *testing.T, h http.Handler, adminCookies []*http.Cookie, username string) (backendApp.UserSummaryResponse, []*http.Cookie) {
+	t.Helper()
+	var user backendApp.UserSummaryResponse
+	requestJSON(t, h, http.MethodPost, "/api/users", map[string]any{
+		"username": username, "password": "test-password", "nickname": username, "is_admin": false,
+	}, adminCookies, &user)
+	requestJSON(t, h, http.MethodPut, fmt.Sprintf("/api/users/%d/quota", user.ID), map[string]any{
+		"daily_quota_usd": 1000, "weekly_quota_usd": 1000,
+	}, adminCookies, nil)
+	return user, rgLogin(t, h, username, "test-password")
 }
 
-type rgGroupEnvelope struct {
-	Item rgGroupResponse `json:"item"`
-	Sync rgSyncResponse  `json:"sync"`
+func rgLogin(t *testing.T, h http.Handler, username, password string) []*http.Cookie {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	request := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	h.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("login %s = %d: %s", username, recorder.Code, recorder.Body.String())
+	}
+	return recorder.Result().Cookies()
 }
 
-type rgGroupList struct {
-	Items []rgGroupResponse `json:"items"`
-	Sync  rgSyncResponse    `json:"sync"`
+func rgCreateKey(t *testing.T, h http.Handler, cookies []*http.Cookie, description string) apiKeyCreateResponse {
+	t.Helper()
+	var key apiKeyCreateResponse
+	requestJSON(t, h, http.MethodPost, "/api/api-keys", map[string]any{"description": description}, cookies, &key)
+	return key
 }
 
-func TestResourceGroupsAuthorizationSyncLifecycle(t *testing.T) {
+func accessTagID(t *testing.T, response map[string]any) int {
+	t.Helper()
+	item, ok := response["item"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing item: %#v", response)
+	}
+	id, ok := item["id"].(float64)
+	if !ok {
+		t.Fatalf("missing id: %#v", item)
+	}
+	return int(id)
+}
+
+func TestAccessTagsAllowDenyAndIntersectionRules(t *testing.T) {
 	core := newRGFakeCore()
-	manualFixture := strings.Repeat("1", 64)
-	manualOnly := strings.Repeat("2", 64)
-	manualUpstream := strings.Repeat("3", 64)
-	manualModel := strings.Repeat("4", 64)
-	externalManual := strings.Repeat("5", 64)
-	core.seedManualRules(manualFixture, manualOnly, manualUpstream, manualModel)
-
+	core.enforceRules = true
 	h, adminCookies := cpaManagementTestClient(t, core)
-	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
-	bob, bobCookies := rgCreateUser(t, h, adminCookies, "bob")
-	aliceKey1 := rgCreateKey(t, h, aliceCookies, "alice-1")
-	aliceKey2 := rgCreateKey(t, h, aliceCookies, "alice-2")
-	bobKey := rgCreateKey(t, h, bobCookies, "bob-1")
-	aliceScope1, aliceScope2, bobScope := rgCallerScope(aliceKey1.APIKey), rgCallerScope(aliceKey2.APIKey), rgCallerScope(bobKey.APIKey)
+	alice, _ := rgCreateUser(t, h, adminCookies, "alice")
+	bob, _ := rgCreateUser(t, h, adminCookies, "bob")
+	aliceKey := rgCreateKey(t, h, rgLogin(t, h, "alice", "test-password"), "alice-1")
+	bobKey := rgCreateKey(t, h, rgLogin(t, h, "bob", "test-password"), "bob-1")
+	aliceScope, bobScope := rgCallerScope(aliceKey.APIKey), rgCallerScope(bobKey.APIKey)
 
 	var resources struct {
-		Users       []resourceGroupUserResponse       `json:"users"`
-		Upstreams   []rgUpstreamInventory             `json:"upstreams"`
-		Credentials []resourceGroupCredentialResponse `json:"credentials"`
-		CoreError   string                            `json:"core_error"`
+		Upstreams []rgUpstreamInventory `json:"upstreams"`
 	}
-	requestJSON(t, h, http.MethodGet, "/api/groups/resources", nil, adminCookies, &resources)
-	if resources.CoreError != "" || len(resources.Users) != 3 || len(resources.Credentials) != 2 || len(resources.Upstreams) != 2 {
-		t.Fatalf("resource inventory = %+v", resources)
+	requestJSON(t, h, http.MethodGet, "/api/access/resources", nil, adminCookies, &resources)
+	if len(resources.Upstreams) < 2 {
+		t.Fatalf("upstream inventory = %+v", resources.Upstreams)
 	}
-	if !resources.Upstreams[0].Assignable || resources.Upstreams[0].Key != "fp:"+resources.Upstreams[0].Fingerprint {
-		t.Fatalf("first upstream = %+v", resources.Upstreams[0])
-	}
-	if strings.Contains(resources.Upstreams[0].KeyHint, "upstream-secret-one") || resources.Upstreams[0].KeyHint != "upst••••-one" {
-		t.Fatalf("upstream hint leaked or changed: %q", resources.Upstreams[0].KeyHint)
-	}
+	requestJSON(t, h, http.MethodPut, "/api/access/users/"+fmt.Sprint(alice.ID), map[string]any{"tag_ids": []int{}}, adminCookies, nil)
 
-	var created rgGroupEnvelope
-	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
-		"name": "VIP", "description": "priority users",
-		"user_ids": []int{alice.ID}, "upstreams": []string{resources.Upstreams[0].Key}, "auth_files": []string{"fixture.json"},
-	}, adminCookies, &created)
-	if created.Item.ID == 0 || created.Sync.LastError != "" || len(created.Item.Upstreams) != 1 {
-		t.Fatalf("created group = %+v", created)
-	}
-	vipID := created.Item.ID
-	upstreamCredentialID := core.credentialIDs("codex", 0, 0)
-	if upstreamCredentialID == "" || upstreamCredentialID != created.Item.Upstreams[0].CredentialID {
-		t.Fatalf("generated credential id = %q, group = %+v", upstreamCredentialID, created.Item.Upstreams[0])
-	}
-	rgRequireRefs(t, core, "auth-files", "fixture.json", manualFixture, aliceScope1, aliceScope2)
-	rgRequireRefs(t, core, "upstream-api-keys", upstreamCredentialID, aliceScope1, aliceScope2)
-	rgRequireRefs(t, core, "auth-files", "manual.json", manualOnly)
-	rgRequireRefs(t, core, "upstream-api-keys", "manual-upstream", manualUpstream)
-	rgRequireRefs(t, core, "models", "private-model", manualModel)
-
-	// Every API key owned by a grouped user inherits the same group authorization.
-	aliceKey3 := rgCreateKey(t, h, aliceCookies, "alice-3")
-	aliceScope3 := rgCallerScope(aliceKey3.APIKey)
-	rgRequireRefs(t, core, "auth-files", "fixture.json", manualFixture, aliceScope1, aliceScope2, aliceScope3)
-	rgRequireRefs(t, core, "upstream-api-keys", upstreamCredentialID, aliceScope1, aliceScope2, aliceScope3)
-
-	// A user update can maintain group membership too.
-	var updatedUser backendApp.UserSummaryResponse
-	requestJSON(t, h, http.MethodPut, fmt.Sprintf("/api/users/%d", alice.ID), map[string]any{
-		"username": "alice", "nickname": "Alice", "is_admin": false, "group_ids": []int{int(vipID)},
-	}, adminCookies, &updatedUser)
-	if len(updatedUser.Groups) != 1 || updatedUser.Groups[0].ID != vipID {
-		t.Fatalf("updated user groups = %+v", updatedUser.Groups)
+	var aliceTag, bobTag, resourceTag map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "VIP", "user_ids": []int{alice.ID}}, adminCookies, &aliceTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "Blocked", "user_ids": []int{bob.ID}}, adminCookies, &bobTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Paid", "upstreams": []string{resources.Upstreams[0].Key}}, adminCookies, &resourceTag)
+	aliceTagID, bobTagID, resourceTagID := accessTagID(t, aliceTag), accessTagID(t, bobTag), accessTagID(t, resourceTag)
+	requestJSON(t, h, http.MethodGet, "/api/access/resources", nil, adminCookies, &resources)
+	credentialID := strings.ToLower(resources.Upstreams[0].CredentialID)
+	if credentialID == "" {
+		t.Fatal("assigned upstream must receive a stable credential-id")
 	}
 
-	// Bob joining an existing group extends the union of authorized keys.
-	requestJSON(t, h, http.MethodPut, fmt.Sprintf("/api/groups/%d", vipID), map[string]any{
-		"name": "VIP", "description": "priority users",
-		"user_ids": []int{alice.ID, bob.ID}, "upstreams": []string{upstreamCredentialID}, "auth_files": []string{"fixture.json"},
-	}, adminCookies, &created)
-	rgRequireRefs(t, core, "auth-files", "fixture.json", manualFixture, aliceScope1, aliceScope2, aliceScope3, bobScope)
-	rgRequireRefs(t, core, "upstream-api-keys", upstreamCredentialID, aliceScope1, aliceScope2, aliceScope3, bobScope)
+	// A tagged resource with no allow policy is deny-all, never shared.
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID)
 
-	// A group with no users denies every unmanaged resource that it contains.
-	secondUpstream := resources.Upstreams[1]
-	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
-		"name": "DenyAll", "description": "", "user_ids": []int{},
-		"upstreams": []string{secondUpstream.Key}, "auth_files": []string{"other.json"},
-	}, adminCookies, &created)
-	denyGroupID := created.Item.ID
-	secondCredentialID := core.credentialIDs("codex", 0, 1)
-	rgRequireRefs(t, core, "upstream-api-keys", secondCredentialID)
-	rgRequireRefs(t, core, "auth-files", "other.json")
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Allow VIP", "effect": "allow", "user_tag_ids": []int{aliceTagID}, "resource_tag_ids": []int{resourceTagID}}, adminCookies, nil)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
 
-	// Resources may belong to multiple groups; membership is a union.
-	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
-		"name": "Ops", "description": "", "user_ids": []int{bob.ID},
-		"upstreams": []string{secondCredentialID}, "auth_files": []string{"other.json"},
-	}, adminCookies, &created)
-	opsID := created.Item.ID
-	rgRequireRefs(t, core, "upstream-api-keys", secondCredentialID, bobScope)
-	rgRequireRefs(t, core, "auth-files", "other.json", bobScope)
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Deny Blocked", "effect": "deny", "user_tag_ids": []int{bobTagID}, "resource_tag_ids": []int{resourceTagID}}, adminCookies, nil)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
 
-	// A concurrent administrator edit causes one retry; the new manual rule is retained.
-	core.addManualRefOnNextAllowlistPut("fixture.json", externalManual)
-	requestJSON(t, h, http.MethodPut, fmt.Sprintf("/api/groups/%d", vipID), map[string]any{
-		"name": "VIP", "description": "priority users",
-		"user_ids": []int{alice.ID}, "upstreams": []string{upstreamCredentialID}, "auth_files": []string{"fixture.json"},
-	}, adminCookies, &created)
-	rgRequireRefs(t, core, "auth-files", "fixture.json", manualFixture, externalManual, aliceScope1, aliceScope2, aliceScope3)
-	rgRequireRefs(t, core, "upstream-api-keys", upstreamCredentialID, aliceScope1, aliceScope2, aliceScope3)
-
-	// Removing groups restores manual rules and removes generated deny-all/shared rules.
-	for _, groupID := range []int64{vipID, opsID, denyGroupID} {
-		requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/groups/%d", groupID), nil, adminCookies, nil)
-	}
-	rgRequireRefs(t, core, "auth-files", "fixture.json", manualFixture, externalManual)
-	rgRequireRefs(t, core, "auth-files", "manual.json", manualOnly)
-	rgRequireRefs(t, core, "upstream-api-keys", "manual-upstream", manualUpstream)
-	rgRequireRefs(t, core, "models", "private-model", manualModel)
-	rgRequireAbsent(t, core, "auth-files", "other.json")
-	rgRequireAbsent(t, core, "upstream-api-keys", upstreamCredentialID)
-	rgRequireAbsent(t, core, "upstream-api-keys", secondCredentialID)
-
-	var remaining rgGroupList
-	requestJSON(t, h, http.MethodGet, "/api/groups", nil, adminCookies, &remaining)
-	if len(remaining.Items) != 0 || remaining.Sync.LastError != "" {
-		t.Fatalf("groups after delete = %+v", remaining)
-	}
+	// Adding an unrelated resource tag does not bypass a deny on an existing tag.
+	var quarantine map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Quarantine", "upstreams": []string{resources.Upstreams[0].Key}}, adminCookies, &quarantine)
+	quarantineID := accessTagID(t, quarantine)
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Deny VIP quarantine", "effect": "deny", "user_tag_ids": []int{aliceTagID}, "resource_tag_ids": []int{quarantineID}}, adminCookies, nil)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID)
+	rgRequireAbsent(t, core, "upstream-api-keys", "unrelated-upstream")
+	_ = bobScope
 }
 
-type resourceGroupUserResponse struct {
-	ID       int    `json:"id"`
-	Username string `json:"username"`
-}
-
-type resourceGroupCredentialResponse struct {
-	Name     string `json:"name"`
-	Key      string `json:"key"`
-	Provider string `json:"provider"`
-	Email    string `json:"email"`
-	Label    string `json:"label"`
-}
-
-func TestResourceGroupsAdminOnlyAndGroupIDValidation(t *testing.T) {
-	core := newRGFakeCore()
-	core.rulesPresent = false
-	h, adminCookies := cpaManagementTestClient(t, core)
-	_, memberCookies := rgCreateUser(t, h, adminCookies, "member")
-	requestJSONExpectStatus(t, h, http.MethodGet, "/api/groups", nil, memberCookies, http.StatusForbidden)
-	requestJSONExpectStatus(t, h, http.MethodPost, "/api/groups", map[string]any{"name": "X"}, memberCookies, http.StatusForbidden)
-	requestJSONExpectStatus(t, h, http.MethodPost, "/api/groups", map[string]any{"name": "X", "user_ids": []int{99999}}, adminCookies, http.StatusUnprocessableEntity)
-	requestJSONExpectStatus(t, h, http.MethodPost, "/api/groups", map[string]any{"name": "X", "auth_files": []string{"../secret.json"}}, adminCookies, http.StatusUnprocessableEntity)
-}
-
-func TestResourceGroupsUploadAndOAuthGroupPreselection(t *testing.T) {
+func TestAccessUploadAndOAuthUseResourceTags(t *testing.T) {
 	core := newRGFakeCore()
 	h, adminCookies := cpaManagementTestClient(t, core)
 	adminKey := rgCreateKey(t, h, adminCookies, "admin")
 	adminScope := rgCallerScope(adminKey.APIKey)
-
-	var created rgGroupEnvelope
-	requestJSON(t, h, http.MethodPost, "/api/groups", map[string]any{
-		"name": "Onboarding", "description": "", "user_ids": []int{1}, "upstreams": []string{}, "auth_files": []string{},
-	}, adminCookies, &created)
-	groupID := created.Item.ID
+	requestJSON(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{}}, adminCookies, nil)
+	var userTag map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "Admins", "user_ids": []int{1}}, adminCookies, &userTag)
+	var resourceTag map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Onboarding"}, adminCookies, &resourceTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Admin access", "effect": "allow", "user_tag_ids": []int{accessTagID(t, userTag)}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, nil)
 
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
-	_ = writer.WriteField("group_ids", fmt.Sprintf(`[%d]`, groupID))
-	part, err := writer.CreateFormFile("file", "uploaded.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_ = writer.WriteField("tag_ids", fmt.Sprintf(`[%d]`, accessTagID(t, resourceTag)))
+	part, _ := writer.CreateFormFile("file", "uploaded.json")
 	_, _ = part.Write([]byte(`{"type":"codex","email":"uploaded@example.invalid"}`))
 	_ = writer.Close()
 	request := httptest.NewRequest(http.MethodPost, "/api/codex-keeper/auth-files", body)
@@ -806,37 +577,246 @@ func TestResourceGroupsUploadAndOAuthGroupPreselection(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("upload status = %d: %s", recorder.Code, recorder.Body.String())
 	}
-	var uploaded struct {
-		Uploaded       int      `json:"uploaded"`
-		Files          []string `json:"files"`
-		GroupSyncError string   `json:"group_sync_error"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &uploaded); err != nil {
-		t.Fatal(err)
-	}
-	if uploaded.Uploaded != 1 || len(uploaded.Files) != 1 || uploaded.GroupSyncError != "" {
-		t.Fatalf("upload response = %+v", uploaded)
-	}
 	rgRequireRefs(t, core, "auth-files", "uploaded.json", adminScope)
 
 	var oauthStart struct {
 		URL   string `json:"url"`
 		State string `json:"state"`
 	}
-	requestJSON(t, h, http.MethodPost, "/api/codex-keeper/oauth/start", map[string]any{
-		"provider": "codex", "group_ids": []int{int(groupID)},
-	}, adminCookies, &oauthStart)
-	if oauthStart.URL == "" || oauthStart.State == "" {
-		t.Fatalf("oauth start = %+v", oauthStart)
-	}
+	requestJSON(t, h, http.MethodPost, "/api/codex-keeper/oauth/start", map[string]any{"provider": "codex", "tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, &oauthStart)
 	var oauthStatus struct {
-		Status         string `json:"status"`
-		AuthID         string `json:"auth_id"`
-		GroupSyncError string `json:"group_sync_error"`
+		Status       string `json:"status"`
+		AuthID       string `json:"auth_id"`
+		TagSyncError string `json:"tag_sync_error"`
 	}
+	core.mu.Lock()
+	core.failAllowlistPut = true
+	core.mu.Unlock()
 	requestJSON(t, h, http.MethodGet, "/api/codex-keeper/oauth/status?state="+oauthStart.State, nil, adminCookies, &oauthStatus)
-	if oauthStatus.Status != "ok" || oauthStatus.AuthID != "oauth-new.json" || oauthStatus.GroupSyncError != "" {
-		t.Fatalf("oauth status = %+v", oauthStatus)
+	if oauthStatus.Status != "ok" || oauthStatus.TagSyncError == "" {
+		t.Fatalf("oauth status should surface sync failure = %+v", oauthStatus)
+	}
+	rgRequireAbsent(t, core, "auth-files", "oauth-new.json")
+	core.mu.Lock()
+	core.failAllowlistPut = false
+	core.mu.Unlock()
+	oauthStatus = struct {
+		Status       string `json:"status"`
+		AuthID       string `json:"auth_id"`
+		TagSyncError string `json:"tag_sync_error"`
+	}{}
+	requestJSON(t, h, http.MethodGet, "/api/codex-keeper/oauth/status?state="+oauthStart.State, nil, adminCookies, &oauthStatus)
+	if oauthStatus.Status != "ok" || oauthStatus.TagSyncError != "" {
+		t.Fatalf("oauth retry status = %+v", oauthStatus)
 	}
 	rgRequireRefs(t, core, "auth-files", "oauth-new.json", adminScope)
+}
+
+func TestAccessDenyOverridesManualAndDisableRevokes(t *testing.T) {
+	core := newRGFakeCore()
+	h, adminCookies := cpaManagementTestClient(t, core)
+	alice, _ := rgCreateUser(t, h, adminCookies, "alice")
+	aliceKey := rgCreateKey(t, h, rgLogin(t, h, "alice", "test-password"), "alice")
+	aliceScope := rgCallerScope(aliceKey.APIKey)
+	manualOnly := strings.Repeat("b", 64)
+	core.seedManualRules(aliceScope, manualOnly, "", "")
+	var userTag, resourceTag, policy map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "VIP", "user_ids": []int{alice.ID}}, adminCookies, &userTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Paid", "auth_files": []string{"fixture.json"}}, adminCookies, &resourceTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Allow VIP", "effect": "allow", "user_tag_ids": []int{accessTagID(t, userTag)}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, &policy)
+	rgRequireRefs(t, core, "auth-files", "fixture.json", aliceScope)
+	var deny map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Deny VIP", "effect": "deny", "user_tag_ids": []int{accessTagID(t, userTag)}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, &deny)
+	if deny["item"].(map[string]any)["effect"] != "deny" {
+		t.Fatalf("deny policy was not persisted: %#v", deny)
+	}
+	if fmt.Sprint(deny["item"].(map[string]any)["user_tag_ids"]) != fmt.Sprint([]any{float64(accessTagID(t, userTag))}) || fmt.Sprint(deny["item"].(map[string]any)["resource_tag_ids"]) != fmt.Sprint([]any{float64(accessTagID(t, resourceTag))}) {
+		t.Fatalf("deny policy tag bindings were not persisted: %#v", deny)
+	}
+	rgRequireRefs(t, core, "auth-files", "fixture.json")
+	denyID := int(deny["item"].(map[string]any)["id"].(float64))
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/policies/%d", denyID), nil, adminCookies, nil)
+	rgRequireRefs(t, core, "auth-files", "fixture.json", aliceScope)
+	requestJSON(t, h, http.MethodPost, fmt.Sprintf("/api/users/%d/disable", alice.ID), nil, adminCookies, nil)
+	core.mu.Lock()
+	for _, apiKey := range core.apiKeys {
+		if apiKey == aliceKey.APIKey {
+			core.mu.Unlock()
+			t.Fatal("disabled user's API key remained active in Core")
+		}
+	}
+	core.mu.Unlock()
+	requestJSON(t, h, http.MethodPost, fmt.Sprintf("/api/users/%d/enable", alice.ID), nil, adminCookies, nil)
+	rgRequireRefs(t, core, "auth-files", "fixture.json", aliceScope)
+	rgRequireRefs(t, core, "auth-files", "manual.json", manualOnly)
+	rgRequireAbsent(t, core, "auth-files", "other.json")
+}
+
+func TestAccessRejectsLegacyGroupPayloadsAndEmptyPolicies(t *testing.T) {
+	core := newRGFakeCore()
+	h, adminCookies := cpaManagementTestClient(t, core)
+	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"group_ids": []int{1}}, adminCookies, http.StatusUnprocessableEntity)
+	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{}, adminCookies, http.StatusUnprocessableEntity)
+	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{0}}, adminCookies, http.StatusUnprocessableEntity)
+	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{-3}}, adminCookies, http.StatusUnprocessableEntity)
+	requestJSONExpectStatus(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Empty", "effect": "allow"}, adminCookies, http.StatusUnprocessableEntity)
+	requestJSONExpectStatus(t, h, http.MethodPost, "/api/codex-keeper/oauth/start", map[string]any{"provider": "codex", "group_ids": []int{1}}, adminCookies, http.StatusUnprocessableEntity)
+	var userTag, resourceTag map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "VIP", "user_ids": []int{1}}, adminCookies, &userTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Paid"}, adminCookies, &resourceTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Keep", "effect": "allow", "user_tag_ids": []int{accessTagID(t, userTag)}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, nil)
+	requestJSONExpectStatus(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Invalid zero", "effect": "allow", "user_tag_ids": []int{0}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, http.StatusUnprocessableEntity)
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	_ = writer.WriteField("group_ids", "[1]")
+	_ = writer.Close()
+	uploadRequest := httptest.NewRequest(http.MethodPost, "/api/codex-keeper/auth-files", body)
+	uploadRequest.Header.Set("Content-Type", writer.FormDataContentType())
+	for _, cookie := range adminCookies {
+		uploadRequest.AddCookie(cookie)
+	}
+	uploadRecorder := httptest.NewRecorder()
+	h.ServeHTTP(uploadRecorder, uploadRequest)
+	if uploadRecorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("legacy upload group_ids status = %d: %s", uploadRecorder.Code, uploadRecorder.Body.String())
+	}
+	requestJSONExpectStatus(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", accessTagID(t, userTag)), nil, adminCookies, http.StatusConflict)
+	requestJSONExpectStatus(t, h, http.MethodDelete, fmt.Sprintf("/api/access/resource-tags/%d", accessTagID(t, resourceTag)), nil, adminCookies, http.StatusConflict)
+}
+
+func rgAttachUpstreamTag(t *testing.T, h http.Handler, adminCookies []*http.Cookie, userID int, upstreamKey string) (int, string) {
+	t.Helper()
+	var userTag, resourceTag map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "Upstream VIP", "user_ids": []int{userID}}, adminCookies, &userTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Upstream resource", "upstreams": []string{upstreamKey}}, adminCookies, &resourceTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Upstream allow", "effect": "allow", "user_tag_ids": []int{accessTagID(t, userTag)}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, nil)
+	var resources struct {
+		Upstreams []rgUpstreamInventory `json:"upstreams"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/access/resources", nil, adminCookies, &resources)
+	return accessTagID(t, resourceTag), strings.ToLower(resources.Upstreams[0].CredentialID)
+}
+
+func TestDeletingTaggedUpstreamReleasesMembershipAndAllowlist(t *testing.T) {
+	core := newRGFakeCore()
+	core.enforceRules = true
+	h, adminCookies := cpaManagementTestClient(t, core)
+	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
+	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
+	aliceScope := rgCallerScope(aliceKey.APIKey)
+	var resources struct {
+		Upstreams []rgUpstreamInventory `json:"upstreams"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/access/resources", nil, adminCookies, &resources)
+	resourceTagID, credentialID := rgAttachUpstreamTag(t, h, adminCookies, alice.ID, resources.Upstreams[0].Key)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
+	var section struct {
+		Items      []map[string]any `json:"items"`
+		APIVersion int              `json:"api_version"`
+		Revision   string           `json:"revision"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/upstreams/codex-api-key", nil, adminCookies, &section)
+	remaining := []map[string]any{}
+	for _, item := range section.Items {
+		if item["api-key"] != "upstream-secret-one" {
+			remaining = append(remaining, item)
+		}
+	}
+	requestJSON(t, h, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{"items": remaining, "api_version": section.APIVersion, "revision": section.Revision}, adminCookies, nil)
+	rgRequireAbsent(t, core, "upstream-api-keys", credentialID)
+	var tags struct {
+		Items []accessResourceTagResponse `json:"items"`
+		Sync  rgSyncResponse              `json:"sync"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/access/resource-tags", nil, adminCookies, &tags)
+	if len(tags.Items) != 1 || tags.Items[0].ID != int64(resourceTagID) || len(tags.Items[0].Upstreams) != 0 || tags.Sync.LastError != "" {
+		t.Fatalf("resource tag after upstream delete = %+v", tags)
+	}
+}
+
+func TestDeletingTaggedCredentialReleasesMembershipAndAllowlist(t *testing.T) {
+	core := newRGFakeCore()
+	core.enforceRules = true
+	h, adminCookies := cpaManagementTestClient(t, core)
+	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
+	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
+	aliceScope := rgCallerScope(aliceKey.APIKey)
+	var userTag, resourceTag map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "Credential VIP", "user_ids": []int{alice.ID}}, adminCookies, &userTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Credential resource", "auth_files": []string{"fixture.json"}}, adminCookies, &resourceTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Credential allow", "effect": "allow", "user_tag_ids": []int{accessTagID(t, userTag)}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, nil)
+	rgRequireRefs(t, core, "auth-files", "fixture.json", aliceScope)
+	requestJSON(t, h, http.MethodDelete, "/api/codex-keeper/accounts/fixture.json", nil, adminCookies, nil)
+	rgRequireAbsent(t, core, "auth-files", "fixture.json")
+	var tags struct {
+		Items []accessResourceTagResponse `json:"items"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/access/resource-tags", nil, adminCookies, &tags)
+	if len(tags.Items) != 1 || len(tags.Items[0].AuthFiles) != 0 {
+		t.Fatalf("resource tag after credential delete = %+v", tags)
+	}
+}
+
+func TestFailedTaggedUpstreamDeleteRestoresMembershipAndAllowlist(t *testing.T) {
+	core := newRGFakeCore()
+	core.enforceRules = true
+	h, adminCookies := cpaManagementTestClient(t, core)
+	alice, aliceCookies := rgCreateUser(t, h, adminCookies, "alice")
+	aliceKey := rgCreateKey(t, h, aliceCookies, "alice-1")
+	aliceScope := rgCallerScope(aliceKey.APIKey)
+	var resources struct {
+		Upstreams []rgUpstreamInventory `json:"upstreams"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/access/resources", nil, adminCookies, &resources)
+	_, credentialID := rgAttachUpstreamTag(t, h, adminCookies, alice.ID, resources.Upstreams[0].Key)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
+	var section struct {
+		Items      []map[string]any `json:"items"`
+		APIVersion int              `json:"api_version"`
+		Revision   string           `json:"revision"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/upstreams/codex-api-key", nil, adminCookies, &section)
+	remaining := []map[string]any{}
+	for _, item := range section.Items {
+		if item["api-key"] != "upstream-secret-one" {
+			remaining = append(remaining, item)
+		}
+	}
+	core.mu.Lock()
+	core.failConfigPut = true
+	core.mu.Unlock()
+	requestJSONExpectStatus(t, h, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{"items": remaining, "api_version": section.APIVersion, "revision": section.Revision}, adminCookies, http.StatusUnprocessableEntity)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
+	if got := core.credentialIDs("codex", 0, 0); got != credentialID {
+		t.Fatalf("credential after rollback=%q want %q", got, credentialID)
+	}
+	var tags struct {
+		Items []accessResourceTagResponse `json:"items"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/access/resource-tags", nil, adminCookies, &tags)
+	if len(tags.Items) != 1 || len(tags.Items[0].Upstreams) != 1 || tags.Items[0].Upstreams[0].CredentialID != credentialID {
+		t.Fatalf("resource tag after failed delete = %+v", tags)
+	}
+}
+
+func TestAccessAdminOnlyValidationAndDenyOnlyRevocation(t *testing.T) {
+	core := newRGFakeCore()
+	h, adminCookies := cpaManagementTestClient(t, core)
+	_, memberCookies := rgCreateUser(t, h, adminCookies, "member")
+	requestJSONExpectStatus(t, h, http.MethodGet, "/api/access/users", nil, memberCookies, http.StatusForbidden)
+	requestJSONExpectStatus(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "X"}, memberCookies, http.StatusForbidden)
+	requestJSONExpectStatus(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "X", "auth_files": []string{"../secret.json"}}, adminCookies, http.StatusUnprocessableEntity)
+	var userTag, resourceTag map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "Deny subjects", "user_ids": []int{1}}, adminCookies, &userTag)
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Denied resource", "auth_files": []string{"fixture.json"}}, adminCookies, &resourceTag)
+	var deny map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Deny only", "effect": "deny", "user_tag_ids": []int{accessTagID(t, userTag)}, "resource_tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, &deny)
+	rgRequireRefs(t, core, "auth-files", "fixture.json")
+	requestJSON(t, h, http.MethodPost, "/api/access/sync", nil, adminCookies, nil)
+	requestJSON(t, h, http.MethodPost, "/api/access/sync", nil, adminCookies, nil)
+	rgRequireRefs(t, core, "auth-files", "fixture.json")
+	denyID := int(deny["item"].(map[string]any)["id"].(float64))
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/policies/%d", denyID), nil, adminCookies, nil)
+	requestJSON(t, h, http.MethodPost, "/api/access/sync", nil, adminCookies, nil)
+	rgRequireRefs(t, core, "auth-files", "fixture.json")
 }

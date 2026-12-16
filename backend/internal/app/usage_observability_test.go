@@ -167,8 +167,8 @@ func TestUsageObservabilityAggregatesPerformanceAndReliabilityMetrics(t *testing
 		!almost(response.Timings.FirstContent.P95, 700) {
 		t.Fatalf("semantic timing summaries = ttft:%#v first:%#v", response.Timings.TTFT, response.Timings.FirstContent)
 	}
-	if response.Histogram.SampleCount != 3 || len(response.Histogram.Counts) != 8 ||
-		response.Histogram.Counts[3] != 1 || response.Histogram.Counts[4] != 2 {
+	if response.Histogram.SampleCount != 3 || len(response.Histogram.Counts) != 6 ||
+		response.Histogram.Counts[0] != 1 || response.Histogram.Counts[1] != 2 {
 		t.Fatalf("latency histogram = %#v", response.Histogram)
 	}
 	if response.Cache.Requests != 4 || response.Cache.CachedRequests != 3 ||
@@ -229,6 +229,38 @@ func TestUsageObservabilityHandlesTTFAWithoutTTFT(t *testing.T) {
 		!almost(response.Timings.FirstContent.P50, 700) {
 		t.Fatalf("ttfa-only semantic timing = ttft:%#v ttfa:%#v first:%#v",
 			response.Timings.TTFT, response.Timings.TTFA, response.Timings.FirstContent)
+	}
+}
+
+func TestUsageObservabilityExcludesRecordsBeyondCurrentTime(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("CPA_HELPER_DATA_DIR", dataDir)
+	app, err := backendApp.New()
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	defer app.Close()
+	handler := app.Routes()
+	cookies := requestJSON(t, handler, http.MethodPost, "/api/auth/setup", map[string]any{
+		"username": "admin", "password": "test-password", "nickname": "Admin",
+	}, nil, nil)
+
+	now := time.Now()
+	seedObservabilityRecord(t, dataDir, observabilitySeed{
+		Timestamp: now.Add(time.Hour).Format(time.RFC3339Nano), LatencyMS: 1000, InputTokens: 100,
+		OutputTokens: 50, TotalTokens: 150, DedupeKey: "obs-future",
+		MetadataJSON: `{"size_version":1,"upstream_request_bytes":2048}`,
+	})
+	query := url.Values{
+		"scope": {"admin"},
+		"start": {now.Add(-time.Hour).Format(time.RFC3339Nano)},
+		"end":   {now.Add(2 * time.Hour).Format(time.RFC3339Nano)},
+	}
+	var response observabilityResponse
+	requestJSON(t, handler, http.MethodGet, "/api/usage/observability?"+query.Encode(), nil, cookies, &response)
+	if response.Histogram.SampleCount != 0 || response.Timings.Latency.SampleCount != 0 || response.RequestSize != nil {
+		t.Fatalf("future observability data leaked into response: histogram=%d latency=%d request_size=%#v",
+			response.Histogram.SampleCount, response.Timings.Latency.SampleCount, response.RequestSize)
 	}
 }
 

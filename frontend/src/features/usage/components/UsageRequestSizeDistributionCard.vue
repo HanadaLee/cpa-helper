@@ -36,6 +36,7 @@ const rows = computed(() => {
           ? t(`≥ ${formatFileSize(edge)}`, `≥ ${formatFileSize(edge)}`)
           : `${formatFileSize(edge)} – ${formatFileSize(next)}`,
         requests,
+        share: distribution.sample_count > 0 ? requests / distribution.sample_count : null,
         failures,
         failureRate: requests > 0 ? failures / requests : null,
         websocketRequests,
@@ -94,6 +95,7 @@ const empty = computed(() => !props.distribution || props.distribution.sample_co
               <tr>
                 <th>{{ t('体积档位', 'Bucket') }}</th>
                 <th>{{ t('请求数', 'Requests') }}</th>
+                <th>{{ t('占比', 'Share') }}</th>
                 <th>{{ t('失败数', 'Failures') }}</th>
                 <th>{{ t('失败率', 'Failure rate') }}</th>
                 <th>{{ t('WebSocket 占比', 'WebSocket share') }}</th>
@@ -104,6 +106,7 @@ const empty = computed(() => !props.distribution || props.distribution.sample_co
               <tr v-for="row in rows" :key="row.key">
                 <td>{{ row.label }}</td>
                 <td>{{ formatCompact(row.requests) }}</td>
+                <td>{{ formatPercent(row.share) }}</td>
                 <td>{{ formatCompact(row.failures) }}</td>
                 <td>{{ formatPercent(row.failureRate) }}</td>
                 <td>{{ formatPercent(row.websocketShare) }}</td>
@@ -207,7 +210,7 @@ const empty = computed(() => !props.distribution || props.distribution.sample_co
 
 .size-table {
   width: 100%;
-  min-width: 680px;
+  min-width: 740px;
   border-collapse: collapse;
   font-size: 12px;
   font-variant-numeric: tabular-nums;

@@ -64,7 +64,10 @@ func (a *App) usageBilling(w http.ResponseWriter, r *http.Request, filters Usage
 // It streams aggregates once for all users, not one query per user, and never
 // consults current model prices or drops users with no requests in the range.
 func (a *App) buildUsageBilling(ctx context.Context, filters UsageFilters) (usageBillingResponse, error) {
-	filters = normalizedUsageFilters(filters)
+	filters, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return usageBillingResponse{}, err
+	}
 	response := usageBillingResponse{
 		Start: usageAPITime(*filters.Start), End: usageAPITime(*filters.End),
 		Items: []usageBillingItem{}, Users: []usageBillingUser{},

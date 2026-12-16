@@ -75,6 +75,11 @@ test('user multiplier changes member rates, while history requires a fresh confi
   await expect(page.getByTestId('currency-toggle')).toBeEnabled()
   await page.getByTestId('currency-toggle').click()
   await page.goto('/account/models')
+  await expect(page.locator('.model-table-panel')).toHaveCSS('border-top-width', '1px')
+  const availableTableCard = page.locator('.available-models-table')
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    await expect(availableTableCard).toHaveCSS(`border-${side}-width`, '0px')
+  }
   const member = page.getByRole('row').filter({ hasText: price.model })
   await expect(member).toContainText('¥21.7500')
   await expect(member).toContainText('¥65.2500')
@@ -107,6 +112,33 @@ test('model management defaults to CPA, compares tiers and opens a read-only set
   await page.goto('/pricing')
   await expect(page).toHaveURL(/\/admin\/models$/)
   await expect(page.locator('[data-page-title]')).toHaveText('模型管理')
+  await expect(page.locator('.price-table-panel')).toHaveCSS('border-top-width', '1px')
+  await expect(page.locator('.price-table-panel')).toHaveCSS('padding-top', '0px')
+  const priceTable = page.locator('.price-table')
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    await expect(priceTable).toHaveCSS(`border-${side}-width`, '0px')
+  }
+  await expect(page.locator('.table-toolbar')).toHaveCSS('border-top-width', '0px')
+  const embeddedPagination = page.locator('.price-table-panel [data-slot="table-pagination-footer"]')
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    await expect(embeddedPagination).toHaveCSS(`border-${side}-width`, '0px')
+  }
+  const borderColors = await page.evaluate(() => {
+    const probe = document.createElement('div')
+    probe.className = 'border'
+    const reference = document.createElement('div')
+    reference.style.borderColor = 'var(--border)'
+    document.body.append(probe, reference)
+    const result = {
+      actual: getComputedStyle(probe).borderTopColor,
+      expected: getComputedStyle(reference).borderTopColor,
+    }
+    probe.remove()
+    reference.remove()
+    return result
+  })
+  expect(borderColors.actual).toBe(borderColors.expected)
+  expect(borderColors.actual).not.toBe('rgb(0, 0, 0)')
   await expect(page.locator('body')).not.toContainText(/中国银行|中行折算价|人民币按当前牌价折算/)
   const status = page.getByRole('combobox', { name: '状态', exact: true })
   await expect(status).toContainText('CPA 可用模型')

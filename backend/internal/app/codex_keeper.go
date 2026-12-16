@@ -130,21 +130,22 @@ type keeperOAuthStartResponse struct {
 }
 
 type keeperOAuthStartRequest struct {
-	ProxyURL    string `json:"proxy_url"`
-	Provider    string `json:"provider"`
-	ProjectID   string `json:"project_id"`
-	Name        string `json:"name"`
-	AuthIndex   string `json:"auth_index"`
-	Verify      bool   `json:"verify"`
-	VerifyModel string `json:"verify_model"`
-	GroupIDs    []int  `json:"group_ids"`
+	ProxyURL       string `json:"proxy_url"`
+	Provider       string `json:"provider"`
+	ProjectID      string `json:"project_id"`
+	Name           string `json:"name"`
+	AuthIndex      string `json:"auth_index"`
+	Verify         bool   `json:"verify"`
+	VerifyModel    string `json:"verify_model"`
+	TagIDs         []int  `json:"tag_ids"`
+	LegacyGroupIDs []int  `json:"group_ids"`
 }
 
 type keeperOAuthStatusResponse struct {
-	Status         string `json:"status"`
-	Error          string `json:"error,omitempty"`
-	AuthID         string `json:"auth_id,omitempty"`
-	GroupSyncError string `json:"group_sync_error,omitempty"`
+	Status       string `json:"status"`
+	Error        string `json:"error,omitempty"`
+	AuthID       string `json:"auth_id,omitempty"`
+	TagSyncError string `json:"tag_sync_error,omitempty"`
 }
 
 type keeperOAuthCallbackRequest struct {
@@ -1074,7 +1075,7 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		a.discardResourceGroupOAuthPending(r.Context(), state)
+		a.discardResourceTagOAuthPending(r.Context(), state)
 		writeNoContent(w)
 		return nil
 	case len(parts) == 2 && parts[0] == "oauth" && parts[1] == "callback":
@@ -3022,16 +3023,19 @@ func (a *App) startKeeperOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	oauthGroupIDs := []int{}
+	oauthTagIDs := []int{}
+	if len(request.LegacyGroupIDs) > 0 {
+		return validationError("分组接口已停用，请刷新页面后使用资源标签")
+	}
 	oauthKnownFiles := []string{}
-	if len(request.GroupIDs) > 0 {
-		oauthGroupIDs, err = a.validateResourceGroupIDs(r.Context(), request.GroupIDs)
+	if len(request.TagIDs) > 0 {
+		oauthTagIDs, err = a.validateResourceTagIDs(r.Context(), request.TagIDs)
 		if err != nil {
 			return err
 		}
 		files, listErr := a.listKeeperRemoteAuthFiles(r.Context(), cfg)
 		if listErr != nil {
-			return validationError("无法读取当前凭证列表，已取消按分组启动 OAuth：" + listErr.Error())
+			return validationError("无法读取当前凭证列表，已取消按资源标签启动 OAuth：" + listErr.Error())
 		}
 		for name := range keeperRemoteAuthFilesByName(files) {
 			oauthKnownFiles = append(oauthKnownFiles, name)
@@ -3095,8 +3099,8 @@ func (a *App) startKeeperOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err := validateKeeperOAuthState(response.State); err != nil {
 		return validationError("启动 OAuth 失败：" + err.Error())
 	}
-	if len(oauthGroupIDs) > 0 {
-		if err := a.storeResourceGroupOAuthPending(r.Context(), response.State, oauthGroupIDs, oauthKnownFiles); err != nil {
+	if len(oauthTagIDs) > 0 {
+		if err := a.storeResourceTagOAuthPending(r.Context(), response.State, oauthTagIDs, oauthKnownFiles); err != nil {
 			_, _, _ = a.keeperRequest(r.Context(), cfg, http.MethodDelete, "/v8/management/oauth/session", url.Values{"state": []string{response.State}}, nil, time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second)
 			return err
 		}
@@ -3138,8 +3142,8 @@ func (a *App) getKeeperOAuthStatus(w http.ResponseWriter, r *http.Request) error
 	}
 	if response.Status == "ok" {
 		a.invalidateProxyCredentialCache()
-		if syncErr := a.completeResourceGroupOAuthPending(r.Context(), state, response.AuthID); syncErr != nil {
-			response.GroupSyncError = syncErr.Error()
+		if syncErr := a.completeResourceTagOAuthPending(r.Context(), state, response.AuthID); syncErr != nil {
+			response.TagSyncError = syncErr.Error()
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -3247,19 +3251,22 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 	}
 	defer r.MultipartForm.RemoveAll()
 	overrides := map[string]any{}
-	groupIDs := []int{}
-	if raw := strings.TrimSpace(r.PostFormValue("group_ids")); raw != "" {
+	tagIDs := []int{}
+	if raw := strings.TrimSpace(r.PostFormValue("group_ids")); raw != "" && raw != "[]" {
+		return validationError("分组接口已停用，请刷新页面后使用资源标签")
+	}
+	if raw := strings.TrimSpace(r.PostFormValue("tag_ids")); raw != "" {
 		if !strings.HasPrefix(raw, "[") {
 			raw = "[" + raw + "]"
 		}
-		if err := json.Unmarshal([]byte(raw), &groupIDs); err != nil {
-			return validationError("分组参数无效")
+		if err := json.Unmarshal([]byte(raw), &tagIDs); err != nil {
+			return validationError("资源标签参数无效")
 		}
-		normalized, validateErr := a.validateResourceGroupIDs(r.Context(), groupIDs)
+		normalized, validateErr := a.validateResourceTagIDs(r.Context(), tagIDs)
 		if validateErr != nil {
 			return validateErr
 		}
-		groupIDs = normalized
+		tagIDs = normalized
 	}
 	for _, key := range []string{"proxy_url", "note", "prefix", "priority"} {
 		value := strings.TrimSpace(r.PostFormValue(key))
@@ -3369,24 +3376,24 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 			uploaded = append(uploaded, candidate.Name)
 		}
 	}
-	groupSyncError := ""
-	if len(groupIDs) > 0 && len(uploaded) > 0 {
-		meta, groupErr := a.addAuthFilesToResourceGroups(r.Context(), groupIDs, uploaded)
-		if groupErr != nil {
-			groupSyncError = groupErr.Error()
+	tagSyncError := ""
+	if len(tagIDs) > 0 && len(uploaded) > 0 {
+		meta, tagErr := a.addAuthFilesToResourceTags(r.Context(), tagIDs, uploaded)
+		if tagErr != nil {
+			tagSyncError = tagErr.Error()
 		} else if meta.LastError != "" {
-			groupSyncError = meta.LastError
+			tagSyncError = meta.LastError
 		}
 	}
 	if len(uploaded) > 0 {
 		a.invalidateProxyCredentialCache()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":           "ok",
-		"uploaded":         len(uploaded),
-		"files":            uploaded,
-		"failed":           failed,
-		"group_sync_error": groupSyncError,
+		"status":         "ok",
+		"uploaded":       len(uploaded),
+		"files":          uploaded,
+		"failed":         failed,
+		"tag_sync_error": tagSyncError,
 	})
 	return nil
 }

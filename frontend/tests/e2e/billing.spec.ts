@@ -88,6 +88,7 @@ test('historical settlement pins billing filters and only confirms explicitly se
 
 test('billing shows all users with pagination, zero costs, filters, ranges and detail links', async ({ page }) => {
   await mockAPI(page)
+  await page.clock.setFixedTime(new Date('2026-12-17T06:30:00Z'))
   await page.goto('/admin/billing')
   await expect(page.getByRole('heading', { name: '费用核算', exact: true })).toBeVisible()
   await expect(page.locator('[data-billing-row]')).toHaveCount(50)
@@ -121,9 +122,12 @@ test('billing shows all users with pagination, zero costs, filters, ranges and d
     const params = new URL((await request).url()).searchParams
     const start = params.get('start')!
     const end = params.get('end')!
-    if (key === 'yesterday' || key === 'today') {
-      expect(start).toContain('T00:00:00')
-      expect(end).toContain('T00:00:00')
+    if (key === 'yesterday') {
+      expect(start).toBe('2026-12-16T00:00:00+08:00')
+      expect(end).toBe('2026-12-17T00:00:00+08:00')
+    } else if (key === 'today') {
+      expect(start).toBe('2026-12-17T00:00:00+08:00')
+      expect(end).toBe('2026-12-17T14:30:00+08:00')
     } else {
       const days = { last24h: 1, last3d: 3, last7d: 7, last30d: 30 }[key]!
       expect(new Date(end).getTime() - new Date(start).getTime()).toBe(days * 86400000)

@@ -52,6 +52,7 @@ import type {
 import {
   BEIJING_TIME_ZONE,
   beijingDayRange,
+  clampDateRangeToNow,
   formatCompact,
   formatDateTime,
   formatInteger,
@@ -192,7 +193,7 @@ function initialRange(): [number, number] | null {
 }
 
 function todayRange(): [number, number] {
-  return beijingDayRange()
+  return clampDateRangeToNow(beijingDayRange())
 }
 
 function yesterdayRange(): [number, number] {
@@ -208,7 +209,7 @@ function isTodayRange(range: [number, number] | null): boolean {
   if (!range) {
     return false
   }
-  const [todayStart, tomorrowStart] = todayRange()
+  const [todayStart, tomorrowStart] = beijingDayRange()
   return range[0] === todayStart && range[1] === tomorrowStart
 }
 
@@ -306,8 +307,9 @@ const quickRangeOptions = computed<Array<{ key: QuickRangeKey; label: string }>>
 ])
 
 const initialQuickRange = quickRangeFromQuery()
-const initialDateRange = initialRange()
-const inferredQuickRange = initialQuickRange ?? inferQuickRangeFromRange(initialDateRange)
+const rawInitialDateRange = initialRange()
+const initialDateRange = rawInitialDateRange ? clampDateRangeToNow(rawInitialDateRange) : null
+const inferredQuickRange = initialQuickRange ?? inferQuickRangeFromRange(rawInitialDateRange)
 const dateRange = ref<[number, number] | null>(
   inferredQuickRange ? buildQuickRange(inferredQuickRange) : initialDateRange,
 )
@@ -495,7 +497,7 @@ function normalizeRangeValue(value: unknown): [number, number] | null {
     typeof value[0] === 'number' &&
     typeof value[1] === 'number'
   ) {
-    return [value[0], value[1]]
+    return clampDateRangeToNow([value[0], value[1]])
   }
   return null
 }

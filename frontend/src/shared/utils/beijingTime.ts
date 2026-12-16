@@ -11,3 +11,7 @@ export function beijingDayRange(dayOffset = 0, now = Date.now()): [number, numbe
   ) - BEIJING_OFFSET_MS
   return [start, start + 24 * 60 * 60 * 1000]
 }
+
+export function clampDateRangeToNow(range: [number, number], now = Date.now()): [number, number] {
+  return [range[0], Math.min(range[1], now)]
+}

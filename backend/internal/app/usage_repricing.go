@@ -51,9 +51,14 @@ func (a *App) handleUsageRepricing(w http.ResponseWriter, r *http.Request, admin
 	if !admin.IsAdmin || filters.Scope != "admin" {
 		return forbiddenError("只有管理员可以补计费用")
 	}
-	if filters.Start == nil || filters.End == nil || !filters.Start.Before(*filters.End) {
+	if filters.Start == nil || filters.End == nil {
 		return validationError("请指定补计起止时间")
 	}
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	filters = normalized
 	w.Header().Set("Cache-Control", "no-store")
 	switch r.Method {
 	case http.MethodGet:

@@ -242,23 +242,43 @@ func stringPtrFromQuery(value string) *string {
 }
 
 func defaultTodayRange() (time.Time, time.Time) {
-	now := time.Now().In(appTimeLocation)
-	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, appTimeLocation)
-	return start, start.Add(24 * time.Hour)
+	return defaultTodayRangeAt(time.Now())
 }
 
-func normalizedUsageFilters(filters UsageFilters) UsageFilters {
-	if filters.Start != nil && filters.End != nil {
-		return filters
+func defaultTodayRangeAt(now time.Time) (time.Time, time.Time) {
+	localNow := now.In(appTimeLocation)
+	start := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, appTimeLocation)
+	return start, localNow
+}
+
+func normalizedUsageFilters(filters UsageFilters) (UsageFilters, error) {
+	return normalizedUsageFiltersAt(filters, time.Now())
+}
+
+func normalizedUsageFiltersAt(filters UsageFilters, now time.Time) (UsageFilters, error) {
+	if filters.Start != nil && filters.Start.After(now) {
+		return filters, validationError("start 不能晚于当前时间")
 	}
-	start, end := defaultTodayRange()
-	if filters.Start == nil {
-		filters.Start = &start
-	}
-	if filters.End == nil {
+	if filters.End != nil && filters.End.After(now) {
+		end := now
 		filters.End = &end
 	}
-	return filters
+	if filters.Start != nil && filters.End != nil && !filters.Start.Before(*filters.End) {
+		return filters, validationError("start 必须早于 end")
+	}
+	if filters.Start == nil || filters.End == nil {
+		start, end := defaultTodayRangeAt(now)
+		if filters.Start == nil {
+			filters.Start = &start
+		}
+		if filters.End == nil {
+			filters.End = &end
+		}
+	}
+	if filters.Start.After(*filters.End) {
+		return filters, validationError("start 必须早于 end")
+	}
+	return filters, nil
 }
 
 func accessScope(user *AuthUser, requested string) usageAccessScope {
@@ -290,7 +310,11 @@ func (a *App) scopedFilters(ctx context.Context, filters UsageFilters, scope usa
 
 func (a *App) usageSummary(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
 	scope := accessScope(user, filters.Scope)
-	scoped, err := a.scopedFilters(r.Context(), normalizedUsageFilters(filters), scope)
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	scoped, err := a.scopedFilters(r.Context(), normalized, scope)
 	if err != nil {
 		return err
 	}
@@ -304,7 +328,11 @@ func (a *App) usageSummary(w http.ResponseWriter, r *http.Request, filters Usage
 
 func (a *App) usageTrends(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
 	scope := accessScope(user, filters.Scope)
-	scoped, err := a.scopedFilters(r.Context(), normalizedUsageFilters(filters), scope)
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	scoped, err := a.scopedFilters(r.Context(), normalized, scope)
 	if err != nil {
 		return err
 	}
@@ -329,7 +357,11 @@ func (a *App) usageRankings(w http.ResponseWriter, r *http.Request, filters Usag
 		writeJSON(w, http.StatusOK, map[string]any{"group_by": "user", "items": []any{}})
 		return nil
 	}
-	scoped, err := a.scopedFilters(r.Context(), filters, scope)
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	scoped, err := a.scopedFilters(r.Context(), normalized, scope)
 	if err != nil {
 		return err
 	}
@@ -353,7 +385,11 @@ func (a *App) usageRankings(w http.ResponseWriter, r *http.Request, filters Usag
 
 func (a *App) usageDistributions(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
 	scope := accessScope(user, filters.Scope)
-	scoped, err := a.scopedFilters(r.Context(), filters, scope)
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	scoped, err := a.scopedFilters(r.Context(), normalized, scope)
 	if err != nil {
 		return err
 	}
@@ -367,7 +403,11 @@ func (a *App) usageDistributions(w http.ResponseWriter, r *http.Request, filters
 
 func (a *App) usageOverview(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
 	scope := accessScope(user, filters.Scope)
-	scoped, err := a.scopedFilters(r.Context(), normalizedUsageFilters(filters), scope)
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	scoped, err := a.scopedFilters(r.Context(), normalized, scope)
 	if err != nil {
 		return err
 	}
@@ -387,7 +427,8 @@ func (a *App) usageOverview(w http.ResponseWriter, r *http.Request, filters Usag
 		}
 	}
 	if includeOptions {
-		options, err := a.usageOptionsResponse(r.Context(), user, usageOptionFilters(filters))
+		optionsFilters := UsageFilters{Scope: filters.Scope, Start: scoped.Start, End: scoped.End}
+		options, err := a.usageOptionsResponse(r.Context(), user, optionsFilters)
 		if err != nil {
 			return err
 		}
@@ -399,7 +440,11 @@ func (a *App) usageOverview(w http.ResponseWriter, r *http.Request, filters Usag
 
 func (a *App) usageRecords(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
 	scope := accessScope(user, filters.Scope)
-	scoped, err := a.scopedFilters(r.Context(), normalizedUsageFilters(filters), scope)
+	normalized, err := normalizedUsageFilters(filters)
+	if err != nil {
+		return err
+	}
+	scoped, err := a.scopedFilters(r.Context(), normalized, scope)
 	if err != nil {
 		return err
 	}
@@ -470,7 +515,11 @@ func (a *App) usageRecordDetail(w http.ResponseWriter, r *http.Request, recordID
 }
 
 func (a *App) usageOptions(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
-	response, err := a.usageOptionsResponse(r.Context(), user, usageOptionFilters(filters))
+	optionsFilters, err := usageOptionFilters(filters)
+	if err != nil {
+		return err
+	}
+	response, err := a.usageOptionsResponse(r.Context(), user, optionsFilters)
 	if err != nil {
 		return err
 	}
@@ -478,7 +527,7 @@ func (a *App) usageOptions(w http.ResponseWriter, r *http.Request, filters Usage
 	return nil
 }
 
-func usageOptionFilters(filters UsageFilters) UsageFilters {
+func usageOptionFilters(filters UsageFilters) (UsageFilters, error) {
 	return normalizedUsageFilters(UsageFilters{
 		Scope: filters.Scope,
 		Start: filters.Start,

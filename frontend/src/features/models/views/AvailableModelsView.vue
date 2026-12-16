@@ -343,10 +343,7 @@ onMounted(refresh)
 .available-models-table {
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  box-shadow: var(--cpa-shadow-card);
+  background: transparent;
 }
 
 .available-models-table :deep([data-slot="table-container"]) {

@@ -140,6 +140,13 @@ func (a *App) handleUpstreamUsage(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return validationError("end 时间格式无效")
 	}
+	now := time.Now()
+	if start.After(now) {
+		return validationError("start 不能晚于当前时间")
+	}
+	if end.After(now) {
+		end = now
+	}
 	if !start.Before(end) {
 		return validationError("start 必须早于 end")
 	}

@@ -1,0 +1,213 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const emptySync = { last_success_at: null, last_error: '', updated_at: null }
+
+const admin = {
+  id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '',
+  created_at: '2026-12-17T00:00:00+08:00', is_admin: true, cas_bound: false, oidc_bound: false,
+  can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true,
+}
+
+const users = [
+  { id: 1, username: 'admin', nickname: 'Admin', is_admin: true, disabled: false, api_key_count: 1, tag_ids: [] },
+  { id: 2, username: 'alice', nickname: 'Alice', is_admin: false, disabled: false, api_key_count: 2, tag_ids: [7] },
+]
+
+const userTags = [
+  { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2] },
+  { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [] },
+]
+
+const resourceTags = [
+  {
+    id: 12, name: 'Production', description: 'Production resources',
+    created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
+    upstreams: [{ credential_id: 'cpa-helper-123', fingerprint: 'abc', key: 'cpa-helper-123' }], auth_files: ['fixture.json'],
+  },
+]
+
+const accessResources = {
+  upstreams: [
+    { section: 'codex-api-key', family: 'codex', group_index: 0, key_index: 0, group_name: 'team', credential_id: 'cpa-helper-123', key: 'cpa-helper-123', fingerprint: 'abc', base_url: 'https://upstream.example/v1', key_hint: 'upst••••-one', assignable: true },
+  ],
+  credentials: [
+    { name: 'fixture.json', key: 'fixture.json', provider: 'codex', email: 'fixture@example.invalid', label: 'Fixture' },
+  ],
+  core_error: '', sync: emptySync,
+}
+
+async function mockAdmin(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/me') return route.fulfill({ json: admin })
+    if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway', brand_subtitle_zh: '测试', brand_subtitle_en: 'Test' } })
+    return route.fulfill({ json: {} })
+  })
+}
+
+async function expectNoDesktopVerticalOverflow(page: Page) {
+  await expect.poll(() => page.locator('.content-scroll').evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true)
+}
+
+test('tag management creates user and resource tags with the new API contract', async ({ page }) => {
+  await mockAdmin(page)
+  let savedUserTag: Record<string, unknown> | null = null
+  let savedResourceTag: Record<string, unknown> | null = null
+  await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/access/user-tags' && request.method() === 'GET') return route.fulfill({ json: { items: userTags, sync: emptySync } })
+    if (path === '/api/access/users') return route.fulfill({ json: { items: users, tags: userTags, sync: emptySync } })
+    if (path === '/api/access/user-tags' && request.method() === 'POST') {
+      savedUserTag = request.postDataJSON() as Record<string, unknown>
+      return route.fulfill({ json: { item: { ...userTags[0], ...savedUserTag, id: 9 }, sync: emptySync } })
+    }
+    if (path === '/api/access/resource-tags' && request.method() === 'GET') return route.fulfill({ json: { items: resourceTags, sync: emptySync } })
+    if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
+    if (path === '/api/access/resource-tags' && request.method() === 'POST') {
+      savedResourceTag = request.postDataJSON() as Record<string, unknown>
+      return route.fulfill({ json: { item: { ...resourceTags[0], ...savedResourceTag, id: 13 }, sync: emptySync } })
+    }
+    return route.fulfill({ json: { items: [], sync: emptySync } })
+  })
+
+  await page.goto('/admin/tags')
+  await expect(page.locator('[data-page-title]')).toContainText('标签管理')
+  for (const section of ['洞察', '访问控制', '网关资源', '系统', '我的网关']) {
+    await expect(page.locator('.app-sidebar').getByText(section, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByRole('tab', { name: '用户标签' })).toBeVisible()
+  await expect(page.getByText('VIP').first()).toBeVisible()
+  await expectNoDesktopVerticalOverflow(page)
+  await page.getByRole('button', { name: '删除 VIP' }).click()
+  const deleteConfirmation = page.getByRole('alertdialog')
+  await expect(deleteConfirmation).toContainText('如果有授权策略引用此标签，请先解除关联')
+  await deleteConfirmation.getByRole('button', { name: '取消', exact: true }).click()
+
+  await page.getByRole('button', { name: '新增用户标签' }).click()
+  const userDialog = page.getByRole('dialog')
+  await userDialog.locator('#user-tag-name').fill('Engineering')
+  await userDialog.locator('#user-tag-description').fill('Engineering team')
+  await userDialog.locator('label').filter({ hasText: 'Alice' }).getByRole('checkbox').click()
+  await userDialog.getByRole('button', { name: '创建', exact: true }).click()
+  await expect.poll(() => savedUserTag).not.toBeNull()
+  expect(savedUserTag).toMatchObject({ name: 'Engineering', description: 'Engineering team', user_ids: [2] })
+
+  await page.getByRole('tab', { name: '资源标签' }).click()
+  await expect(page.getByText('Production').first()).toBeVisible()
+  await expectNoDesktopVerticalOverflow(page)
+  await page.getByRole('button', { name: '删除 Production' }).click()
+  const resourceDeleteConfirmation = page.getByRole('alertdialog')
+  await expect(resourceDeleteConfirmation).toContainText('如果有授权策略引用此标签，请先解除关联')
+  await expect(resourceDeleteConfirmation).toContainText('仅由此标签限定访问的资源可能恢复为共享')
+  await resourceDeleteConfirmation.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '新增资源标签' }).click()
+  const resourceDialog = page.getByRole('dialog')
+  await resourceDialog.locator('#resource-tag-name').fill('Staging')
+  await resourceDialog.locator('[data-access-panel="upstreams"] label').first().getByRole('checkbox').click()
+  await resourceDialog.locator('[data-access-panel="credentials"] label').first().getByRole('checkbox').click()
+  await resourceDialog.getByRole('button', { name: '创建', exact: true }).click()
+  await expect.poll(() => savedResourceTag).not.toBeNull()
+  expect(savedResourceTag).toMatchObject({ name: 'Staging', upstreams: ['cpa-helper-123'], auth_files: ['fixture.json'] })
+})
+
+test('authorization policies support allow, deny, enabled and direct toggling', async ({ page }) => {
+  await mockAdmin(page)
+  let created: Record<string, unknown> | null = null
+  let toggled: Record<string, unknown> | null = null
+  let releaseToggle!: () => void
+  const toggleGate = new Promise<void>((resolve) => { releaseToggle = resolve })
+  const policy = {
+    id: 5, name: 'VIP access', description: 'VIP team', effect: 'allow', enabled: true,
+    created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_tag_ids: [7], resource_tag_ids: [12],
+  }
+  const secondPolicy = { ...policy, id: 6, name: 'Guest access', description: 'Guest team' }
+  await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/access/policies' && request.method() === 'GET') return route.fulfill({ json: { items: [policy, secondPolicy], sync: emptySync } })
+    if (path === '/api/access/user-tags') return route.fulfill({ json: { items: userTags, sync: emptySync } })
+    if (path === '/api/access/resource-tags') return route.fulfill({ json: { items: resourceTags, sync: emptySync } })
+    if (path === '/api/access/policies' && request.method() === 'POST') {
+      created = request.postDataJSON() as Record<string, unknown>
+      return route.fulfill({ json: { item: { ...policy, ...created, id: 6 }, sync: emptySync } })
+    }
+    if (path === '/api/access/policies/5' && request.method() === 'PUT') {
+      toggled = request.postDataJSON() as Record<string, unknown>
+      await toggleGate
+      return route.fulfill({ json: { item: { ...policy, ...toggled }, sync: emptySync } })
+    }
+    return route.fulfill({ json: { items: [], sync: emptySync } })
+  })
+
+  await page.goto('/admin/access-policies')
+  await expect(page.locator('[data-page-title]')).toContainText('授权策略')
+  await expect(page.getByText('VIP access').first()).toBeVisible()
+  await expectNoDesktopVerticalOverflow(page)
+  await page.getByRole('switch', { name: '停用 VIP access' }).click()
+  await expect.poll(() => toggled).not.toBeNull()
+  await expect(page.getByRole('switch').nth(0)).toBeDisabled()
+  await expect(page.getByRole('switch').nth(1)).toBeDisabled()
+  releaseToggle()
+  await expect(page.getByRole('switch').nth(0)).toBeEnabled()
+  expect(toggled).toMatchObject({ effect: 'allow', enabled: false, user_tag_ids: [7], resource_tag_ids: [12] })
+
+  await page.getByRole('button', { name: '新建策略' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('#policy-name').fill('Block guests')
+  await dialog.locator('#policy-effect').click()
+  await page.getByRole('option', { name: '拒绝访问' }).click()
+  await dialog.locator('#policy-enabled').click()
+  const submit = dialog.getByRole('button', { name: '创建', exact: true })
+  await expect(submit).toBeDisabled()
+  await dialog.locator('[data-access-panel="user-tags"] label').filter({ hasText: 'VIP' }).getByRole('checkbox').click()
+  await expect(submit).toBeDisabled()
+  await dialog.locator('[data-access-panel="resource-tags"] label').filter({ hasText: 'Production' }).getByRole('checkbox').click()
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect.poll(() => created).not.toBeNull()
+  expect(created).toMatchObject({ name: 'Block guests', effect: 'deny', enabled: false, user_tag_ids: [7], resource_tag_ids: [12] })
+})
+
+test('user editor saves user tag membership through tag_ids', async ({ page }) => {
+  await mockAdmin(page)
+  let updatedPayload: Record<string, unknown> | null = null
+  const user = {
+    id: 2, username: 'alice', is_admin: false, nickname: 'Alice', disabled_at: null, password_set: true,
+    created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
+    api_keys: [], key_count: 1, records: 0, success_records: 0, failed_records: 0, total_tokens: 0,
+    today_records: 0, today_success_records: 0, today_failed_records: 0, today_input_tokens: 0,
+    today_output_tokens: 0, today_cached_tokens: 0, today_reasoning_tokens: 0, today_total_tokens: 0,
+    today_estimated_cost_usd: 0, today_unpriced_records: 0, first_seen_at: null, last_seen_at: null,
+    last_provider: null, last_model: null, providers: [], models: [], tags: [{ id: 7, name: 'VIP' }],
+    quota: { unlimited: false, cards_remaining_usd: 0, cards_total_usd: 0, limits_remaining_usd: 100, available_usd: 100, daily_quota_usd: 100, weekly_quota_usd: 100, daily_used_usd: 0, weekly_used_usd: 0, daily_remaining_usd: 100, weekly_remaining_usd: 100, daily_resets_at: '', weekly_resets_at: '', paused: false, pause_reason: null, sync_error: null, unpriced_records: 0 },
+  }
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/auth/me') return route.fulfill({ json: admin })
+    if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway', brand_subtitle_zh: '测试', brand_subtitle_en: 'Test' } })
+    if (path === '/api/users' && request.method() === 'GET') return route.fulfill({ json: [user] })
+    if (path === '/api/access/user-tags') return route.fulfill({ json: { items: userTags, sync: emptySync } })
+    if (path === '/api/users/2' && request.method() === 'PUT') {
+      updatedPayload = request.postDataJSON() as Record<string, unknown>
+      return route.fulfill({ json: { ...user, ...updatedPayload, tags: userTags.filter(tag => (updatedPayload?.tag_ids as number[] | undefined)?.includes(tag.id)) } })
+    }
+    if (path === '/api/users/2/quota' && request.method() === 'PUT') return route.fulfill({ json: user.quota })
+    return route.fulfill({ json: {} })
+  })
+
+  await page.goto('/admin/users')
+  await expect(page.locator('.user-table-toolbar')).toBeVisible()
+  await expect(page.locator('.user-metrics')).toHaveCount(0)
+  await expectNoDesktopVerticalOverflow(page)
+  await page.getByRole('button', { name: '编辑 Alice' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('用户标签')).toBeVisible()
+  await dialog.getByRole('checkbox', { name: '将用户加入 Ops' }).click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+
+  await expect.poll(() => updatedPayload).not.toBeNull()
+  expect(updatedPayload?.tag_ids).toEqual([7, 8])
+})

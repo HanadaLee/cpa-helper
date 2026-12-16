@@ -115,7 +115,7 @@ import {
   uploadCodexKeeperAuthFiles,
 } from '@/features/codex-keeper/api/codexKeeperApi'
 import CodexKeeperLogsPanel from '@/features/codex-keeper/components/CodexKeeperLogsPanel.vue'
-import { listResourceGroups, type ResourceGroup } from '@/features/groups/api/groupsApi'
+import { listResourceTags, type AccessResourceTag } from '@/features/access/api/accessApi'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import type {
   CodexKeeperAccount,
@@ -256,20 +256,20 @@ const detailOpen = ref(false)
 const authFileInput = ref<HTMLInputElement | null>(null)
 const uploadOpen = ref(false)
 const uploadFields = reactive({ proxy_url: '', note: '', prefix: '', priority: '' as string | number })
-const resourceGroups = ref<ResourceGroup[]>([])
-const uploadGroupIds = ref<number[]>([])
-const groupNamesByAuthFile = computed(() => {
+const resourceTags = ref<AccessResourceTag[]>([])
+const uploadTagIds = ref<number[]>([])
+const tagNamesByAuthFile = computed(() => {
   const names: Record<string, string[]> = {}
-  for (const group of resourceGroups.value) {
-    for (const authFile of group.auth_files ?? []) {
+  for (const tag of resourceTags.value) {
+    for (const authFile of tag.auth_files ?? []) {
       const key = authFile.toLowerCase()
-      names[key] = [...(names[key] ?? []), group.name]
+      names[key] = [...(names[key] ?? []), tag.name]
     }
   }
   return names
 })
 const oauthProxy = ref('')
-const oauthGroupIds = ref<number[]>([])
+const oauthTagIds = ref<number[]>([])
 const isUploadingAuthFiles = ref(false)
 const isStartingAccountInspection = ref(false)
 const authFileEditor = ref<AuthFileEditorState | null>(null)
@@ -428,14 +428,12 @@ const sortedListAccounts = computed(() =>
     ? [...filteredDisabledAccounts.value, ...filteredCoolingAccounts.value, ...filteredEnabledAccounts.value]
     : sortAccountsForDisplay(filteredAccounts.value),
 )
-const enabledAccountCount = computed(() => accounts.value.filter((account) => !account.disabled).length)
 const disabledAccountCount = computed(
   () => accounts.value.filter((account) => accountPrimaryStatus(account) === 'disabled').length,
 )
 const coolingAccountCount = computed(
   () => accounts.value.filter((account) => accountPrimaryStatus(account) === 'cooling').length,
 )
-const hasDisabledAccounts = computed(() => disabledAccountCount.value > 0)
 const showListLoadingState = computed(() => isLoading.value && accounts.value.length === 0)
 const isKeeperRunning = computed(() => keeperStatus.value?.running === true)
 const isKeeperDaemonRunning = computed(() => keeperStatus.value?.daemon_running === true)
@@ -2024,33 +2022,33 @@ function openCodexOAuthDialog() {
   oauthTarget.value = null
   oauthFlow.value = 'login'
   oauthProxy.value = ''
-  oauthGroupIds.value = []
+  oauthTagIds.value = []
   oauthProvider.value = 'codex'
   oauthProjectId.value = ''
   oauthDialogOpen.value = true
-  void loadResourceGroupsForPicker()
+  void loadResourceTagsForPicker()
 }
 
-async function loadResourceGroupsForPicker() {
+async function loadResourceTagsForPicker() {
   try {
-    const response = await listResourceGroups()
-    resourceGroups.value = Array.isArray(response.items) ? response.items : []
+    const response = await listResourceTags()
+    resourceTags.value = Array.isArray(response.items) ? response.items : []
   } catch {
-    resourceGroups.value = []
+    resourceTags.value = []
   }
 }
 
-function toggleGroupID(target: number[], groupID: number, checked: boolean | 'indeterminate') {
+function toggleTagID(target: number[], tagID: number, checked: boolean | 'indeterminate') {
   if (checked === true) {
-    if (!target.includes(groupID)) target.push(groupID)
+    if (!target.includes(tagID)) target.push(tagID)
   } else {
-    const index = target.indexOf(groupID)
+    const index = target.indexOf(tagID)
     if (index >= 0) target.splice(index, 1)
   }
 }
 
-function accountGroupNames(account: CodexKeeperAccount): string[] {
-  return groupNamesByAuthFile.value[account.name.toLowerCase()] ?? []
+function accountTagNames(account: CodexKeeperAccount): string[] {
+  return tagNamesByAuthFile.value[account.name.toLowerCase()] ?? []
 }
 
 function closeCodexOAuthDialog() {
@@ -2084,8 +2082,8 @@ async function pollCodexOAuthStatus(state: string, token: number) {
       if (status === 'ok') {
         oauthDialogStatus.value = 'success'
         oauthError.value = ''
-        if (response.group_sync_error) {
-          message.error(t(`OAuth 认证成功，但自动加入分组失败：${response.group_sync_error}`, `OAuth succeeded, but group assignment failed: ${response.group_sync_error}`))
+        if (response.tag_sync_error) {
+          message.error(t(`OAuth 认证成功，但资源标签同步失败：${response.tag_sync_error}`, `OAuth succeeded, but resource tag synchronization failed: ${response.tag_sync_error}`))
         }
         oauthPollToken += 1
         message.success(t(`${oauthProviderLabel.value} OAuth 认证成功`, `${oauthProviderLabel.value} OAuth authentication successful`))
@@ -2130,7 +2128,7 @@ async function startCodexOAuth() {
           oauthProjectId.value,
           oauthTarget.value ? { name: oauthTarget.value.name, auth_index: oauthTarget.value.auth_index } : undefined,
           oauthProxy.value,
-          oauthGroupIds.value,
+          oauthTagIds.value,
         )
     if (token !== oauthPollToken || !oauthDialogOpen.value) {
       return
@@ -2190,9 +2188,9 @@ async function submitCodexOAuthCallbackURL() {
 function triggerAuthFileUpload() {
   if (canManageAccounts.value && !isUploadingAuthFiles.value) {
     Object.assign(uploadFields, { proxy_url: '', note: '', prefix: '', priority: '' })
-    uploadGroupIds.value = []
+    uploadTagIds.value = []
     uploadOpen.value = true
-    void loadResourceGroupsForPicker()
+    void loadResourceTagsForPicker()
   }
 }
 
@@ -2245,13 +2243,13 @@ async function handleAuthFileUpload(event: Event) {
   try {
     const result = await uploadCodexKeeperAuthFiles(validFiles, {
       ...uploadFields,
-      ...(uploadGroupIds.value.length ? { group_ids: JSON.stringify(uploadGroupIds.value) } : {}),
+      ...(uploadTagIds.value.length ? { tag_ids: JSON.stringify(uploadTagIds.value) } : {}),
     })
     if (result.uploaded > 0) {
       uploadOpen.value = false
       message.success(t(`上传成功 ${result.uploaded} 个认证文件`, `Uploaded ${result.uploaded} auth file(s)`))
-      if (result.group_sync_error) {
-        message.error(t(`认证文件已上传，但分组同步失败：${result.group_sync_error}`, `Auth files uploaded, but group sync failed: ${result.group_sync_error}`))
+      if (result.tag_sync_error) {
+        message.error(t(`认证文件已上传，但资源标签同步失败：${result.tag_sync_error}`, `Auth files uploaded, but resource tag synchronization failed: ${result.tag_sync_error}`))
       }
       await loadAccounts()
       const uploadedNames = new Set(result.files)
@@ -2879,7 +2877,7 @@ watch(visibleListAccounts, pruneSelectedAccountKeys)
 
 onMounted(() => {
   void loadAccounts()
-  void loadResourceGroupsForPicker()
+  void loadResourceTagsForPicker()
   keeperStatusTimer = window.setInterval(() => {
     relativeTimeNow.value = Date.now()
     void loadKeeperStatus()
@@ -3065,15 +3063,6 @@ onBeforeUnmount(() => {
         <div class="toolbar-heading">
           <div>
             <CardTitle>{{ t('凭证列表', 'Credential List') }}</CardTitle>
-            <CardDescription class="toolbar-subtitle">
-              {{ t(`启用 ${filteredEnabledAccounts.length} / ${enabledAccountCount} 份凭证`, `Enabled ${filteredEnabledAccounts.length} / ${enabledAccountCount} credentials`) }}
-              <template v-if="hasDisabledAccounts">
-                {{ t(`，已禁用 ${filteredDisabledAccounts.length} / ${disabledAccountCount} 份凭证`, `, disabled ${filteredDisabledAccounts.length} / ${disabledAccountCount} credentials`) }}
-              </template>
-              <template v-if="coolingAccountCount > 0">
-                {{ t(`，冷却中 ${filteredCoolingAccounts.length} / ${coolingAccountCount} 份凭证`, `, cooling ${filteredCoolingAccounts.length} / ${coolingAccountCount} credentials`) }}
-              </template>
-            </CardDescription>
           </div>
           <Badge v-if="activeFilterCount > 0" variant="secondary">
             {{ t(`已筛选 ${activeFilterCount} 项`, `${activeFilterCount} filters active`) }}
@@ -3254,8 +3243,8 @@ onBeforeUnmount(() => {
                           {{ tag.label }}
                         </span>
                       </span>
-                      <span v-if="accountGroupNames(row).length" class="flex flex-wrap gap-1">
-                        <Badge v-for="groupName in accountGroupNames(row)" :key="groupName" variant="outline">{{ groupName }}</Badge>
+                      <span v-if="accountTagNames(row).length" class="flex flex-wrap gap-1">
+                        <Badge v-for="tagName in accountTagNames(row)" :key="tagName" variant="outline">{{ tagName }}</Badge>
                       </span>
                     </div>
                   </TableCell>
@@ -3673,15 +3662,15 @@ onBeforeUnmount(() => {
             <Textarea id="upload-note" v-model="uploadFields.note" :disabled="isUploadingAuthFiles" rows="3" />
           </Field>
           <Field>
-            <FieldLabel>{{ t('资源分组（可选）', 'Resource groups (optional)') }}</FieldLabel>
-            <div v-if="resourceGroups.length" class="grid max-h-36 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2">
-              <label v-for="group in resourceGroups" :key="group.id" class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
-                <Checkbox :model-value="uploadGroupIds.includes(group.id)" :disabled="isUploadingAuthFiles" @update:model-value="toggleGroupID(uploadGroupIds, group.id, $event)" />
-                <span class="truncate text-sm">{{ group.name }}</span>
+            <FieldLabel>{{ t('资源标签（可选）', 'Resource tags (optional)') }}</FieldLabel>
+            <div v-if="resourceTags.length" class="grid max-h-36 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2">
+              <label v-for="tag in resourceTags" :key="tag.id" class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
+                <Checkbox :model-value="uploadTagIds.includes(tag.id)" :disabled="isUploadingAuthFiles" @update:model-value="toggleTagID(uploadTagIds, tag.id, $event)" />
+                <span class="truncate text-sm">{{ tag.name }}</span>
               </label>
             </div>
-            <FieldDescription v-else>{{ t('暂无分组，可在「分组管理」中创建。', 'No groups yet. Create one in Resource Groups.') }}</FieldDescription>
-            <FieldDescription v-if="resourceGroups.length">{{ t('上传成功后，认证文件将自动加入所选分组。', 'Uploaded auth files will be added to the selected groups automatically.') }}</FieldDescription>
+            <FieldDescription v-else>{{ t('暂无资源标签，可在「标签管理」中创建。', 'No resource tags yet. Create one in Tag Management.') }}</FieldDescription>
+            <FieldDescription v-if="resourceTags.length">{{ t('上传成功后，认证凭证将自动关联所选资源标签。', 'Uploaded credentials will be associated with the selected resource tags automatically.') }}</FieldDescription>
           </Field>
         </FieldGroup>
         <input ref="authFileInput" class="auth-file-input" type="file" accept=".json,application/json" multiple @change="handleAuthFileUpload">
@@ -3734,15 +3723,15 @@ onBeforeUnmount(() => {
               <FieldLabel for="oauth-proxy">{{ t('代理 URL', 'Proxy URL') }}</FieldLabel>
               <ProxyInput id="oauth-proxy" v-model="oauthProxy" :disabled="oauthDialogStatus === 'waiting' || isStartingOAuth" />
             </Field>
-            <Field v-if="oauthFlow !== 'siwc' && resourceGroups.length">
-              <FieldLabel>{{ t('登录后加入分组（可选）', 'Add to groups after login (optional)') }}</FieldLabel>
+            <Field v-if="oauthFlow !== 'siwc' && resourceTags.length">
+              <FieldLabel>{{ t('登录后关联资源标签（可选）', 'Add resource tags after login (optional)') }}</FieldLabel>
               <div class="grid max-h-36 gap-1 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2">
-                <label v-for="group in resourceGroups" :key="group.id" class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
-                  <Checkbox :model-value="oauthGroupIds.includes(group.id)" :disabled="oauthDialogStatus === 'waiting' || isStartingOAuth" @update:model-value="toggleGroupID(oauthGroupIds, group.id, $event)" />
-                  <span class="truncate text-sm">{{ group.name }}</span>
+                <label v-for="tag in resourceTags" :key="tag.id" class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
+                  <Checkbox :model-value="oauthTagIds.includes(tag.id)" :disabled="oauthDialogStatus === 'waiting' || isStartingOAuth" @update:model-value="toggleTagID(oauthTagIds, tag.id, $event)" />
+                  <span class="truncate text-sm">{{ tag.name }}</span>
                 </label>
               </div>
-              <FieldDescription>{{ t('OAuth 成功后自动将新增认证文件加入所选分组。', 'The new auth file is added to the selected groups after OAuth succeeds.') }}</FieldDescription>
+              <FieldDescription>{{ t('OAuth 成功后，新增认证凭证将自动关联所选资源标签。', 'The new credential is associated with the selected resource tags after OAuth succeeds.') }}</FieldDescription>
             </Field>
             <Field v-if="oauthProvider === 'gemini-cli'">
               <FieldLabel>{{ t('项目 ID（可选）', 'Project ID (optional)') }}</FieldLabel>
@@ -4256,12 +4245,6 @@ onBeforeUnmount(() => {
   font-size: 15px;
   font-weight: 700;
   line-height: 1.25;
-}
-
-.toolbar-subtitle {
-  margin: 3px 0 0;
-  color: var(--muted-foreground);
-  font-size: 13px;
 }
 
 .filter-grid {

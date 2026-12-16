@@ -38,7 +38,6 @@ import {
   Cpu,
   DollarSign,
   EllipsisVertical,
-  FolderKanban,
   KeyRound,
   Languages,
   List,
@@ -47,6 +46,8 @@ import {
   Monitor,
   Moon,
   Network,
+  ShieldCheck,
+  Tags,
   Waypoints,
   ReceiptText,
   Settings,
@@ -123,18 +124,44 @@ interface NavigationItem {
   icon: Component
 }
 
-const adminMenuItems = computed<NavigationItem[]>(() => [
-  { label: t('用量分析', 'Usage Analytics'), key: '/admin/usage', icon: BarChart3 },
-  { label: t('费用核算', 'Cost Accounting'), key: '/admin/billing', icon: ReceiptText },
-  { label: t('请求明细', 'Request Records'), key: '/admin/records', icon: List },
-  { label: t('用户管理', 'Users'), key: '/admin/users', icon: Users },
-  { label: t('分组管理', 'Resource Groups'), key: '/admin/groups', icon: FolderKanban },
-  { label: t('模型管理', 'Model Management'), key: '/admin/models', icon: Boxes },
-  { label: t('上游管理', 'Upstreams'), key: '/admin/upstreams', icon: Network },
-  { label: t('凭证管理', 'Credential Management'), key: '/admin/credential-mgmt', icon: ListChecks },
-  { label: t('代理管理', 'Proxy Management'), key: '/admin/proxies', icon: Waypoints },
-  { label: 'CPAMC', key: '/admin/cpamc', icon: Monitor },
-  { label: t('系统设置', 'System Settings'), key: '/admin/settings', icon: Settings },
+interface NavigationSection {
+  label: string
+  items: NavigationItem[]
+}
+
+const adminNavigationSections = computed<NavigationSection[]>(() => [
+  {
+    label: t('洞察', 'Insights'),
+    items: [
+      { label: t('用量分析', 'Usage Analytics'), key: '/admin/usage', icon: BarChart3 },
+      { label: t('费用核算', 'Cost Accounting'), key: '/admin/billing', icon: ReceiptText },
+      { label: t('请求明细', 'Request Records'), key: '/admin/records', icon: List },
+    ],
+  },
+  {
+    label: t('访问控制', 'Access Control'),
+    items: [
+      { label: t('用户管理', 'Users'), key: '/admin/users', icon: Users },
+      { label: t('标签管理', 'Tag Management'), key: '/admin/tags', icon: Tags },
+      { label: t('授权策略', 'Authorization Policies'), key: '/admin/access-policies', icon: ShieldCheck },
+    ],
+  },
+  {
+    label: t('网关资源', 'Gateway Resources'),
+    items: [
+      { label: t('模型管理', 'Model Management'), key: '/admin/models', icon: Boxes },
+      { label: t('上游管理', 'Upstreams'), key: '/admin/upstreams', icon: Network },
+      { label: t('凭证管理', 'Credential Management'), key: '/admin/credential-mgmt', icon: ListChecks },
+      { label: t('代理管理', 'Proxy Management'), key: '/admin/proxies', icon: Waypoints },
+      { label: 'CPAMC', key: '/admin/cpamc', icon: Monitor },
+    ],
+  },
+  {
+    label: t('系统', 'System'),
+    items: [
+      { label: t('系统设置', 'System Settings'), key: '/admin/settings', icon: Settings },
+    ],
+  },
 ])
 
 const showAccountStatusForUser = computed(
@@ -177,7 +204,7 @@ const avatarInitials = computed(() => {
 
 const leafMenuOptions = computed(() =>
   isAdmin.value
-    ? [...adminMenuItems.value, ...accountMenuItems.value]
+    ? [...adminNavigationSections.value.flatMap(section => section.items), ...accountMenuItems.value]
     : accountMenuItems.value,
 )
 
@@ -303,27 +330,29 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
       </SidebarHeader>
 
       <SidebarContent class="sider-menu">
-        <SidebarGroup v-if="isAdmin">
-          <SidebarGroupLabel>{{ t('管理中心', 'Admin Center') }}</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem v-for="item in adminMenuItems" :key="item.key">
-                <SidebarMenuButton
-                  data-navigation="true"
-                  :is-active="selectedKey === item.key"
-                  :tooltip="item.label"
-                  @click="handleMenuUpdate(item.key)"
-                >
-                  <component :is="item.icon" />
-                  <span>{{ item.label }}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <template v-if="isAdmin">
+          <SidebarGroup v-for="section in adminNavigationSections" :key="section.label">
+            <SidebarGroupLabel>{{ section.label }}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                <SidebarMenuItem v-for="item in section.items" :key="item.key">
+                  <SidebarMenuButton
+                    data-navigation="true"
+                    :is-active="selectedKey === item.key"
+                    :tooltip="item.label"
+                    @click="handleMenuUpdate(item.key)"
+                  >
+                    <component :is="item.icon" />
+                    <span>{{ item.label }}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </template>
 
         <SidebarGroup>
-          <SidebarGroupLabel>{{ t('我的账户', 'My Account') }}</SidebarGroupLabel>
+          <SidebarGroupLabel>{{ t('我的网关', 'My Gateway') }}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem v-for="item in accountMenuItems" :key="item.key">

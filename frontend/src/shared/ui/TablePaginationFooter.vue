@@ -32,8 +32,10 @@ const props = withDefaults(defineProps<{
   pageSize: number
   total: number
   pageSizeOptions?: number[]
+  embedded?: boolean
 }>(), {
   pageSizeOptions: () => [20, 50, 100, 200],
+  embedded: false,
 })
 
 const emit = defineEmits<{
@@ -52,7 +54,11 @@ function updatePageSize(value: unknown) {
 </script>
 
 <template>
-  <div data-slot="table-pagination-footer" class="table-pagination-footer">
+  <div
+    data-slot="table-pagination-footer"
+    class="table-pagination-footer"
+    :class="{ 'is-embedded': props.embedded }"
+  >
     <div data-slot="table-pagination-summary" class="table-pagination-summary">
       <span>{{ t(`共 ${formatInteger(total)} 条`, `${formatInteger(total)} total`) }}</span>
       <span>{{ t('每页', 'Per page') }}</span>
@@ -124,6 +130,12 @@ function updatePageSize(value: unknown) {
   border-top: 0;
   border-radius: 0 0 var(--radius) var(--radius);
   background: var(--card);
+}
+
+.table-pagination-footer.is-embedded {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .table-pagination-summary {

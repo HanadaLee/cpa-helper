@@ -844,6 +844,7 @@ onMounted(() => {
       </div>
 
       <TablePaginationFooter
+        embedded
         :page="page"
         :page-size="pageSize"
         :total="filteredPriceCount"
@@ -1030,6 +1031,7 @@ onMounted(() => {
 
 .price-table-panel {
   overflow: hidden;
+  padding: 0;
 }
 
 .price-table-top {
@@ -1039,10 +1041,8 @@ onMounted(() => {
 
 .table-toolbar {
   padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  background: transparent;
 }
 
 .price-toolbar-layout {
@@ -1086,9 +1086,7 @@ onMounted(() => {
 .price-table {
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-top: 0;
-  background: var(--card);
+  background: transparent;
 }
 
 .price-table :deep([data-slot="table-container"]) {

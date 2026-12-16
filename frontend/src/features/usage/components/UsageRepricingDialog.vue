@@ -13,13 +13,13 @@ import { useI18n } from '@/shared/i18n'
 import type { UsageFilters } from '@/shared/types/api'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
-import { formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
+import { clampDateRangeToNow, formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
 
 const props = defineProps<{ filters: UsageFilters }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { t, errorText } = useI18n()
 const end = props.filters.end ? Date.parse(props.filters.end) : Date.now()
-const range = ref<[number, number]>([props.filters.start ? Date.parse(props.filters.start) : end - 30 * 86_400_000, end])
+const range = ref<[number, number]>(clampDateRangeToNow([props.filters.start ? Date.parse(props.filters.start) : end - 30 * 86_400_000, end]))
 const scope = computed<UsageFilters>(() => ({
   ...props.filters, start: formatLocalDateTimeParam(range.value[0]), end: formatLocalDateTimeParam(range.value[1]),
 }))
@@ -46,7 +46,7 @@ const selectionText = computed(() => {
 
 async function load(next?: [number, number] | null) {
   if (loading.value || saving.value) return
-  if (next) range.value = next
+  if (next) range.value = clampDateRangeToNow(next)
   selected.value.clear()
   preview.value = null
   error.value = ''
@@ -108,7 +108,7 @@ onMounted(() => load())
               <TableRow>
                 <TableHead class="w-10">
                   <Checkbox
-                    :aria-label="t('选择全部分组', 'Select all groups')" :disabled="saving" :model-value="selected.size === preview.items.length"
+                    :aria-label="t('选择全部记录', 'Select all records')" :disabled="saving" :model-value="selected.size === preview.items.length"
                     @update:model-value="selected = new Set($event ? preview.items.map(item => item.revision) : [])"
                   />
                 </TableHead>

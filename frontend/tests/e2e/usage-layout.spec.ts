@@ -97,7 +97,7 @@ const observability = {
     ttfa: { p50: 500, p90: 700, p95: 800, p99: 900, average: 600, sample_count: 3 },
     first_content: { p50: 300, p90: 500, p95: 600, p99: 700, average: 400, sample_count: 3 },
   },
-  histogram: { edges_ms: [0, 100, 250, 500, 1000, 2500, 5000, 10000], counts: [0, 0, 0, 1, 2, 1, 0, 0], sample_count: 4 },
+  histogram: { edges_ms: [0, 1000, 2500, 5000, 10000, 30000], counts: [1, 2, 1, 0, 0, 0], sample_count: 4 },
   cache: {
     requests: 22, cached_requests: 10, cache_hit_request_ratio: 0.4545,
     input_tokens: 1800, cache_read_tokens: 440, cache_write_tokens: 180, cache_read_rate: 0.2444,
@@ -182,7 +182,7 @@ const user = {
   providers: ['fixture-provider'],
   models: ['fixture-model'],
   quota,
-  groups: [],
+  tags: [],
 }
 
 const apiKey = {
@@ -239,7 +239,7 @@ async function mockLayoutApis(page: Page) {
     }
     if (pathname === '/api/account/quota') return route.fulfill({ json: quota })
     if (pathname === '/api/users') return route.fulfill({ json: [user] })
-    if (pathname === '/api/groups') return route.fulfill({ json: { items: [], sync: { last_success_at: null, last_error: '', updated_at: null } } })
+    if (pathname === '/api/access/user-tags') return route.fulfill({ json: { items: [], sync: { last_success_at: null, last_error: '', updated_at: null } } })
     if (pathname === '/api/api-keys') return route.fulfill({ json: [apiKey] })
     if (pathname === '/api/account/model-request') return route.fulfill({ json: {
       model_request_url: 'https://fixture.example.test',
@@ -307,6 +307,22 @@ test('observability uses the active range to select its trend granularity', asyn
   await expect(section.getByRole('button', { name: '按天', exact: true })).toHaveCount(0)
 })
 
+test('usage requests cap an end time beyond now and the picker applies the capped range', async ({ page }) => {
+  await mockLayoutApis(page)
+  await page.clock.setFixedTime(new Date('2026-12-17T06:30:00Z'))
+  const requestedEnds: string[] = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/usage/overview') requestedEnds.push(url.searchParams.get('end') ?? '')
+  })
+  const futureEnd = encodeURIComponent('2026-12-20T00:00:00+08:00')
+  const start = encodeURIComponent('2026-12-17T00:00:00+08:00')
+  await page.goto(`/admin/usage?start=${start}&end=${futureEnd}`)
+  await expect.poll(() => requestedEnds.at(-1)).toBe('2026-12-17T14:30:00+08:00')
+  await expect(page.locator('[data-slot="date-time-range-end"]')).toHaveText('2026-12-17 14:30')
+  await expect(page).not.toHaveURL(/2026-12-20/)
+})
+
 test('usage, user and API-key monetary layouts stay readable across sorting and narrow screens', async ({ page }) => {
   await mockLayoutApis(page)
 
@@ -361,6 +377,14 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await expect(observabilitySection).toContainText('缓存效率')
   await expect(observabilitySection).toContainText('延迟分布')
   await expect(observabilitySection).toContainText('请求体积分布')
+  const latencyCard = observabilitySection.locator('.observability-distribution-panel')
+  for (const label of ['0–1s', '1–2.5s', '2.5–5s', '5–10s', '10–30s', '≥30s']) {
+    await expect(latencyCard).toContainText(label)
+  }
+  await expect(latencyCard).not.toContainText('≥10s')
+  const requestSizeCard = observabilitySection.locator('.request-size-panel')
+  await expect(requestSizeCard.locator('thead')).toContainText('占比')
+  await expect(requestSizeCard.locator('tbody tr').first()).toContainText('40%')
   await observabilitySection.screenshot({ path: 'test-results/usage-observability.png', animations: 'disabled' })
   const cost = page.locator('[data-metric="cost"]')
   await expect(cost.locator('.metric-value')).toHaveText('$1.2345')
@@ -373,10 +397,8 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await page.setViewportSize({ width: 1440, height: 1000 })
 
   await page.goto('/admin/users')
-  const userCostCard = page.locator('.user-metrics .user-metric-card').filter({ hasText: '今日费用' })
-  await expect(userCostCard).toContainText('$1.2345')
-  await expect(userCostCard).not.toContainText('¥')
-  await expect(page.locator('.user-metric-card').filter({ hasText: '今日费用' })).not.toContainText('按现价估算')
+  await expect(page.locator('.user-table-toolbar')).toBeVisible()
+  await expect(page.locator('.user-metrics')).toHaveCount(0)
   const userCostCell = page.locator('[data-slot="table-row"]').filter({ hasText: 'Alice' }).locator('td').nth(8)
   await expect(userCostCell).toContainText('$1.2345')
   await expect(userCostCell).not.toContainText('¥')
@@ -384,8 +406,8 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await expect(quotaCell.locator('.quota-amount').nth(0)).toContainText('$1.2345 / $2.0000')
   await expect(quotaCell.locator('.quota-amount').nth(0)).not.toContainText('¥')
   await page.getByTestId('currency-toggle').click()
-  await expect(userCostCard).toContainText('¥8.9501')
-  await expect(userCostCard).not.toContainText('$')
+  await expect(userCostCell).toContainText('¥8.9501')
+  await expect(userCostCell).not.toContainText('$')
   await expect(quotaCell.locator('.quota-amount').nth(0)).toContainText('¥8.9504 / ¥14.5000')
   await page.getByRole('button', { name: '编辑 Alice', exact: true }).click()
   const userEditor = page.getByRole('dialog', { name: '编辑用户', exact: true })

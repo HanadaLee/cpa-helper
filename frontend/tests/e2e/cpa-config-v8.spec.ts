@@ -58,7 +58,7 @@ async function mockConfig(page: Page, version = 8, fail = false, initialContent?
     if (path === '/api/codex-keeper/settings') return route.fulfill({ json: {
       schedule_cron: '*/30 * * * *', quota_threshold: 100, usage_timeout_seconds: 30, cpa_timeout_seconds: 30, max_retries: 2,
       reset_credit_lead_minutes: 60, worker_threads: 8, conditional_refresh_interval_seconds: 30, account_refresh_cache_minutes: 10, dry_run: true,
-      enable_credential_websockets: false, auto_start_daemon: false, priority_rules: [], next_run_times: [],
+      enable_credential_websockets: false, auto_start_daemon: false, priority_rules: [], cooldown_rules: [], next_run_times: [],
     } })
     if (path === '/api/settings/cpa-config') {
       if (route.request().method() === 'PUT') {
@@ -188,6 +188,39 @@ test('upstream credit countdown loads and saves in credential inspection setting
   const save = page.waitForRequest(req => new URL(req.url()).pathname === '/api/codex-keeper/settings' && req.method() === 'PUT')
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   expect((await save).postDataJSON().reset_credit_lead_minutes).toBe(15)
+})
+
+test('credential cooldown rules support templates, reordering and account-level payloads', async ({ page }) => {
+  await mockConfig(page)
+  await page.getByRole('tab', { name: '凭证巡检', exact: true }).click()
+  await page.getByRole('button', { name: /529.*过载/ }).click()
+  await page.getByRole('button', { name: /503.*维护/ }).click()
+  const cards = page.getByTestId('cooldown-rule-card')
+  await expect(cards).toHaveCount(2)
+  await expect(cards.nth(0).getByLabel('错误码')).toHaveValue('529')
+  await expect(cards.nth(0).getByLabel('持续时间（分钟）')).toHaveValue('30')
+  await expect(cards.nth(0).getByLabel('关键词')).toHaveValue('overloaded, unavailable, capacity')
+  await cards.nth(1).getByRole('button', { name: '上移规则 #2' }).click()
+  await expect(cards.nth(0).getByLabel('错误码')).toHaveValue('503')
+  await expect(cards.nth(1).getByLabel('错误码')).toHaveValue('529')
+
+  const save = page.waitForRequest(request => new URL(request.url()).pathname === '/api/codex-keeper/settings' && request.method() === 'PUT')
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  const payload = (await save).postDataJSON()
+  expect(payload.cooldown_rules).toEqual([
+    {
+      status_code: 503,
+      keywords: ['unavailable', 'maintenance', 'overloaded'],
+      duration_minutes: 30,
+      description: '服务不可用 - 暂停 30 分钟',
+    },
+    {
+      status_code: 529,
+      keywords: ['overloaded', 'unavailable', 'capacity'],
+      duration_minutes: 30,
+      description: '上游过载 - 暂停 30 分钟',
+    },
+  ])
 })
 
 test('Core 0.2 advanced settings preserve structured configuration and reject non-object policies', async ({ page }) => {
@@ -411,7 +444,6 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
     return route.fulfill({ json: { status: 'updated' } })
   })
   await page.goto('/admin/upstreams')
-  await page.getByRole('tab', { name: /^Codex/ }).click()
   await page.getByRole('button', { name: '打开 配置 #1 的操作菜单', exact: true }).click()
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
   const editor = page.locator('[data-slot="sheet-content"]')
@@ -464,7 +496,6 @@ test('OpenAI-compatible key rotation keeps sibling IDs and per-key policy', asyn
   const writes: {items: typeof group[]}[] = []
   await page.route('**/api/upstreams/openai-compatibility', route => { writes.push(route.request().postDataJSON()); return route.fulfill({ json: { status: 'updated' } }) })
   await page.goto('/admin/upstreams')
-  await page.getByRole('tab', { name: /^OpenAI/ }).click()
   await page.getByRole('button', { name: '打开 team 的操作菜单' }).click()
   await page.getByRole('menuitem', { name: '编辑' }).click()
   await page.getByPlaceholder('API 密钥 #1', { exact: true }).fill('new-key')
@@ -491,7 +522,6 @@ test('OpenAI-compatible routing weights are per key and preserve sibling policie
     return route.fulfill({ json: { status: 'updated' } })
   })
   await page.goto('/admin/upstreams')
-  await page.getByRole('tab', { name: /^OpenAI/ }).click()
   await page.getByRole('button', { name: '打开 relay 的操作菜单' }).click()
   await page.getByRole('menuitem', { name: '详情', exact: true }).click()
   const editor = page.locator('[data-slot="sheet-content"]')
@@ -515,65 +545,55 @@ test('OpenAI-compatible routing weights are per key and preserve sibling policie
 })
 
 for (const language of ['zh', 'en']) {
-  test(`all upstream provider tabs stay on one fully visible row at desktop and mobile widths (${language})`, async ({ page }) => {
+  test(`upstream management shows one combined table and asks for type on create (${language})`, async ({ page }) => {
     await mockConfig(page, 8, false, undefined, language)
     await page.route('**/api/upstreams', route => route.fulfill({ json: {
-      sections: {}, api_version: 8, revision: `"${'a'.repeat(64)}"`,
+      sections: {
+        'gemini-api-key': [upstreamConfigItems[0]],
+        'codex-api-key': [{ 'api-key': 'codex-secret', 'base-url': 'https://codex.invalid/v1', priority: 10 }],
+        'openai-compatibility': [{
+          name: 'Compatible Provider', 'base-url': 'https://compat.invalid/v1', disabled: true,
+          'api-key-entries': [{ 'api-key': 'compat-secret' }],
+        }],
+      },
+      api_version: 8,
+      revision: upstreamUsageRevision,
     } }))
     await page.goto('/admin/upstreams')
-    const tabs = page.getByRole('tablist', { name: language === 'zh' ? '提供商' : 'Providers', exact: true })
-    const providers = tabs.getByRole('tab')
-    await expect(providers).toHaveCount(8)
+    await expect(page.locator('.provider-tabs')).toHaveCount(0)
+    const metrics = page.locator('.metric-grid [data-slot="card"]')
+    await expect(metrics).toHaveCount(3)
+    await expect(metrics.nth(0)).toContainText(language === 'zh' ? '上游总数' : 'Total Upstreams')
+    await expect(metrics.nth(0)).toContainText('3')
+    await expect(metrics.nth(1)).toContainText(language === 'zh' ? '启用中' : 'Enabled')
+    await expect(metrics.nth(1)).toContainText('2')
+    await expect(metrics.nth(2)).toContainText(language === 'zh' ? '已禁用' : 'Disabled')
+    await expect(metrics.nth(2)).toContainText('1')
+    const timeRowBox = await page.locator('.upstream-time-row').boundingBox()
+    const metricGridBox = await page.locator('.metric-grid').boundingBox()
+    expect((timeRowBox?.y ?? 0) + (timeRowBox?.height ?? 0)).toBeLessThanOrEqual((metricGridBox?.y ?? 0) + 1)
 
-    for (const width of [2574, 1920, 1440, 1024, 768, 390]) {
-      await page.setViewportSize({ width, height: 1000 })
-      const layout = await tabs.evaluate(list => {
-        const container = list.parentElement!
-        const listBox = list.getBoundingClientRect()
-        return {
-          listHeight: listBox.height,
-          containerHeight: container.clientHeight,
-          contentHeight: container.scrollHeight,
-          containerWidth: container.clientWidth,
-          contentWidth: container.scrollWidth,
-          pageWidth: document.documentElement.clientWidth,
-          pageContentWidth: document.documentElement.scrollWidth,
-          providers: [...list.querySelectorAll('[role="tab"]')].map(tab => {
-            const box = tab.getBoundingClientRect()
-            const label = tab.querySelector('.provider-tabs__label')!
-            return { top: box.top - listBox.top, bottom: box.bottom - listBox.top,
-              height: box.height, labelWidth: label.clientWidth, labelContentWidth: label.scrollWidth }
-          }),
-        }
-      })
-      expect(layout.contentHeight, `vertical clipping at ${width}px`).toBeLessThanOrEqual(layout.containerHeight + 1)
-      expect(layout.pageContentWidth, `page overflow at ${width}px`).toBeLessThanOrEqual(layout.pageWidth + 1)
-      for (const provider of layout.providers) {
-        expect(provider.top, `second provider row at ${width}px`).toBeCloseTo(layout.providers[0]!.top, 0)
-        expect(provider.height).toBeGreaterThanOrEqual(28)
-        expect(provider.bottom).toBeLessThanOrEqual(layout.listHeight + 1)
-        expect(provider.labelContentWidth).toBeLessThanOrEqual(provider.labelWidth + 1)
-      }
-      if (width >= 1920) expect(layout.contentWidth).toBeLessThanOrEqual(layout.containerWidth + 1)
-      if (width === 390) expect(layout.contentWidth).toBeGreaterThan(layout.containerWidth)
-      for (const provider of await providers.all()) {
-        await provider.click()
-        await expect(provider).toHaveAttribute('aria-selected', 'true')
-      }
-      await providers.first().focus()
-      await providers.first().press('End')
-      await expect(providers.last()).toBeFocused()
-      await expect(providers.last()).toHaveAttribute('aria-selected', 'true')
-      const lastVisible = await providers.last().evaluate(tab => {
-        const box = tab.getBoundingClientRect()
-        const viewport = tab.parentElement!.parentElement!.getBoundingClientRect()
-        return box.left >= viewport.left - 1 && box.right <= viewport.right + 1
-      })
-      expect(lastVisible, `last provider unreachable at ${width}px`).toBe(true)
-      if (width === 1920 || width === 390) {
-        await page.screenshot({ path: `test-results/upstream-provider-tabs-${language}-${width}.png`, fullPage: true, animations: 'disabled' })
-      }
-    }
+    await expect(page.getByRole('columnheader', { name: language === 'zh' ? '类型' : 'Type', exact: true })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: language === 'zh' ? '用量' : 'Usage', exact: true })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: language === 'zh' ? '前缀' : 'Prefix', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('columnheader', { name: language === 'zh' ? '模型 / 请求头' : 'Models / Headers', exact: true })).toHaveCount(0)
+    const rows = page.locator('.upstream-workbench tbody tr')
+    await expect(rows).toHaveCount(3)
+    await expect(rows.nth(0)).toContainText(language === 'zh' ? 'Gemini' : 'Gemini')
+    await expect(rows.nth(1)).toContainText('Codex')
+    await expect(rows.nth(2)).toContainText(language === 'zh' ? 'OpenAI 兼容' : 'OpenAI Compatible')
+
+    const createButton = page.getByRole('button', { name: language === 'zh' ? '新建' : 'New', exact: true })
+    await expect(createButton).toBeVisible()
+    await expect(page.locator('.provider-panel__toolbar').getByRole('button', { name: language === 'zh' ? '新建' : 'New', exact: true })).toHaveCount(0)
+    await createButton.click()
+    const typeDialog = page.getByRole('dialog', { name: language === 'zh' ? '选择上游类型' : 'Select Upstream Type', exact: true })
+    await expect(typeDialog).toBeVisible()
+    await expect(typeDialog.locator('.upstream-type-option')).toHaveCount(8)
+    await typeDialog.locator('.upstream-type-option').filter({ hasText: 'Codex' }).click()
+    const drawer = page.locator('[data-slot="sheet-content"]')
+    await expect(drawer).toBeVisible()
+    await expect(drawer.locator('#upstream-api-key')).toBeVisible()
   })
 }
 
@@ -595,25 +615,26 @@ test('upstream usage list shows requests, tokens, estimated cost, unpriced usage
   await expect.poll(() => usageRequests.length).toBe(1)
   expect(usageRequests[0]!.searchParams.get('start')).toContain('T00:00:00')
   expect(usageRequests[0]!.searchParams.get('end')).toContain('T00:00:00')
-  await expect(page.getByRole('columnheader', { name: '请求', exact: true })).toBeVisible()
-  await expect(page.getByRole('columnheader', { name: 'Token', exact: true })).toBeVisible()
-  await expect(page.getByRole('columnheader', { name: '估算费用', exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '用量', exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '请求', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: 'Token', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: '估算费用', exact: true })).toHaveCount(0)
   await expect(page.getByText('部分时间范围超出明细保留期', { exact: true })).toBeVisible()
 
   const rows = page.locator('.upstream-workbench tbody tr')
   const alphaRow = rows.filter({ hasText: 'alpha' })
-  await expect(alphaRow).toContainText('1,203')
+  const alphaUsage = alphaRow.locator('.upstream-usage-cell')
+  await expect(alphaUsage.locator('.upstream-usage-chip')).toHaveCount(3)
+  await expect(alphaUsage).toContainText('1,203')
   await expect(alphaRow).toContainText('失败 7')
-  await expect(alphaRow).toContainText('1.3M')
-  await expect(alphaRow.getByText('$12.3456', { exact: true })).toBeVisible()
+  await expect(alphaUsage).toContainText('1.3M')
+  await expect(alphaUsage.getByText('$12.3456', { exact: true })).toBeVisible()
   await expect(alphaRow).toContainText('未定价 2')
 
   const betaRow = rows.filter({ hasText: 'beta' })
   const betaCells = betaRow.getByRole('cell')
-  await expect(betaCells.nth(4)).toContainText('归属不唯一')
-  await expect(betaCells.nth(4).locator('span').first()).toHaveText('—')
-  await expect(betaCells.nth(5)).toHaveText('—')
-  await expect(betaCells.nth(6)).toHaveText('—')
+  await expect(betaCells.nth(3)).toContainText('归属不唯一')
+  await expect(betaCells.nth(3).locator('span').first()).toHaveText('—')
 })
 
 test('upstream usage detail shows token breakdown, trend, model costs and ambiguity', async ({ page }) => {
@@ -728,7 +749,7 @@ test('upstream usage revision mismatch hides mismatched indexes and recovers on 
   await expect(page.getByText('上游配置已更新，请刷新用量', { exact: true })).toBeVisible()
   const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
   await expect(alphaRow).not.toContainText('$99.0000')
-  await expect(alphaRow.getByRole('cell').nth(6)).toHaveText('—')
+  await expect(alphaRow.getByRole('cell').nth(3)).toHaveText('—')
 
   servedRevision = upstreamUsageRevision
   const reloaded = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
@@ -761,7 +782,7 @@ test('upstream usage failures clear stale figures without blocking configuration
   await failed
   await expect(page.getByRole('alert').filter({ hasText: '上游用量暂不可用' })).toBeVisible()
   await expect(alphaRow).not.toContainText('$12.3456')
-  await expect(alphaRow.getByRole('cell').nth(6)).toHaveText('—')
+  await expect(alphaRow.getByRole('cell').nth(3)).toHaveText('—')
 
   await alphaRow.getByRole('button', { name: '打开 alpha 的操作菜单', exact: true }).click()
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()

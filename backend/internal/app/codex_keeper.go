@@ -92,19 +92,20 @@ type keeperPriorityRule struct {
 }
 
 type keeperSettingsUpdateRequest struct {
-	ResetCreditLeadMinutes            *int                 `json:"reset_credit_lead_minutes"`
-	ScheduleCron                      *string              `json:"schedule_cron"`
-	QuotaThreshold                    *int                 `json:"quota_threshold"`
-	UsageTimeoutSeconds               *int                 `json:"usage_timeout_seconds"`
-	CPATimeoutSeconds                 *int                 `json:"cpa_timeout_seconds"`
-	MaxRetries                        *int                 `json:"max_retries"`
-	WorkerThreads                     *int                 `json:"worker_threads"`
-	ConditionalRefreshIntervalSeconds *int                 `json:"conditional_refresh_interval_seconds"`
-	AccountRefreshCacheMinutes        *int                 `json:"account_refresh_cache_minutes"`
-	DryRun                            *bool                `json:"dry_run"`
-	EnableCredentialWebsockets        *bool                `json:"enable_credential_websockets"`
-	AutoStartDaemon                   *bool                `json:"auto_start_daemon"`
-	PriorityRules                     []keeperPriorityRule `json:"priority_rules"`
+	ResetCreditLeadMinutes            *int                  `json:"reset_credit_lead_minutes"`
+	ScheduleCron                      *string               `json:"schedule_cron"`
+	QuotaThreshold                    *int                  `json:"quota_threshold"`
+	UsageTimeoutSeconds               *int                  `json:"usage_timeout_seconds"`
+	CPATimeoutSeconds                 *int                  `json:"cpa_timeout_seconds"`
+	MaxRetries                        *int                  `json:"max_retries"`
+	WorkerThreads                     *int                  `json:"worker_threads"`
+	ConditionalRefreshIntervalSeconds *int                  `json:"conditional_refresh_interval_seconds"`
+	AccountRefreshCacheMinutes        *int                  `json:"account_refresh_cache_minutes"`
+	DryRun                            *bool                 `json:"dry_run"`
+	EnableCredentialWebsockets        *bool                 `json:"enable_credential_websockets"`
+	AutoStartDaemon                   *bool                 `json:"auto_start_daemon"`
+	PriorityRules                     []keeperPriorityRule  `json:"priority_rules"`
+	CooldownRules                     *[]KeeperCooldownRule `json:"cooldown_rules"`
 }
 
 type keeperCronPreviewRequest struct {
@@ -189,6 +190,11 @@ type keeperAccount struct {
 	LatestAction           *string        `json:"latest_action"`
 	LastCheckedAt          *time.Time     `json:"last_checked_at"`
 	LastHealthyAt          *time.Time     `json:"last_healthy_at"`
+	CooldownUntil          *time.Time     `json:"cooldown_until,omitempty"`
+	CooldownStartedAt      *time.Time     `json:"cooldown_started_at,omitempty"`
+	CooldownReason         *string        `json:"cooldown_reason,omitempty"`
+	CooldownStatusCode     *int           `json:"cooldown_status_code,omitempty"`
+	CooldownKeyword        *string        `json:"cooldown_keyword,omitempty"`
 }
 
 type keeperAccountResponse struct {
@@ -247,6 +253,11 @@ type keeperAccountResponse struct {
 	LastCheckedAt          *string                         `json:"last_checked_at"`
 	LastHealthyAt          *string                         `json:"last_healthy_at"`
 	ResetCredits           *keeperResetCreditsResponse     `json:"reset_credits"`
+	CooldownUntil          *string                         `json:"cooldown_until,omitempty"`
+	CooldownStartedAt      *string                         `json:"cooldown_started_at,omitempty"`
+	CooldownReason         *string                         `json:"cooldown_reason,omitempty"`
+	CooldownStatusCode     *int                            `json:"cooldown_status_code,omitempty"`
+	CooldownKeyword        *string                         `json:"cooldown_keyword,omitempty"`
 }
 
 type keeperQuotaWindowUsageResponse struct {
@@ -1265,6 +1276,10 @@ func keeperSettingsResponse(cfg AppConfig) map[string]any {
 		normalized = cfg.CodexKeeper.ScheduleCron
 		times = []time.Time{}
 	}
+	cooldownRules := cfg.CodexKeeper.CooldownRules
+	if cooldownRules == nil {
+		cooldownRules = []KeeperCooldownRule{}
+	}
 	return map[string]any{
 		"cliaproxy_url":                        cfg.Collector.CLIProxyURL,
 		"management_key_set":                   strings.TrimSpace(cfg.Collector.ManagementKey) != "",
@@ -1282,6 +1297,7 @@ func keeperSettingsResponse(cfg AppConfig) map[string]any {
 		"enable_credential_websockets":         cfg.CodexKeeper.EnableCredentialWebsockets,
 		"auto_start_daemon":                    cfg.CodexKeeper.AutoStartDaemon,
 		"priority_rules":                       sortedPriorityRules(cfg.CodexKeeperPriorityRule),
+		"cooldown_rules":                       cooldownRules,
 	}
 }
 
@@ -1345,6 +1361,11 @@ func (a *App) keeperAccountResponses(accounts []keeperAccount, windowUsages map[
 			LastCheckedAt:          apiDateTimePtr(account.LastCheckedAt),
 			LastHealthyAt:          apiDateTimePtr(account.LastHealthyAt),
 			ResetCredits:           keeperResetCreditsForAccount(a, account),
+			CooldownUntil:          apiDateTimePtr(account.CooldownUntil),
+			CooldownStartedAt:      apiDateTimePtr(account.CooldownStartedAt),
+			CooldownReason:         account.CooldownReason,
+			CooldownStatusCode:     account.CooldownStatusCode,
+			CooldownKeyword:        account.CooldownKeyword,
 		})
 	}
 	return responses
@@ -1699,6 +1720,13 @@ func (a *App) updateKeeperSettings(w http.ResponseWriter, r *http.Request) error
 			rules[key] = item.Priority
 		}
 		cfg.CodexKeeperPriorityRule = normalizePriorityRules(rules)
+	}
+	if payload.CooldownRules != nil {
+		rules, err := validateKeeperCooldownRules(*payload.CooldownRules)
+		if err != nil {
+			return err
+		}
+		cfg.CodexKeeper.CooldownRules = rules
 	}
 	if err := a.saveConfig(r.Context(), cfg); err != nil {
 		return err
@@ -4333,6 +4361,9 @@ func (a *App) listKeeperCredentials(ctx context.Context, cfg AppConfig) ([]keepe
 			accounts[index].Provider = "codex"
 			accounts[index].PlanType = accounts[index].AccountType
 		}
+		if err := a.applyKeeperCooldownStates(ctx, accounts, time.Now()); err != nil {
+			return nil, false, err
+		}
 		return accounts, true, nil
 	}
 	inspectedAccounts, err := a.listKeeperAccounts(ctx)
@@ -4416,6 +4447,9 @@ func (a *App) listKeeperCredentials(ctx context.Context, cfg AppConfig) ([]keepe
 			account.LastHealthyAt = inspected.LastHealthyAt
 		}
 		accounts = append(accounts, account)
+	}
+	if err := a.applyKeeperCooldownStates(ctx, accounts, time.Now()); err != nil {
+		return nil, false, err
 	}
 	return accounts, false, nil
 }
@@ -4629,6 +4663,9 @@ func (a *App) syncKeeperAccountListFromRemote(ctx context.Context, authFiles []m
 		if err != nil {
 			return 0, 0, err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM codex_keeper_cooldowns WHERE auth_name = ?`, name); err != nil {
+			return 0, 0, err
+		}
 		affected, _ := result.RowsAffected()
 		removed += int(affected)
 	}
@@ -4677,6 +4714,9 @@ func (a *App) pruneKeeperMissingAuthStates(ctx context.Context, remoteNames map[
 	for _, name := range stale {
 		result, err := stmt.ExecContext(ctx, name)
 		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM codex_keeper_cooldowns WHERE auth_name = ?`, name); err != nil {
 			return 0, err
 		}
 		affected, _ := result.RowsAffected()
@@ -4816,7 +4856,10 @@ func (a *App) setKeeperAccountDisabled(ctx context.Context, authName string, dis
 		    last_checked_at = ?, last_healthy_at = COALESCE(?, last_healthy_at), updated_at = ?
 		WHERE auth_name = ?
 	`, disabled, disabled, disabled, disabled, disabled, disabled, checkedAt, lastHealthy, now, authName)
-	return err
+	if err != nil {
+		return err
+	}
+	return a.deleteKeeperCooldown(ctx, authName)
 }
 
 func (a *App) deleteKeeperAccount(ctx context.Context, authName string) error {
@@ -4846,6 +4889,7 @@ func (a *App) deleteKeeperAccount(ctx context.Context, authName string) error {
 		return err
 	}
 	_, stateErr := a.db.ExecContext(ctx, `DELETE FROM codex_keeper_auth_states WHERE auth_name = ?`, authName)
+	cooldownErr := a.deleteKeeperCooldown(ctx, authName)
 	if stateErr == nil {
 		a.deleteCachedKeeperResetCredits(authName)
 	}
@@ -4857,7 +4901,10 @@ func (a *App) deleteKeeperAccount(ctx context.Context, authName string) error {
 			log.Printf("resource group sync after credential delete failed: %v", syncErr)
 		}
 	}
-	return stateErr
+	if stateErr != nil {
+		return stateErr
+	}
+	return cooldownErr
 }
 
 func (a *App) bulkDeleteKeeperAccounts(w http.ResponseWriter, r *http.Request) error {

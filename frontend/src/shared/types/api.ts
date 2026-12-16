@@ -222,6 +222,13 @@ export interface CodexKeeperPriorityRule {
   priority: number
 }
 
+export interface CodexKeeperCooldownRule {
+  status_code: number
+  keywords: string[]
+  duration_minutes: number
+  description: string
+}
+
 export interface CodexKeeperSettings {
   reset_credit_lead_minutes: number
   cliaproxy_url: string
@@ -239,6 +246,7 @@ export interface CodexKeeperSettings {
   enable_credential_websockets: boolean
   auto_start_daemon: boolean
   priority_rules: CodexKeeperPriorityRule[]
+  cooldown_rules: CodexKeeperCooldownRule[]
 }
 
 export interface CodexKeeperSettingsUpdatePayload {
@@ -255,6 +263,7 @@ export interface CodexKeeperSettingsUpdatePayload {
   enable_credential_websockets?: boolean
   auto_start_daemon?: boolean
   priority_rules?: CodexKeeperPriorityRule[]
+  cooldown_rules?: CodexKeeperCooldownRule[]
 }
 
 export interface CodexKeeperCronPreviewPayload {
@@ -372,6 +381,11 @@ export interface CodexKeeperAccount {
   last_checked_at: string | null
   last_healthy_at: string | null
   reset_credits: CodexKeeperResetCredits | null
+  cooldown_until?: string | null
+  cooldown_started_at?: string | null
+  cooldown_reason?: string | null
+  cooldown_status_code?: number | null
+  cooldown_keyword?: string | null
 }
 
 export interface CodexKeeperAuthFileFields {

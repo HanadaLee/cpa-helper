@@ -4,7 +4,6 @@ import type { UsageThroughputPoint } from '@/shared/types/api'
 import { VisAxis, VisLine, VisXYContainer } from '@unovis/vue'
 import { computed } from 'vue'
 
-import { Button } from '@/components/ui/button'
 import {
   ChartContainer,
   ChartCrosshair,
@@ -33,10 +32,6 @@ const props = defineProps<{
   points: UsageThroughputPoint[]
   grain: ObservabilityGrain
   loading?: boolean
-}>()
-
-const emit = defineEmits<{
-  'update:grain': [grain: ObservabilityGrain]
 }>()
 
 const { t } = useI18n()
@@ -81,26 +76,6 @@ function xLabel(value: number): string {
     :empty="empty"
     :loading="loading"
   >
-    <template #actions>
-      <div class="period-buttons">
-        <Button
-          size="xs"
-          :variant="grain === 'hour' ? 'default' : 'outline'"
-          :aria-pressed="grain === 'hour'"
-          @click="emit('update:grain', 'hour')"
-        >
-          {{ t('按小时', 'Hourly') }}
-        </Button>
-        <Button
-          size="xs"
-          :variant="grain === 'day' ? 'default' : 'outline'"
-          :aria-pressed="grain === 'day'"
-          @click="emit('update:grain', 'day')"
-        >
-          {{ t('按天', 'Daily') }}
-        </Button>
-      </div>
-    </template>
     <template #chart>
       <ChartContainer :config="chartConfig" cursor class="h-full min-h-0">
         <VisXYContainer
@@ -200,8 +175,4 @@ function xLabel(value: number): string {
   white-space: nowrap;
 }
 
-.period-buttons {
-  display: inline-flex;
-  gap: 4px;
-}
 </style>

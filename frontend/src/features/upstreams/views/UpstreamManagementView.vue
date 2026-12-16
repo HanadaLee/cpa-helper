@@ -77,13 +77,13 @@ import {
   Activity,
   Bot,
   Cloud,
-  Clock3,
   Code2,
   Download,
   Eye,
   KeyRound,
   MoreHorizontal,
   Network,
+  PauseCircle,
   Pencil,
   Plus,
   RefreshCw,
@@ -184,7 +184,6 @@ const isLoading = ref(false)
 const isSaving = ref(false)
 const mutatingKey = ref('')
 const loadError = ref('')
-const updatedAt = ref<Date | null>(null)
 const apiVersion = ref(0)
 const configRevision = ref('')
 const usageResponse = ref<UpstreamUsageResponse | null>(null)
@@ -204,6 +203,7 @@ const modelDiscoveryError = ref('')
 const modelDiscoverySearch = ref('')
 const discoveredModels = ref<DiscoveredUpstreamModel[]>([])
 const selectedDiscoveredModelNames = ref<string[]>([])
+const createTypeOpen = ref(false)
 const sections = reactive<Record<UpstreamSection, UpstreamItem[]>>({
   'interactions-api-key': [],
   'meta-api-key': [],
@@ -240,7 +240,6 @@ const activeDefinition = computed(
 const isOpenAISection = computed(() => activeSection.value === 'openai-compatibility')
 const isClaudeSection = computed(() => activeSection.value === 'claude-api-key')
 const canDiscoverModels = computed(() => !['vertex-api-key', 'interactions-api-key', 'meta-api-key'].includes(activeSection.value))
-const currentItems = computed(() => sections[activeSection.value])
 const totalResources = computed(() => upstreamSectionNames.reduce((total, name) => total + sections[name].length, 0))
 const existingModelNameSet = computed(() => new Set(
   form.models.map((model) => model.name.trim().toLowerCase()).filter(Boolean),
@@ -268,12 +267,15 @@ const activeResources = computed(() =>
     0,
   ),
 )
-const configuredFamilies = computed(() => upstreamSectionNames.filter((name) => sections[name].length > 0).length)
+const disabledResources = computed(() => Math.max(0, totalResources.value - activeResources.value))
 const normalizedSearch = computed(() => searchText.value.trim().toLowerCase())
+const allUpstreamRows = computed<UpstreamTableRow[]>(() =>
+  upstreamSectionNames.flatMap((section) =>
+    sections[section].map((item, index) => ({ key: `${section}:${index}`, section, index, item })),
+  ),
+)
 const filteredRows = computed<UpstreamTableRow[]>(() =>
-  currentItems.value
-    .map((item, index) => ({ key: `${activeSection.value}:${index}`, section: activeSection.value, index, item }))
-    .filter((row) => upstreamSearchText(row.item).includes(normalizedSearch.value)),
+  allUpstreamRows.value.filter((row) => upstreamSearchText(row.item).includes(normalizedSearch.value)),
 )
 const quickRanges = computed<Array<{ key: QuickRange, label: string }>>(() => [
   { key: 'today', label: t('今日', 'Today') },
@@ -481,14 +483,18 @@ function setCustomRange(value: [number, number] | null) {
   void loadUsage()
 }
 
-function selectSection(name: UpstreamSection) {
-  activeSection.value = name
-  searchText.value = ''
+function sectionDefinitionFor(section: UpstreamSection): SectionDefinition {
+  return sectionDefinitions.value.find((definition) => definition.name === section) ?? sectionDefinitions.value[0]!
 }
 
-function handleSectionChange(value: unknown) {
-  if (typeof value !== 'string' || !upstreamSectionNames.includes(value as UpstreamSection)) return
-  selectSection(value as UpstreamSection)
+function openCreateTypeDialog() {
+  createTypeOpen.value = true
+}
+
+function createUpstreamOfType(section: UpstreamSection) {
+  createTypeOpen.value = false
+  activeSection.value = section
+  openEditor()
 }
 
 async function loadUpstreams(showSuccess = false) {
@@ -501,7 +507,6 @@ async function loadUpstreams(showSuccess = false) {
     apiVersion.value = next.apiVersion
     configRevision.value = next.revision
     if (previousRevision !== next.revision) invalidateUsage()
-    updatedAt.value = new Date()
     if (showSuccess) message.success(t('上游配置已刷新', 'Upstream configurations refreshed'))
   } catch (error) {
     loadError.value = errorText(error, '加载上游配置失败', 'Failed to load upstream configurations')
@@ -592,6 +597,7 @@ function formFromItem(item: UpstreamItem): UpstreamForm {
 }
 
 function openDetail(row: UpstreamTableRow) {
+  activeSection.value = row.section
   selectedItem.value = row.item
   editingIndex.value = row.index
   drawerMode.value = 'detail'
@@ -599,6 +605,7 @@ function openDetail(row: UpstreamTableRow) {
 }
 
 function openEditor(row?: UpstreamTableRow) {
+  if (row) activeSection.value = row.section
   editingIndex.value = row?.index ?? -1
   selectedItem.value = row?.item ?? null
   replaceForm(row ? formFromItem(row.item) : emptyForm())
@@ -919,15 +926,15 @@ async function saveUpstream() {
   if (!payload) return
   isSaving.value = true
   try {
-    const current = [...sections[activeSection.value]]
+    const section = activeSection.value
+    const current = [...sections[section]]
     if (editingIndex.value >= 0) current.splice(editingIndex.value, 1, payload)
     else current.push(payload)
-    await replaceUpstreamSection(activeSection.value, current, apiVersion.value, configRevision.value)
+    await replaceUpstreamSection(section, current, apiVersion.value, configRevision.value)
     invalidateUsage()
-    sections[activeSection.value] = current
+    sections[section] = current
     await reloadAfterMutation()
     drawerOpen.value = false
-    updatedAt.value = new Date()
     message.success(editingIndex.value >= 0 ? t('上游配置已更新', 'Upstream updated') : t('上游配置已创建', 'Upstream created'))
   } catch (error) {
     message.error(errorText(error, '保存上游配置失败', 'Failed to save upstream'))
@@ -939,9 +946,10 @@ async function saveUpstream() {
 async function toggleUpstream(row: UpstreamTableRow, enabled: boolean) {
   mutatingKey.value = row.key
   try {
-    const next = [...sections[activeSection.value]]
+    const section = row.section
+    const next = [...sections[section]]
     const item = { ...row.item }
-    if (activeSection.value === 'openai-compatibility') {
+    if (section === 'openai-compatibility') {
       item.disabled = !enabled
     } else {
       const excluded = stringArray(item, 'excluded-models').filter((model) => model !== '*')
@@ -950,9 +958,9 @@ async function toggleUpstream(row: UpstreamTableRow, enabled: boolean) {
       else delete item['excluded-models']
     }
     next.splice(row.index, 1, item)
-    await replaceUpstreamSection(activeSection.value, next, apiVersion.value, configRevision.value)
+    await replaceUpstreamSection(section, next, apiVersion.value, configRevision.value)
     invalidateUsage()
-    sections[activeSection.value] = next
+    sections[section] = next
     await reloadAfterMutation()
     message.success(enabled ? t('上游已启用', 'Upstream enabled') : t('上游已停用', 'Upstream disabled'))
   } catch (error) {
@@ -967,21 +975,22 @@ function handleToggleUpstream(row: UpstreamTableRow, value: unknown) {
 }
 
 function confirmDelete(row: UpstreamTableRow) {
+  const section = row.section
   dialog.warning({
     title: t('删除上游', 'Delete upstream'),
     content: t(
-      `确定要删除“${upstreamTitle(activeSection.value, row.item, row.index)}”吗？此操作不可撤销。`,
-      `Delete “${upstreamTitle(activeSection.value, row.item, row.index)}”? This cannot be undone.`,
+      `确定要删除“${upstreamTitle(section, row.item, row.index)}”吗？此操作不可撤销。`,
+      `Delete “${upstreamTitle(section, row.item, row.index)}”? This cannot be undone.`,
     ),
     positiveText: t('删除', 'Delete'),
     negativeText: t('取消', 'Cancel'),
     onPositiveClick: async () => {
       mutatingKey.value = row.key
       try {
-        const next = sections[activeSection.value].filter((_, index) => index !== row.index)
-        await replaceUpstreamSection(activeSection.value, next, apiVersion.value, configRevision.value)
+        const next = sections[section].filter((_, index) => index !== row.index)
+        await replaceUpstreamSection(section, next, apiVersion.value, configRevision.value)
         invalidateUsage()
-        sections[activeSection.value] = next
+        sections[section] = next
         await reloadAfterMutation()
         message.success(t('上游已删除', 'Upstream deleted'))
       } catch (error) {
@@ -993,10 +1002,6 @@ function confirmDelete(row: UpstreamTableRow) {
   })
 }
 
-function formatUpdatedAt(): string {
-  return formatDateTime(updatedAt.value)
-}
-
 void loadAll()
 void loadGroupMemberships()
 </script>
@@ -1005,58 +1010,17 @@ void loadGroupMemberships()
   <section class="page upstream-page" :aria-busy="isLoading || usageLoading">
     <div class="page-toolbar upstream-header">
       <h1 data-page-title class="page-title">{{ t('上游管理', 'Upstream Management') }}</h1>
-      <Button variant="outline" :disabled="isLoading || usageLoading" @click="loadAll(true)">
-        <Spinner v-if="isLoading || usageLoading" data-icon="inline-start" />
-        <RefreshCw v-else data-icon="inline-start" />
-        {{ t('刷新', 'Refresh') }}
-      </Button>
-    </div>
-
-    <div class="metric-grid">
-      <Card>
-        <CardHeader class="flex flex-row items-start justify-between gap-3">
-          <div class="flex min-w-0 flex-col gap-1">
-            <CardDescription>{{ t('活跃资源', 'Active resources') }}</CardDescription>
-            <CardTitle class="text-2xl tabular-nums">{{ activeResources }} / {{ totalResources }}</CardTitle>
-          </div>
-          <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Activity class="size-5" />
-          </div>
-        </CardHeader>
-        <CardContent class="text-xs text-muted-foreground">
-          {{ t('启用 / 已配置', 'Enabled / configured') }}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader class="flex flex-row items-start justify-between gap-3">
-          <div class="flex min-w-0 flex-col gap-1">
-            <CardDescription>{{ t('提供商类型', 'Provider families') }}</CardDescription>
-            <CardTitle class="text-2xl tabular-nums">
-              {{ configuredFamilies }} / {{ upstreamSectionNames.length }}
-            </CardTitle>
-          </div>
-          <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Network class="size-5" />
-          </div>
-        </CardHeader>
-        <CardContent class="text-xs text-muted-foreground">
-          {{ t('已配置 / 支持', 'Configured / supported') }}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader class="flex flex-row items-start justify-between gap-3">
-          <div class="flex min-w-0 flex-col gap-1">
-            <CardDescription>{{ t('最近同步', 'Last synced') }}</CardDescription>
-            <CardTitle class="text-lg tabular-nums xl:text-xl">{{ formatUpdatedAt() }}</CardTitle>
-          </div>
-          <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Clock3 class="size-5" />
-          </div>
-        </CardHeader>
-        <CardContent class="text-xs text-muted-foreground">
-          {{ t('CLIProxyAPI 配置', 'CLIProxyAPI configuration') }}
-        </CardContent>
-      </Card>
+      <div class="upstream-header-actions">
+        <Button :disabled="isLoading" @click="openCreateTypeDialog">
+          <Plus data-icon="inline-start" />
+          {{ t('新建', 'New') }}
+        </Button>
+        <Button variant="outline" :disabled="isLoading || usageLoading" @click="loadAll(true)">
+          <Spinner v-if="isLoading || usageLoading" data-icon="inline-start" />
+          <RefreshCw v-else data-icon="inline-start" />
+          {{ t('刷新', 'Refresh') }}
+        </Button>
+      </div>
     </div>
 
     <Card size="sm">
@@ -1072,33 +1036,52 @@ void loadGroupMemberships()
       </CardContent>
     </Card>
 
-    <Card class="upstream-workbench gap-0 py-0">
-      <CardHeader class="provider-switcher">
-        <Tabs
-          :model-value="activeSection"
-          class="provider-tabs"
-          @update:model-value="handleSectionChange"
-        >
-          <TabsList
-            class="provider-tabs__list"
-            :aria-label="t('提供商', 'Providers')"
-          >
-            <TabsTrigger
-              v-for="definition in sectionDefinitions"
-              :key="definition.name"
-              :value="definition.name"
-              class="provider-tabs__item"
-            >
-              <component :is="definition.icon" data-icon="inline-start" />
-              <span class="provider-tabs__label">{{ definition.label }}</span>
-              <Badge variant="outline" class="provider-tabs__count tabular-nums">
-                {{ sections[definition.name].length }}
-              </Badge>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </CardHeader>
+    <div class="metric-grid">
+      <Card>
+        <CardHeader class="flex flex-row items-start justify-between gap-3">
+          <div class="flex min-w-0 flex-col gap-1">
+            <CardDescription>{{ t('上游总数', 'Total Upstreams') }}</CardDescription>
+            <CardTitle class="text-2xl tabular-nums">{{ totalResources }}</CardTitle>
+          </div>
+          <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Network class="size-5" />
+          </div>
+        </CardHeader>
+        <CardContent class="text-xs text-muted-foreground">
+          {{ t('全部上游配置', 'All upstream configurations') }}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader class="flex flex-row items-start justify-between gap-3">
+          <div class="flex min-w-0 flex-col gap-1">
+            <CardDescription>{{ t('启用中', 'Enabled') }}</CardDescription>
+            <CardTitle class="text-2xl tabular-nums">{{ activeResources }}</CardTitle>
+          </div>
+          <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Activity class="size-5" />
+          </div>
+        </CardHeader>
+        <CardContent class="text-xs text-muted-foreground">
+          {{ t('可参与调度', 'Available for scheduling') }}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader class="flex flex-row items-start justify-between gap-3">
+          <div class="flex min-w-0 flex-col gap-1">
+            <CardDescription>{{ t('已禁用', 'Disabled') }}</CardDescription>
+            <CardTitle class="text-2xl tabular-nums">{{ disabledResources }}</CardTitle>
+          </div>
+          <div class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <PauseCircle class="size-5" />
+          </div>
+        </CardHeader>
+        <CardContent class="text-xs text-muted-foreground">
+          {{ t('当前停用', 'Inactive upstreams') }}
+        </CardContent>
+      </Card>
+    </div>
 
+    <Card class="upstream-workbench gap-0 py-0">
       <CardContent class="min-h-0 p-0">
         <div class="provider-panel">
           <div class="provider-panel__header">
@@ -1125,7 +1108,7 @@ void loadGroupMemberships()
                 </InputGroupAddon>
                 <InputGroupInput
                   v-model="searchText"
-                  :placeholder="t('搜索密钥、地址或前缀', 'Search keys, URLs, or prefixes')"
+                  :placeholder="t('搜索名称、密钥或地址', 'Search names, keys, or URLs')"
                 />
                 <InputGroupAddon v-if="searchText" align="inline-end">
                   <InputGroupButton
@@ -1139,30 +1122,23 @@ void loadGroupMemberships()
               </InputGroup>
               <div class="provider-toolbar__actions">
                 <Badge variant="secondary" class="provider-result-count tabular-nums">
-                  {{ filteredRows.length }} / {{ sections[activeSection].length }}
+                  {{ filteredRows.length }} / {{ totalResources }}
                 </Badge>
-                <Button class="provider-create-button" :disabled="isLoading" @click="openEditor()">
-                  <Plus data-icon="inline-start" />
-                  {{ t('新建', 'New') }}
-                </Button>
               </div>
             </div>
           </div>
 
           <div class="provider-table-shell">
-            <Table class="min-w-[1040px] table-fixed">
+            <Table class="min-w-[1060px] table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHead class="w-[150px]">
-                    {{ isOpenAISection ? t('提供商', 'Provider') : t('密钥', 'Key') }}
+                  <TableHead class="w-[190px]">
+                    {{ t('密钥 / 名称', 'Key / Name') }}
                   </TableHead>
-                  <TableHead class="w-[170px]">{{ t('服务地址', 'Base URL') }}</TableHead>
-                  <TableHead class="w-[70px]">{{ t('前缀', 'Prefix') }}</TableHead>
-                  <TableHead class="w-[120px]">{{ t('模型 / 请求头', 'Models / Headers') }}</TableHead>
-                  <TableHead class="w-[105px] text-right">{{ t('请求', 'Requests') }}</TableHead>
-                  <TableHead class="w-[95px] text-right">Token</TableHead>
-                  <TableHead class="w-[130px] text-right">{{ t('估算费用', 'Estimated cost') }}</TableHead>
-                  <TableHead class="w-[64px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
+                  <TableHead class="w-[112px]">{{ t('类型', 'Type') }}</TableHead>
+                  <TableHead class="w-[190px]">{{ t('服务地址', 'Base URL') }}</TableHead>
+                  <TableHead class="w-[350px]">{{ t('用量', 'Usage') }}</TableHead>
+                  <TableHead class="w-[68px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
                   <TableHead class="w-[72px]">{{ t('状态', 'Status') }}</TableHead>
                   <TableHead class="w-[52px]">
                     <span class="sr-only">{{ t('操作', 'Actions') }}</span>
@@ -1172,27 +1148,37 @@ void loadGroupMemberships()
               <TableBody>
                 <template v-if="isLoading && filteredRows.length === 0">
                   <TableRow v-for="rowIndex in 6" :key="`upstream-skeleton-${rowIndex}`">
-                    <TableCell v-for="columnIndex in 10" :key="columnIndex">
+                    <TableCell v-for="columnIndex in 7" :key="columnIndex">
                       <Skeleton class="h-4 w-full" />
                     </TableCell>
                   </TableRow>
                 </template>
 
-                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="10">
+                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="7">
                   {{ t('暂无上游配置', 'No upstream configurations') }}
                 </TableEmpty>
 
                 <TableRow v-for="row in filteredRows" v-else :key="row.key">
                   <TableCell>
                     <div class="identity-cell">
-                      <strong :title="upstreamTitle(activeSection, row.item, row.index)">
-                        {{ upstreamTitle(activeSection, row.item, row.index) }}
+                      <strong :title="upstreamTitle(row.section, row.item, row.index)">
+                        {{ upstreamTitle(row.section, row.item, row.index) }}
                       </strong>
-                      <code>{{ maskSecret(primaryAPIKey(activeSection, row.item)) }}</code>
-                      <div v-if="upstreamGroupNames(activeSection, row.item).length" class="flex flex-wrap gap-1">
-                        <Badge v-for="groupName in upstreamGroupNames(activeSection, row.item)" :key="groupName" variant="outline">{{ groupName }}</Badge>
+                      <code>{{ maskSecret(primaryAPIKey(row.section, row.item)) }}</code>
+                      <div v-if="upstreamGroupNames(row.section, row.item).length" class="flex flex-wrap gap-1">
+                        <Badge v-for="groupName in upstreamGroupNames(row.section, row.item)" :key="groupName" variant="outline">{{ groupName }}</Badge>
                       </div>
                     </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant="outline"
+                      class="upstream-type-badge"
+                      :title="sectionDefinitionFor(row.section).description"
+                    >
+                      <component :is="sectionDefinitionFor(row.section).icon" class="size-3.5" />
+                      <span class="truncate">{{ sectionDefinitionFor(row.section).label }}</span>
+                    </Badge>
                   </TableCell>
                   <TableCell>
                     <code class="url-cell" :title="readString(row.item, 'base-url') || '-'">
@@ -1200,58 +1186,50 @@ void loadGroupMemberships()
                     </code>
                   </TableCell>
                   <TableCell>
-                    <span class="block truncate" :title="readString(row.item, 'prefix') || '-'">
-                      {{ readString(row.item, 'prefix') || '-' }}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <div class="flex flex-wrap gap-1">
-                      <Badge variant="secondary">
-                        {{ t(`模型 ${modelCount(row.item)}`, `Models ${modelCount(row.item)}`) }}
-                      </Badge>
-                      <Badge variant="outline">
-                        {{ t(`头 ${headerCount(row.item)}`, `Headers ${headerCount(row.item)}`) }}
-                      </Badge>
-                    </div>
-                  </TableCell>
-                  <TableCell class="text-right tabular-nums">
-                    <Skeleton v-if="usageLoading && !usageForRow(row)" class="ml-auto h-4 w-16" />
+                    <Skeleton v-if="usageLoading && !usageForRow(row)" class="h-11 w-full" />
                     <template v-else-if="usageForRow(row)?.ambiguous">
                       <span class="block">—</span>
                       <Badge variant="outline" class="mt-1">{{ t('归属不唯一', 'Ambiguous') }}</Badge>
                     </template>
-                    <template v-else-if="usageForRow(row)">
-                      <span class="block font-medium">{{ formatInteger(usageForRow(row)?.records ?? 0) }}</span>
-                      <span v-if="(usageForRow(row)?.failed_records ?? 0) > 0" class="block text-xs text-destructive">
-                        {{ t(`失败 ${formatInteger(usageForRow(row)?.failed_records ?? 0)}`, `${formatInteger(usageForRow(row)?.failed_records ?? 0)} failed`) }}
-                      </span>
-                    </template>
-                    <span v-else>—</span>
-                  </TableCell>
-                  <TableCell class="text-right tabular-nums">
-                    <Skeleton v-if="usageLoading && !usageForRow(row)" class="ml-auto h-4 w-14" />
-                    <template v-else-if="usageForRow(row)?.ambiguous">—</template>
-                    <span
-                      v-else-if="usageForRow(row)"
-                      :title="formatInteger(usageForRow(row)?.total_tokens ?? 0)"
-                    >
-                      {{ formatCompact(usageForRow(row)?.total_tokens ?? 0) }}
-                    </span>
-                    <span v-else>—</span>
-                  </TableCell>
-                  <TableCell class="text-right tabular-nums">
-                    <Skeleton v-if="usageLoading && !usageForRow(row)" class="ml-auto h-4 w-20" />
-                    <template v-else-if="usageForRow(row)?.ambiguous">—</template>
-                    <template v-else-if="usageForRow(row)">
-                      <MoneyAmount :value="usageForRow(row)?.base_cost_usd" />
-                      <span
-                        v-if="(usageForRow(row)?.unpriced_records ?? 0) > 0"
-                        class="mt-1 block text-[11px] text-muted-foreground"
-                        :title="t('这些请求没有可用模型价格，估算费用未包含它们。', 'These requests have no model price and are excluded from the estimated cost.')"
+                    <div v-else-if="usageForRow(row)" class="upstream-usage-cell">
+                      <div class="upstream-usage-item">
+                        <span
+                          class="upstream-usage-chip"
+                          :title="t(`请求 ${formatInteger(usageForRow(row)?.records ?? 0)}，失败 ${formatInteger(usageForRow(row)?.failed_records ?? 0)}`, `Requests ${formatInteger(usageForRow(row)?.records ?? 0)}, failed ${formatInteger(usageForRow(row)?.failed_records ?? 0)}`)"
+                        >
+                          <span class="upstream-usage-chip-label">{{ t('请求', 'Requests') }}</span>
+                          <strong class="upstream-usage-chip-value">{{ formatInteger(usageForRow(row)?.records ?? 0) }}</strong>
+                        </span>
+                        <span
+                          class="upstream-usage-chip"
+                          :title="formatInteger(usageForRow(row)?.total_tokens ?? 0)"
+                        >
+                          <span class="upstream-usage-chip-label">Tokens</span>
+                          <strong class="upstream-usage-chip-value">{{ formatCompact(usageForRow(row)?.total_tokens ?? 0) }}</strong>
+                        </span>
+                        <span
+                          class="upstream-usage-chip"
+                          :title="t('按当前模型价格估算', 'Estimated from current model prices')"
+                        >
+                          <span class="upstream-usage-chip-label">{{ t('费用', 'Cost') }}</span>
+                          <strong class="upstream-usage-chip-value"><MoneyAmount :value="usageForRow(row)?.base_cost_usd" /></strong>
+                        </span>
+                      </div>
+                      <div
+                        v-if="(usageForRow(row)?.failed_records ?? 0) > 0 || (usageForRow(row)?.unpriced_records ?? 0) > 0"
+                        class="upstream-usage-notes"
                       >
-                        {{ t(`未定价 ${usageForRow(row)?.unpriced_records}`, `${usageForRow(row)?.unpriced_records} unpriced`) }}
-                      </span>
-                    </template>
+                        <span v-if="(usageForRow(row)?.failed_records ?? 0) > 0" class="is-danger">
+                          {{ t(`失败 ${formatInteger(usageForRow(row)?.failed_records ?? 0)}`, `${formatInteger(usageForRow(row)?.failed_records ?? 0)} failed`) }}
+                        </span>
+                        <span
+                          v-if="(usageForRow(row)?.unpriced_records ?? 0) > 0"
+                          :title="t('这些请求没有可用模型价格，估算费用未包含它们。', 'These requests have no model price and are excluded from the estimated cost.')"
+                        >
+                          {{ t(`未定价 ${usageForRow(row)?.unpriced_records}`, `${usageForRow(row)?.unpriced_records} unpriced`) }}
+                        </span>
+                      </div>
+                    </div>
                     <span v-else>—</span>
                   </TableCell>
                   <TableCell class="text-center tabular-nums">
@@ -1260,7 +1238,7 @@ void loadGroupMemberships()
                   <TableCell>
                     <div class="status-control">
                       <Switch
-                        :model-value="!upstreamDisabled(activeSection, row.item)"
+                        :model-value="!upstreamDisabled(row.section, row.item)"
                         :disabled="isSaving || isLoading || mutatingKey === row.key"
                         :aria-label="t('切换上游状态', 'Toggle upstream status')"
                         @update:model-value="handleToggleUpstream(row, $event)"
@@ -1274,7 +1252,7 @@ void loadGroupMemberships()
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          :aria-label="t(`打开 ${upstreamTitle(activeSection, row.item, row.index)} 的操作菜单`, `Open actions for ${upstreamTitle(activeSection, row.item, row.index)}`)"
+                          :aria-label="t(`打开 ${upstreamTitle(row.section, row.item, row.index)} 的操作菜单`, `Open actions for ${upstreamTitle(row.section, row.item, row.index)}`)"
                         >
                           <MoreHorizontal />
                         </Button>
@@ -1791,6 +1769,32 @@ void loadGroupMemberships()
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <Dialog v-model:open="createTypeOpen">
+      <DialogContent class="sm:max-w-[640px]">
+        <DialogHeader>
+          <DialogTitle>{{ t('选择上游类型', 'Select Upstream Type') }}</DialogTitle>
+          <DialogDescription>{{ t('选择要创建的上游类型。', 'Choose the type of upstream to create.') }}</DialogDescription>
+        </DialogHeader>
+        <div class="upstream-type-picker">
+          <Button
+            v-for="definition in sectionDefinitions"
+            :key="definition.name"
+            type="button"
+            variant="outline"
+            class="upstream-type-option"
+            @click="createUpstreamOfType(definition.name)"
+          >
+            <component :is="definition.icon" class="size-4 shrink-0" />
+            <span class="upstream-type-option-copy">
+              <strong>{{ definition.label }}</strong>
+              <small>{{ definition.description }}</small>
+            </span>
+            <Badge variant="secondary" class="tabular-nums">{{ sections[definition.name].length }}</Badge>
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>
 
@@ -1822,45 +1826,12 @@ void loadGroupMemberships()
   overflow: hidden;
 }
 
-.provider-switcher {
-  min-width: 0;
-  padding: .75rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.provider-tabs {
-  display: block;
-  min-width: 0;
-  width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.provider-tabs__list {
+.upstream-header-actions {
   display: flex;
-  flex-wrap: nowrap;
-  width: max-content;
-  min-width: 100%;
-  height: 2.5rem;
-  padding: .25rem;
-}
-
-.provider-tabs__item {
-  flex: 1 0 auto;
-  min-width: 7.5rem;
-  gap: .375rem;
-  padding-inline: .625rem;
-}
-
-.provider-tabs__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.provider-tabs__count {
-  min-width: 1.5rem;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .5rem;
+  flex-wrap: wrap;
 }
 
 .provider-panel {
@@ -1910,6 +1881,138 @@ void loadGroupMemberships()
 .provider-table-shell {
   min-width: 0;
   overflow-x: auto;
+}
+
+.upstream-type-badge {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: .375rem;
+}
+
+.upstream-type-badge > span {
+  min-width: 0;
+}
+
+.upstream-usage-cell {
+  display: grid;
+  gap: .375rem;
+  min-width: 0;
+  padding: .25rem 0;
+}
+
+.upstream-usage-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: .375rem;
+  min-width: 0;
+  min-height: 2.375rem;
+}
+
+.upstream-usage-chip {
+  --usage-accent: var(--cpa-primary);
+  display: grid;
+  align-content: center;
+  gap: .125rem;
+  min-width: 0;
+  min-height: 2.375rem;
+  padding: .375rem .4375rem;
+  overflow: hidden;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--usage-accent) 5%, var(--cpa-surface-raised)),
+      color-mix(in srgb, var(--cpa-surface-muted) 90%, var(--cpa-surface-raised))
+    );
+  border: 1px solid color-mix(in srgb, var(--usage-accent) 18%, var(--cpa-border));
+  border-radius: var(--cpa-radius-sm);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cpa-surface-raised) 70%, transparent);
+}
+
+.upstream-usage-chip:nth-child(2) {
+  --usage-accent: var(--cpa-accent-blue);
+}
+
+.upstream-usage-chip:nth-child(3) {
+  --usage-accent: var(--cpa-accent-orange);
+}
+
+.upstream-usage-chip-label,
+.upstream-usage-chip-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upstream-usage-chip-label {
+  color: color-mix(in srgb, var(--usage-accent) 62%, var(--cpa-text-muted));
+  font-size: .625rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.upstream-usage-chip-value {
+  display: block;
+  color: var(--cpa-text-strong);
+  font-size: .75rem;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.upstream-usage-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .5rem;
+  color: var(--muted-foreground);
+  font-size: .6875rem;
+  line-height: 1.25;
+}
+
+.upstream-usage-notes .is-danger {
+  color: var(--destructive);
+}
+
+.upstream-type-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .625rem;
+}
+
+.upstream-type-option {
+  display: flex;
+  height: auto;
+  min-height: 4rem;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .625rem;
+  padding: .75rem;
+  text-align: left;
+}
+
+.upstream-type-option-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: .125rem;
+}
+
+.upstream-type-option-copy strong,
+.upstream-type-option-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upstream-type-option-copy strong {
+  color: var(--foreground);
+  font-size: .8125rem;
+}
+
+.upstream-type-option-copy small {
+  color: var(--muted-foreground);
+  font-size: .6875rem;
 }
 
 .identity-cell {
@@ -2174,8 +2277,8 @@ void loadGroupMemberships()
     margin-left: 0;
   }
 
-  .provider-create-button {
-    margin-left: auto;
+  .upstream-type-picker {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .detail-row,

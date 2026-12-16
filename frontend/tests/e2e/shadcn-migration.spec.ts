@@ -599,6 +599,72 @@ test('all migrated routes render and core controls remain interactive', async ({
             last_checked_at: null,
             last_healthy_at: null,
           },
+          {
+            name: 'signin-test.json',
+            provider: 'codex',
+            email: 'signin@example.com',
+            account_type: 'oauth',
+            disabled: false,
+            unavailable: false,
+            runtime_only: false,
+            priority: 10,
+            v8_supported: true,
+            requires_sign_in: true,
+            recovery_stage: 'sign_in_required',
+            renewal_state: 'sign_in_required',
+            status: 'error',
+            status_message: 'unauthorized (refresh token invalid)',
+            last_status_code: 401,
+          },
+          {
+            name: 'disabled-test.json',
+            provider: 'codex',
+            email: 'disabled@example.com',
+            account_type: 'oauth',
+            disabled: true,
+            unavailable: true,
+            runtime_only: false,
+            priority: -1,
+            v8_supported: true,
+            requires_sign_in: true,
+            recovery_stage: 'quota_blocked',
+            status: 'error',
+            status_message: 'unauthorized',
+            last_status_code: 401,
+            use_siwc: true,
+            siwc_status: 'invalid',
+          },
+          {
+            name: 'unavailable-test.json',
+            provider: 'anthropic',
+            email: 'unavailable@example.com',
+            disabled: false,
+            unavailable: true,
+            runtime_only: false,
+            priority: 5,
+            v8_supported: true,
+            recovery_stage: 'renewal_verified',
+            status: 'error',
+            status_message: 'payment_required',
+            use_siwc: true,
+            siwc_status: 'invalid',
+          },
+          {
+            name: 'quiet-test.json',
+            provider: 'codex',
+            email: 'quiet@example.com',
+            account_type: 'oauth',
+            disabled: false,
+            unavailable: false,
+            runtime_only: true,
+            priority: 0,
+            v8_supported: true,
+            recovery_stage: 'credential_saved',
+            status: 'pending',
+            status_message: null,
+            use_siwc: true,
+            siwc_status: 'valid',
+          },
         ],
         priority_rules: [],
       },
@@ -626,16 +692,38 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(credentialTable.getByText('Claude', { exact: true })).toBeVisible()
   const codexCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'menu-test.json' })
   await expect(codexCredentialRow.getByText('Codex', { exact: true })).toBeVisible()
-  await expect(codexCredentialRow.getByText(/启用中|Enabled/, { exact: true })).toBeVisible()
-  await expect(codexCredentialRow.getByText(/额度耗尽|Quota Exhausted/, { exact: true })).toBeVisible()
+  await expect(codexCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/配额受限|Quota limited/])
   await expect(codexCredentialRow.getByText(/周配额|Weekly Quota/, { exact: true })).toBeVisible()
   await expect(codexCredentialRow.getByText('OAuth', { exact: true })).toBeVisible()
   await expect(codexCredentialRow.getByText(/不可用|Unavailable/, { exact: true })).toHaveCount(0)
   await expect(codexCredentialRow.getByText('error', { exact: true })).toHaveCount(0)
   await expect(codexCredentialRow.getByText(/状态警告|Status Warning/, { exact: true })).toHaveCount(0)
+  await expect(codexCredentialRow.getByText(/额度耗尽|Quota Exhausted/, { exact: true })).toHaveCount(0)
+  await expect(codexCredentialRow.getByText(/启用中|Enabled/, { exact: true })).toHaveCount(0)
+  const claudeCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'claude-test.json' })
+  await expect(claudeCredentialRow.locator('.account-table-meta')).toHaveCount(0)
   const overloadedCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'overloaded-test.json' })
-  await expect(overloadedCredentialRow.getByText(/状态警告|Status Warning/, { exact: true })).toBeVisible()
-  await expect(overloadedCredentialRow.getByText(/不可用|Unavailable/, { exact: true })).toHaveCount(0)
+  await expect(overloadedCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/上游繁忙|Upstream busy/])
+  const signInCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'signin-test.json' })
+  await expect(signInCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/需要重新登录|Sign-in required/])
+  const disabledCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'disabled-test.json' })
+  await expect(disabledCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/已禁用|Disabled/])
+  const unavailableCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'unavailable-test.json' })
+  await expect(unavailableCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([
+    /暂不可用|Unavailable/,
+    /SIWC 异常|SIWC error/,
+  ])
+  const quietCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'quiet-test.json' })
+  await expect(quietCredentialRow.locator('.account-table-meta')).toHaveCount(0)
+  const signInMetricCard = page.locator('.account-metrics .metric-action').filter({
+    hasText: /需要重新登录|Sign-in required/,
+  })
+  await expect(signInMetricCard).toContainText('1')
+  await signInMetricCard.click()
+  await expect(credentialTable.locator('tbody tr')).toHaveCount(1)
+  await expect(credentialTable.locator('tbody tr')).toContainText('signin-test.json')
+  await signInMetricCard.click()
+  await expect(credentialTable.locator('tbody tr')).toHaveCount(7)
   const accountPagination = page.locator('[data-slot="table-pagination-footer"]')
   await expect(accountPagination.locator('[data-slot="pagination"]')).toBeVisible()
   await expect(accountPagination.getByRole('combobox', { name: /每页数量|Rows per page/ })).toBeVisible()
@@ -748,49 +836,21 @@ test('all migrated routes render and core controls remain interactive', async ({
   await page.goto('/admin/upstreams')
   await expect(page.getByText(/上游配置|Upstream configuration/, { exact: true })).toHaveCount(0)
   await expect(page.getByText(/按提供商类型管理 API 密钥、路由和模型映射。|Manage API keys, routes, and model mappings by provider family\./, { exact: true })).toHaveCount(0)
-  const providerTabs = page.locator('.provider-tabs[data-slot="tabs"]')
-  await expect(providerTabs.getByRole('tablist')).toHaveAccessibleName(/提供商|Providers/)
-  await expect(providerTabs.locator('.provider-tabs__label')).toHaveText([
-    'Gemini', 'Interactions', 'Meta', 'Codex', 'xAI', 'Claude', 'Vertex', /OpenAI (兼容|Compatible)/,
-  ])
+  await expect(page.locator('.provider-tabs')).toHaveCount(0)
   await expect(page.locator('.provider-nav')).toHaveCount(0)
-  const upstreamWorkbenchLayout = await page.locator('.upstream-workbench').evaluate((workbench) => {
-    const switcher = workbench.querySelector<HTMLElement>('.provider-switcher')
-    const table = workbench.querySelector<HTMLElement>('.provider-table-shell')
-    if (!switcher || !table) return null
-    const switcherBox = switcher.getBoundingClientRect()
-    const tableBox = table.getBoundingClientRect()
-    return {
-      leftDifference: Math.abs(switcherBox.x - tableBox.x),
-      widthDifference: Math.abs(switcherBox.width - tableBox.width),
-      tableBelowSwitcher: tableBox.y >= switcherBox.bottom,
-    }
-  })
-  expect(upstreamWorkbenchLayout).not.toBeNull()
-  expect(upstreamWorkbenchLayout?.leftDifference).toBeLessThanOrEqual(1)
-  expect(upstreamWorkbenchLayout?.widthDifference).toBeLessThanOrEqual(1)
-  expect(upstreamWorkbenchLayout?.tableBelowSwitcher).toBe(true)
-  const upstreamSearch = page.getByPlaceholder(/搜索密钥、地址或前缀|Search keys, URLs, or prefixes/)
+  await expect(page.locator('.metric-grid [data-slot="card"]')).toHaveCount(3)
+  await expect(page.getByRole('columnheader', { name: /类型|Type/, exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: /用量|Usage/, exact: true })).toBeVisible()
+  const upstreamSearch = page.getByPlaceholder(/搜索名称、密钥或地址|Search names, keys, or URLs/)
   await expect(upstreamSearch.locator('..')).toHaveAttribute('data-slot', 'input-group')
   await expect(upstreamSearch.locator('..').locator('svg.lucide-search')).toBeVisible()
-  const upstreamCreateButton = page.getByRole('button', { name: /新建|New/ })
-  const upstreamAlignment = await page.locator('.provider-panel__toolbar').evaluate((toolbar) => {
-    const search = toolbar.querySelector<HTMLElement>('[data-slot="input-group"]')
-    const create = toolbar.querySelector<HTMLElement>('.provider-create-button')
-    if (!search || !create) return null
-    const searchBox = search.getBoundingClientRect()
-    const createBox = create.getBoundingClientRect()
-    return {
-      yDifference: Math.abs(searchBox.y - createBox.y),
-      heightDifference: Math.abs(searchBox.height - createBox.height),
-    }
-  })
-  expect(upstreamAlignment).not.toBeNull()
-  expect(upstreamAlignment?.yDifference).toBeLessThanOrEqual(1)
-  expect(upstreamAlignment?.heightDifference).toBeLessThanOrEqual(1)
+  const upstreamCreateButton = page.locator('.upstream-header').getByRole('button', { name: /^新建$|^New$/ })
   await expect(upstreamCreateButton).toHaveCSS('height', '32px')
   await expect(upstreamCreateButton).toHaveCSS('cursor', 'pointer')
   await upstreamCreateButton.click()
+  const upstreamTypeDialog = page.getByRole('dialog', { name: /选择上游类型|Select Upstream Type/ })
+  await expect(upstreamTypeDialog).toBeVisible()
+  await upstreamTypeDialog.locator('.upstream-type-option').filter({ hasText: 'Codex' }).click()
   const upstreamDrawer = page.locator('[data-slot="sheet-content"]')
   await expect(upstreamDrawer).toBeVisible()
   await expect(upstreamDrawer).toHaveCSS('width', '720px')

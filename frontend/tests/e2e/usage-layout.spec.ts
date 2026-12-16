@@ -219,7 +219,7 @@ const apiKey = {
 async function mockLayoutApis(page: Page) {
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route((url) => url.pathname.startsWith('/api/'), (route) => {
-    const { pathname } = new URL(route.request().url())
+    const { pathname, searchParams } = new URL(route.request().url())
     if (pathname === '/api/auth/me') {
       return route.fulfill({ json: {
         id: 1, username: 'admin', nickname: 'Alice', email: '', avatar: '', is_admin: true,
@@ -230,7 +230,13 @@ async function mockLayoutApis(page: Page) {
     }
     if (pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (pathname === '/api/usage/overview') return route.fulfill({ json: overview })
-    if (pathname === '/api/usage/observability') return route.fulfill({ json: observability })
+    if (pathname === '/api/usage/observability') {
+      return route.fulfill({ json: {
+        ...observability,
+        start: searchParams.get('start') ?? observability.start,
+        end: searchParams.get('end') ?? observability.end,
+      } })
+    }
     if (pathname === '/api/account/quota') return route.fulfill({ json: quota })
     if (pathname === '/api/users') return route.fulfill({ json: [user] })
     if (pathname === '/api/groups') return route.fulfill({ json: { items: [], sync: { last_success_at: null, last_error: '', updated_at: null } } })
@@ -287,6 +293,20 @@ test('currency is a persisted display preference and the rate only appears in th
   await expect(cost).toContainText('¥8.9501')
 })
 
+test('observability uses the active range to select its trend granularity', async ({ page }) => {
+  await mockLayoutApis(page)
+  await page.goto('/admin/usage')
+  const section = page.getByTestId('usage-observability')
+  await expect(section).toHaveAttribute('data-granularity', 'hour')
+  await expect(section.getByText('12-15 10:00', { exact: true }).first()).toBeVisible()
+
+  await page.getByRole('tab', { name: '近 7 日', exact: true }).click()
+  await expect(section).toHaveAttribute('data-granularity', 'day')
+  await expect(section.getByText('12-15', { exact: true }).first()).toBeVisible()
+  await expect(section.getByRole('button', { name: '按小时', exact: true })).toHaveCount(0)
+  await expect(section.getByRole('button', { name: '按天', exact: true })).toHaveCount(0)
+})
+
 test('usage, user and API-key monetary layouts stay readable across sorting and narrow screens', async ({ page }) => {
   await mockLayoutApis(page)
 
@@ -307,8 +327,35 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await expect(page.getByText('服务商分布', { exact: true })).toHaveCount(0)
   await expect(page.getByText('接口分布', { exact: true })).toHaveCount(0)
   await expect(page.locator('.area-realtime')).toContainText('实时流量')
+  const trendPanel = page.locator('.area-trend')
+  const leftAxisLabels = trendPanel.locator('svg g[axis-type="y"] text:not(:empty)')
+  const rightAxisLabels = trendPanel.locator('.trend-right-axis-label')
+  await expect(leftAxisLabels).toHaveText(['0', '5', '10', '15', '20'])
+  await expect(rightAxisLabels).toHaveText(['0', '50M', '100M', '150M', '200M'])
+  const trendBounds = await trendPanel.evaluate((panel) => {
+    const panelRect = panel.getBoundingClientRect()
+    const rects = (selector: string) => [...panel.querySelectorAll(selector)].map((element) => {
+      const rect = element.getBoundingClientRect()
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+    })
+    return {
+      panel: { left: panelRect.left, right: panelRect.right },
+      left: rects('svg g[axis-type="y"] text:not(:empty)'),
+      right: rects('.trend-right-axis-label'),
+    }
+  })
+  for (const label of trendBounds.left) {
+    expect(label.left).toBeGreaterThanOrEqual(trendBounds.panel.left)
+  }
+  for (const label of trendBounds.right) {
+    expect(label.right).toBeLessThanOrEqual(trendBounds.panel.right)
+  }
   const observabilitySection = page.getByTestId('usage-observability')
-  await expect(observabilitySection).toContainText('可观测性')
+  await expect(observabilitySection).not.toContainText('可观测性')
+  await expect(observabilitySection).not.toContainText('按当前筛选范围分析延迟、吞吐、缓存效率与请求体积。')
+  await expect(observabilitySection.getByRole('button', { name: '按小时', exact: true })).toHaveCount(0)
+  await expect(observabilitySection.getByRole('button', { name: '按天', exact: true })).toHaveCount(0)
+  await expect(observabilitySection).toHaveAttribute('data-granularity', 'hour')
   await expect(observabilitySection).toContainText('延迟趋势')
   await expect(observabilitySection).toContainText('吞吐趋势')
   await expect(observabilitySection).toContainText('缓存效率')

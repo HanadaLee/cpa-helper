@@ -3,6 +3,15 @@ import { currentLanguage } from '@/shared/i18n'
 
 export type ObservabilityGrain = 'hour' | 'day'
 
+const OBSERVABILITY_HOURLY_MAX_RANGE_MS = 48 * 60 * 60 * 1000
+
+export function observabilityGrainForRange(start: string, end: string): ObservabilityGrain {
+  const duration = Date.parse(end) - Date.parse(start)
+  return Number.isFinite(duration) && duration > 0 && duration <= OBSERVABILITY_HOURLY_MAX_RANGE_MS
+    ? 'hour'
+    : 'day'
+}
+
 export function throughputRate(tokens: number, durationMs: number): number | null {
   return durationMs > 0 ? (tokens * 1000) / durationMs : null
 }

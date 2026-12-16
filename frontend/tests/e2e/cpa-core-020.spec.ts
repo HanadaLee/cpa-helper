@@ -56,6 +56,129 @@ test('header currency symbol matches adjacent icons and routine verification sta
   await expect(page.locator('[data-slot="table-body"] .account-table-meta .account-table-chip.is-type')).toHaveCount(0)
 })
 
+test('credential status tags collapse to one primary state with optional SIWC warning', async ({ page }) => {
+  await mockCore(page, undefined, [
+    {
+      ...account,
+      name: 'normal.json',
+      email: 'normal@example.invalid',
+      requires_sign_in: false,
+      recovery_stage: 'credential_saved',
+      renewal_state: 'renewal_verified',
+      runtime_only: true,
+      status: 'pending',
+      use_siwc: true,
+      siwc_status: 'valid',
+    },
+    {
+      ...account,
+      name: 'signin.json',
+      email: 'signin@example.invalid',
+      requires_sign_in: true,
+      recovery_stage: 'sign_in_required',
+      renewal_state: 'sign_in_required',
+      status: 'error',
+      last_status_code: 401,
+      status_message: 'unauthorized (refresh token invalid)',
+    },
+    {
+      ...account,
+      name: 'quota.json',
+      email: 'quota@example.invalid',
+      requires_sign_in: false,
+      priority: -1,
+      unavailable: true,
+      recovery_stage: 'quota_blocked',
+      renewal_state: 'renewal_verified',
+      status: 'error',
+      status_message: 'quota exhausted',
+    },
+    {
+      ...account,
+      name: 'busy.json',
+      email: 'busy@example.invalid',
+      requires_sign_in: false,
+      unavailable: true,
+      recovery_stage: 'loaded',
+      renewal_state: 'renewal_verified',
+      status: 'error',
+      status_message: '{"error":{"type":"service_unavailable_error","code":"server_is_overloaded"}}',
+    },
+    {
+      ...account,
+      name: 'unavailable.json',
+      email: 'unavailable@example.invalid',
+      requires_sign_in: false,
+      unavailable: true,
+      recovery_stage: 'renewal_verified',
+      renewal_state: 'renewal_verified',
+      status: 'error',
+      status_message: 'payment_required',
+      use_siwc: true,
+      siwc_status: 'invalid',
+    },
+    {
+      ...account,
+      name: 'disabled.json',
+      email: 'disabled@example.invalid',
+      disabled: true,
+      requires_sign_in: true,
+      priority: -1,
+      unavailable: true,
+      recovery_stage: 'quota_blocked',
+      status: 'error',
+      last_status_code: 401,
+      status_message: 'unauthorized',
+      use_siwc: true,
+      siwc_status: 'invalid',
+    },
+    {
+      ...account,
+      name: 'cooling.json',
+      email: 'cooling@example.invalid',
+      requires_sign_in: false,
+      disabled: true,
+      unavailable: true,
+      status: 'error',
+      cooldown_until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      cooldown_reason: '服务不可用',
+      cooldown_status_code: 503,
+      cooldown_keyword: 'maintenance',
+    },
+  ])
+  await page.goto('/admin/credential-mgmt')
+  const credentialTable = page.locator('.account-table')
+  const row = (name: string) => credentialTable.locator('tbody tr').filter({ hasText: name })
+  const tags = (name: string) => row(name).locator('.account-table-meta .account-table-chip')
+
+  await expect(row('normal.json').locator('.account-table-meta')).toHaveCount(0)
+  await expect(tags('signin.json')).toHaveText(['需要重新登录'])
+  await expect(tags('quota.json')).toHaveText(['配额受限'])
+  await expect(tags('busy.json')).toHaveText(['上游繁忙'])
+  await expect(tags('unavailable.json')).toHaveText(['暂不可用', 'SIWC 异常'])
+  await expect(tags('disabled.json')).toHaveText(['已禁用'])
+  await expect(tags('cooling.json')).toHaveText(['冷却中'])
+  await expect(page.locator('body')).not.toContainText('启用中')
+  await expect(page.locator('body')).not.toContainText('额度耗尽')
+  await expect(page.locator('body')).not.toContainText('状态警告')
+  await expect(page.locator('body')).not.toContainText('401报错')
+  await expect(page.locator('body')).not.toContainText('续期已验证')
+
+  const coolingCard = page.locator('.account-metrics .metric-action').filter({ hasText: '冷却中' })
+  await expect(coolingCard).toContainText('1')
+  await coolingCard.click()
+  await expect(credentialTable.locator('tbody tr')).toHaveCount(1)
+  await expect(credentialTable.locator('tbody tr')).toContainText('cooling.json')
+  await coolingCard.click()
+  await expect(credentialTable.locator('tbody tr')).toHaveCount(7)
+
+  const signInCard = page.locator('.account-metrics .metric-action').filter({ hasText: '需要重新登录' })
+  await expect(signInCard).toContainText('1')
+  await signInCard.click()
+  await expect(credentialTable.locator('tbody tr')).toHaveCount(1)
+  await expect(credentialTable.locator('tbody tr')).toContainText('signin.json')
+})
+
 test('PAT provider labels, Google AI Ultra OAuth and HTTP-to-WebSockets editing are available', async ({ page }) => {
   const accounts = [
     ['fixture.json', 'codex'],

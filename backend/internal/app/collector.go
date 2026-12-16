@@ -127,6 +127,7 @@ func (r *CollectorRunner) loop() {
 			}
 			if created {
 				inserted++
+				r.app.enqueueKeeperCooldownUsage(cfg, message)
 			}
 		}
 		successAt := time.Now()

@@ -32,6 +32,12 @@ type keeperSettingsResponse struct {
 	ConditionalRefreshIntervalSeconds int  `json:"conditional_refresh_interval_seconds"`
 	AccountRefreshCacheMinutes        int  `json:"account_refresh_cache_minutes"`
 	EnableCredentialWebsockets        bool `json:"enable_credential_websockets"`
+	CooldownRules                     []struct {
+		StatusCode      int      `json:"status_code"`
+		Keywords        []string `json:"keywords"`
+		DurationMinutes int      `json:"duration_minutes"`
+		Description     string   `json:"description"`
+	} `json:"cooldown_rules"`
 }
 
 type keeperAccountsResponse struct {
@@ -234,6 +240,56 @@ func TestKeeperSettingsExposeConditionalRefreshConfig(t *testing.T) {
 	requestJSONExpectStatus(t, handler, http.MethodPut, "/api/codex-keeper/settings", map[string]any{
 		"account_refresh_cache_minutes": 0,
 	}, cookies, http.StatusUnprocessableEntity)
+}
+
+func TestKeeperSettingsPersistOrderedCooldownRules(t *testing.T) {
+	t.Setenv("CPA_HELPER_DATA_DIR", t.TempDir())
+	app, err := backendApp.New()
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	defer app.Close()
+	handler := app.Routes()
+	cookies := requestJSON(t, handler, http.MethodPost, "/api/auth/setup", map[string]any{
+		"username": "admin",
+		"password": "test-password",
+		"nickname": "Admin",
+	}, nil, nil)
+
+	settings := keeperSettingsResponse{}
+	requestJSON(t, handler, http.MethodGet, "/api/codex-keeper/settings", nil, cookies, &settings)
+	if len(settings.CooldownRules) != 0 {
+		t.Fatalf("default cooldown_rules = %#v, want empty", settings.CooldownRules)
+	}
+	requestJSON(t, handler, http.MethodPut, "/api/codex-keeper/settings", map[string]any{
+		"cooldown_rules": []map[string]any{
+			{"status_code": 503, "keywords": []string{"maintenance", "maintenance", " unavailable "}, "duration_minutes": 30, "description": "服务不可用"},
+			{"status_code": 429, "keywords": []string{"rate limit"}, "duration_minutes": 15, "description": "限流"},
+		},
+	}, cookies, &settings)
+	if len(settings.CooldownRules) != 2 {
+		t.Fatalf("saved cooldown_rules = %#v, want 2 ordered rules", settings.CooldownRules)
+	}
+	if settings.CooldownRules[0].StatusCode != 503 || settings.CooldownRules[0].DurationMinutes != 30 || len(settings.CooldownRules[0].Keywords) != 2 || settings.CooldownRules[0].Keywords[1] != "unavailable" {
+		t.Fatalf("normalized first cooldown rule = %#v", settings.CooldownRules[0])
+	}
+	if settings.CooldownRules[1].StatusCode != 429 || settings.CooldownRules[1].Description != "限流" {
+		t.Fatalf("ordered second cooldown rule = %#v", settings.CooldownRules[1])
+	}
+	settings = keeperSettingsResponse{}
+	requestJSON(t, handler, http.MethodGet, "/api/codex-keeper/settings", nil, cookies, &settings)
+	if len(settings.CooldownRules) != 2 || settings.CooldownRules[0].StatusCode != 503 || settings.CooldownRules[1].StatusCode != 429 {
+		t.Fatalf("reloaded cooldown_rules = %#v", settings.CooldownRules)
+	}
+	for _, invalid := range []map[string]any{
+		{"status_code": 399, "keywords": []string{"x"}, "duration_minutes": 10},
+		{"status_code": 503, "keywords": []string{}, "duration_minutes": 10},
+		{"status_code": 503, "keywords": []string{"x"}, "duration_minutes": 0},
+	} {
+		requestJSONExpectStatus(t, handler, http.MethodPut, "/api/codex-keeper/settings", map[string]any{
+			"cooldown_rules": []map[string]any{invalid},
+		}, cookies, http.StatusUnprocessableEntity)
+	}
 }
 
 func TestKeeperAccountStatusCanBeSharedReadOnly(t *testing.T) {

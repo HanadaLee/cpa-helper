@@ -38,6 +38,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  ChevronDown,
+  ChevronUp,
   Play,
   Plus,
   RefreshCw,
@@ -56,6 +58,7 @@ import {
 } from '@/features/codex-keeper/api/codexKeeperApi'
 import { useI18n } from '@/shared/i18n'
 import type {
+  CodexKeeperCooldownRule,
   CodexKeeperPriorityRule,
   CodexKeeperSettings,
   CodexKeeperSettingsUpdatePayload,
@@ -69,6 +72,13 @@ const isLoading = ref(false)
 const isActing = ref(false)
 const status = ref<CodexKeeperStatus | null>(null)
 const priorityRules = ref<CodexKeeperPriorityRule[]>([])
+type CooldownRuleEditor = {
+  status_code: number
+  keywords: string
+  duration_minutes: number
+  description: string
+}
+const cooldownRules = ref<CooldownRuleEditor[]>([])
 const nextRunTimes = ref<string[]>([])
 const schedulePreviewError = ref('')
 let statusTimer: number | undefined
@@ -128,6 +138,12 @@ function applySettings(nextSettings: CodexKeeperSettings) {
   nextRunTimes.value = nextSettings.next_run_times
   schedulePreviewError.value = ''
   priorityRules.value = nextSettings.priority_rules.map((rule) => ({ ...rule }))
+  cooldownRules.value = (nextSettings.cooldown_rules ?? []).map((rule) => ({
+    status_code: rule.status_code,
+    keywords: rule.keywords.join(', '),
+    duration_minutes: rule.duration_minutes,
+    description: rule.description,
+  }))
 }
 
 async function loadAll() {
@@ -170,6 +186,57 @@ function normalizedRules(): CodexKeeperPriorityRule[] {
     })
 }
 
+function parseCooldownKeywords(text: string): string[] {
+  const seen = new Set<string>()
+  const keywords: string[] = []
+  for (const part of text.split(/[,，\n]+/)) {
+    const keyword = part.trim()
+    if (!keyword) {
+      continue
+    }
+    const key = keyword.toLowerCase()
+    if (seen.has(key)) {
+      continue
+    }
+    seen.add(key)
+    keywords.push(keyword)
+  }
+  return keywords
+}
+
+function normalizedCooldownRules(): CodexKeeperCooldownRule[] {
+  if (cooldownRules.value.length > 32) {
+    throw new Error(t('冷却规则不能超过 32 条', 'No more than 32 cooldown rules are allowed'))
+  }
+  return cooldownRules.value.map((rule, index) => {
+    const statusCode = Number(rule.status_code)
+    const durationMinutes = Number(rule.duration_minutes)
+    if (!Number.isInteger(statusCode) || statusCode < 400 || statusCode > 599) {
+      throw new Error(t(`规则 #${index + 1} 的错误码必须为 400-599 的整数`, `Rule #${index + 1} status code must be an integer from 400 to 599`))
+    }
+    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10080) {
+      throw new Error(t(`规则 #${index + 1} 的持续时间必须为 1-10080 分钟`, `Rule #${index + 1} duration must be between 1 and 10080 minutes`))
+    }
+    const keywords = parseCooldownKeywords(rule.keywords)
+    if (keywords.length === 0) {
+      throw new Error(t(`规则 #${index + 1} 至少需要填写一个关键词`, `Rule #${index + 1} requires at least one keyword`))
+    }
+    if (keywords.length > 32 || keywords.some((keyword) => [...keyword].length > 128)) {
+      throw new Error(t(`规则 #${index + 1} 的关键词最多 32 个，且每个不超过 128 个字符`, `Rule #${index + 1} supports at most 32 keywords of up to 128 characters each`))
+    }
+    const description = rule.description.trim()
+    if ([...description].length > 200) {
+      throw new Error(t(`规则 #${index + 1} 的描述不能超过 200 个字符`, `Rule #${index + 1} description cannot exceed 200 characters`))
+    }
+    return {
+      status_code: statusCode,
+      keywords,
+      duration_minutes: durationMinutes,
+      description,
+    }
+  })
+}
+
 function settingsPayload(): CodexKeeperSettingsUpdatePayload {
   if (!Number.isInteger(form.reset_credit_lead_minutes) || form.reset_credit_lead_minutes < 0 || form.reset_credit_lead_minutes > 10080) {
     throw new Error(t('重置次数倒计时须为 0 至 10080 的整数分钟', 'Enter a reset lead time between 0 and 10080 whole minutes'))
@@ -182,6 +249,7 @@ function settingsPayload(): CodexKeeperSettingsUpdatePayload {
   return {
     ...form,
     priority_rules: rules,
+    cooldown_rules: normalizedCooldownRules(),
   }
 }
 
@@ -245,6 +313,61 @@ async function runAction(action: () => Promise<void>, successText: string) {
 
 function addRule() {
   priorityRules.value.push({ account_type: '', priority: 0 })
+}
+
+function addCooldownRule(values: Partial<CooldownRuleEditor> = {}) {
+  cooldownRules.value.push({
+    status_code: values.status_code ?? 429,
+    keywords: values.keywords ?? '',
+    duration_minutes: values.duration_minutes ?? 15,
+    description: values.description ?? '',
+  })
+}
+
+function addCooldownTemplate(kind: 'overload' | 'rate-limit' | 'maintenance') {
+  if (kind === 'overload') {
+    addCooldownRule({
+      status_code: 529,
+      keywords: 'overloaded, unavailable, capacity',
+      duration_minutes: 30,
+      description: t('上游过载 - 暂停 30 分钟', 'Upstream overloaded - pause 30 minutes'),
+    })
+    return
+  }
+  if (kind === 'rate-limit') {
+    addCooldownRule({
+      status_code: 429,
+      keywords: 'rate limit, too many requests, overloaded',
+      duration_minutes: 15,
+      description: t('上游限流 - 暂停 15 分钟', 'Upstream rate limited - pause 15 minutes'),
+    })
+    return
+  }
+  addCooldownRule({
+    status_code: 503,
+    keywords: 'unavailable, maintenance, overloaded',
+    duration_minutes: 30,
+    description: t('服务不可用 - 暂停 30 分钟', 'Service unavailable - pause 30 minutes'),
+  })
+}
+
+function moveCooldownRule(index: number, offset: number) {
+  const target = index + offset
+  if (target < 0 || target >= cooldownRules.value.length) {
+    return
+  }
+  const [rule] = cooldownRules.value.splice(index, 1)
+  if (rule) {
+    cooldownRules.value.splice(target, 0, rule)
+  }
+}
+
+function removeCooldownRule(index: number) {
+  cooldownRules.value.splice(index, 1)
+}
+
+function updateCooldownRuleNumber(rule: CooldownRuleEditor, field: 'status_code' | 'duration_minutes', value: string | number) {
+  rule[field] = numberInput(value, 0)
 }
 
 function removeRule(rule: CodexKeeperPriorityRule) {
@@ -536,6 +659,117 @@ onBeforeUnmount(() => {
         </div>
       </CardContent>
     </Card>
+
+    <Card class="cooldown-rules-panel">
+      <CardHeader class="keeper-card-header">
+        <div class="min-w-0">
+          <CardTitle>{{ t('凭证冷却规则', 'Credential Cooldown Rules') }}</CardTitle>
+          <CardDescription>
+            {{ t('根据上游错误码和返回关键词自动暂停整个凭证，冷却结束后自动恢复。', 'Pause an entire credential when an upstream status code and response keyword match, then restore it after the cooldown.') }}
+          </CardDescription>
+        </div>
+        <div class="config-actions">
+          <Button type="button" size="sm" variant="outline" @click="addCooldownTemplate('overload')">+ 529 {{ t('过载', 'Overload') }}</Button>
+          <Button type="button" size="sm" variant="outline" @click="addCooldownTemplate('rate-limit')">+ 429 {{ t('限流', 'Rate limit') }}</Button>
+          <Button type="button" size="sm" variant="outline" @click="addCooldownTemplate('maintenance')">+ 503 {{ t('维护', 'Maintenance') }}</Button>
+          <Button type="button" size="sm" @click="addCooldownRule()">
+            <Plus data-icon="inline-start" />
+            {{ t('新增规则', 'Add Rule') }}
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent class="config-panel-inner">
+        <div class="cooldown-rule-note">
+          {{ t('规则按顺序匹配，需同时满足错误码与关键词；命中后暂停整个账号，到期自动恢复。关键词不区分大小写，多个关键词用逗号分隔，命中任意一个即可。', 'Rules match in order and require both the status code and a keyword. A match pauses the whole account and restores it after expiry. Matching is case-insensitive; separate keywords with commas and any one keyword matches.') }}
+        </div>
+        <div v-if="form.dry_run" class="cooldown-rule-warning">
+          {{ t('“只检查不修改”当前已开启，冷却规则只会记录命中，不会实际暂停凭证。', '"Check Only" is enabled, so cooldown rules will only log matches and will not pause credentials.') }}
+        </div>
+        <div v-if="cooldownRules.length === 0" class="cooldown-rule-empty">
+          {{ t('暂无冷却规则，可使用上方快捷模板或新增规则。', 'No cooldown rules yet. Use a template above or add a rule.') }}
+        </div>
+        <div v-else class="cooldown-rule-list">
+          <section v-for="(rule, index) in cooldownRules" :key="index" class="cooldown-rule-card" data-testid="cooldown-rule-card">
+            <div class="cooldown-rule-head">
+              <strong>{{ t(`规则 #${index + 1}`, `Rule #${index + 1}`) }}</strong>
+              <div class="cooldown-rule-actions">
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  :disabled="index === 0"
+                  :aria-label="t(`上移规则 #${index + 1}`, `Move rule #${index + 1} up`)"
+                  @click="moveCooldownRule(index, -1)"
+                >
+                  <ChevronUp />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  :disabled="index === cooldownRules.length - 1"
+                  :aria-label="t(`下移规则 #${index + 1}`, `Move rule #${index + 1} down`)"
+                  @click="moveCooldownRule(index, 1)"
+                >
+                  <ChevronDown />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  class="text-destructive"
+                  :aria-label="t(`删除规则 #${index + 1}`, `Delete rule #${index + 1}`)"
+                  @click="removeCooldownRule(index)"
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            </div>
+            <div class="cooldown-rule-fields">
+              <Field>
+                <FieldLabel :for="`cooldown-rule-status-${index}`">{{ t('错误码', 'Status Code') }}</FieldLabel>
+                <Input
+                  :id="`cooldown-rule-status-${index}`"
+                  type="number"
+                  min="400"
+                  max="599"
+                  :model-value="rule.status_code"
+                  @update:model-value="updateCooldownRuleNumber(rule, 'status_code', $event)"
+                />
+              </Field>
+              <Field>
+                <FieldLabel :for="`cooldown-rule-duration-${index}`">{{ t('持续时间（分钟）', 'Duration (minutes)') }}</FieldLabel>
+                <Input
+                  :id="`cooldown-rule-duration-${index}`"
+                  type="number"
+                  min="1"
+                  max="10080"
+                  :model-value="rule.duration_minutes"
+                  @update:model-value="updateCooldownRuleNumber(rule, 'duration_minutes', $event)"
+                />
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel :for="`cooldown-rule-keywords-${index}`">{{ t('关键词', 'Keywords') }}</FieldLabel>
+              <Input
+                :id="`cooldown-rule-keywords-${index}`"
+                v-model="rule.keywords"
+                :placeholder="t('例如 unavailable, maintenance, overloaded', 'For example: unavailable, maintenance, overloaded')"
+              />
+              <FieldDescription>{{ t('多个关键词用逗号分隔，匹配时命中任意一个即可。', 'Separate multiple keywords with commas; any one keyword can match.') }}</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel :for="`cooldown-rule-description-${index}`">{{ t('描述', 'Description') }}</FieldLabel>
+              <Input
+                :id="`cooldown-rule-description-${index}`"
+                v-model="rule.description"
+                :placeholder="t('例如服务不可用 - 暂停 30 分钟', 'For example: Service unavailable - pause 30 minutes')"
+              />
+            </Field>
+          </section>
+        </div>
+      </CardContent>
+    </Card>
   </div>
 </template>
 
@@ -730,6 +964,78 @@ onBeforeUnmount(() => {
   min-width: 20rem;
 }
 
+.cooldown-rules-panel {
+  grid-column: 1 / -1;
+  align-self: start;
+}
+
+.cooldown-rule-note,
+.cooldown-rule-warning,
+.cooldown-rule-empty {
+  padding: .75rem .875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: .8125rem;
+  line-height: 1.5;
+}
+
+.cooldown-rule-note {
+  background: color-mix(in oklch, var(--primary) 7%, var(--card));
+  color: var(--foreground);
+}
+
+.cooldown-rule-warning {
+  border-color: color-mix(in oklch, var(--cpa-warning) 35%, var(--border));
+  background: color-mix(in oklch, var(--cpa-warning) 10%, var(--card));
+  color: var(--foreground);
+}
+
+.cooldown-rule-empty {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+.cooldown-rule-list {
+  display: grid;
+  gap: .75rem;
+}
+
+.cooldown-rule-card {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+
+.cooldown-rule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.cooldown-rule-head strong {
+  color: var(--muted-foreground);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+.cooldown-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+}
+
+.cooldown-rule-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+
 @media (max-width: 1180px) {
   .keeper-settings-grid {
     grid-template-columns: 1fr;
@@ -748,7 +1054,8 @@ onBeforeUnmount(() => {
 
   .schedule-grid,
   .conditional-refresh-grid,
-  .runtime-info-grid {
+  .runtime-info-grid,
+  .cooldown-rule-fields {
     grid-template-columns: 1fr;
   }
 

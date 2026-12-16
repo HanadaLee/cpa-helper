@@ -142,7 +142,14 @@ import {
 type FixedPriorityFilter = 'all' | 'high' | 'minusOne' | 'low'
 type PriorityTypeFilter = `type:${string}`
 type PriorityFilter = FixedPriorityFilter | PriorityTypeFilter
-type AccountStatusFilter = 'all' | 'enabled' | 'disabled' | 'unauthorized' | 'quotaExhausted'
+type AccountStatusFilter = 'all' | 'cooling' | 'disabled' | 'signInRequired' | 'quotaLimited' | 'unavailable'
+type AccountPrimaryStatus = 'cooling' | 'disabled' | 'sign_in_required' | 'quota_limited' | 'upstream_busy' | 'unavailable'
+interface AccountStatusTag {
+  key: string
+  label: string
+  tone: string
+  description: string
+}
 type AccountDisplaySize = 50 | 100 | 150 | 200
 type AccountSortKey = 'quotaDay' | 'quotaWeek' | 'provider' | 'status' | 'priority' | 'lastCheckedAt'
 type SortDirection = 'asc' | 'desc'
@@ -399,21 +406,35 @@ const filteredAccounts = computed(() =>
   }),
 )
 const filteredDisabledAccounts = computed(() =>
-  sortAccountsForDisplay(filteredAccounts.value.filter((account) => account.disabled)),
+  sortAccountsForDisplay(filteredAccounts.value.filter((account) => accountPrimaryStatus(account) === 'disabled')),
 )
-const filteredNormalAccounts = computed(() =>
+const filteredCoolingAccounts = computed(() =>
   sortAccountsForDisplay(
-    filteredAccounts.value.filter((account) => !account.disabled),
+    filteredAccounts.value.filter((account) => accountPrimaryStatus(account) === 'cooling'),
+    compareNormalAccounts,
+  ),
+)
+const filteredEnabledAccounts = computed(() =>
+  sortAccountsForDisplay(
+    filteredAccounts.value.filter((account) => {
+      const status = accountPrimaryStatus(account)
+      return status !== 'disabled' && status !== 'cooling'
+    }),
     compareNormalAccounts,
   ),
 )
 const sortedListAccounts = computed(() =>
   accountSort.key === null
-    ? [...filteredDisabledAccounts.value, ...filteredNormalAccounts.value]
+    ? [...filteredDisabledAccounts.value, ...filteredCoolingAccounts.value, ...filteredEnabledAccounts.value]
     : sortAccountsForDisplay(filteredAccounts.value),
 )
 const enabledAccountCount = computed(() => accounts.value.filter((account) => !account.disabled).length)
-const disabledAccountCount = computed(() => accounts.value.filter((account) => account.disabled).length)
+const disabledAccountCount = computed(
+  () => accounts.value.filter((account) => accountPrimaryStatus(account) === 'disabled').length,
+)
+const coolingAccountCount = computed(
+  () => accounts.value.filter((account) => accountPrimaryStatus(account) === 'cooling').length,
+)
 const hasDisabledAccounts = computed(() => disabledAccountCount.value > 0)
 const showListLoadingState = computed(() => isLoading.value && accounts.value.length === 0)
 const isKeeperRunning = computed(() => keeperStatus.value?.running === true)
@@ -448,11 +469,18 @@ const keeperStatusDetailText = computed(() => {
 const keeperStatusFootnoteText = computed(() =>
   isKeeperDaemonRunning.value ? t('等待 Cron 调度', 'Waiting for Cron schedule') : t('后台自动巡检', 'Background automatic inspection'),
 )
-const unauthorizedErrorAccountCount = computed(
-  () => accounts.value.filter((account) => isCodexCredential(account) && account.last_status_code === 401).length,
+const signInRequiredAccountCount = computed(
+  () => accounts.value.filter((account) => accountPrimaryStatus(account) === 'sign_in_required').length,
 )
-const quotaExhaustedAccountCount = computed(
-  () => accounts.value.filter(isQuotaExhaustedAccount).length,
+const quotaLimitedAccountCount = computed(
+  () => accounts.value.filter((account) => accountPrimaryStatus(account) === 'quota_limited').length,
+)
+const runtimeAbnormalAccountCount = computed(
+  () =>
+    accounts.value.filter((account) => {
+      const status = accountPrimaryStatus(account)
+      return status === 'upstream_busy' || status === 'unavailable'
+    }).length,
 )
 const activeFilterCount = computed(
   () =>
@@ -647,7 +675,7 @@ const priorityDialogHint = computed(() => {
     return t('手动低优先级必须小于 -1，巡检永远不会自动调整。', 'Manual low priority must be less than -1. Inspection will never adjust it automatically.')
   }
   if (priorityDialog.mode === 'high') {
-    return t('手动优先必须大于 20，额度耗尽时会临时降为 -1，恢复后回到该值。', 'Manual priority must be greater than 20. When quota is exhausted it is temporarily lowered to -1 and restored to this value after recovery.')
+    return t('手动优先必须大于 20，配额受限时会临时降为 -1，恢复后回到该值。', 'Manual priority must be greater than 20. When quota is limited it is temporarily lowered to -1 and restored to this value after recovery.')
   }
   const account = priorityDialog.account
   const value = account ? defaultPriority(account) : null
@@ -696,17 +724,21 @@ function matchesPriorityFilter(account: CodexKeeperAccount, value: PriorityFilte
 }
 
 function matchesStatusFilter(account: CodexKeeperAccount, value: AccountStatusFilter): boolean {
-  if (value === 'enabled') {
-    return !account.disabled
+  const status = accountPrimaryStatus(account)
+  if (value === 'cooling') {
+    return status === 'cooling'
   }
   if (value === 'disabled') {
-    return account.disabled
+    return status === 'disabled'
   }
-  if (value === 'unauthorized') {
-    return account.last_status_code === 401
+  if (value === 'signInRequired') {
+    return status === 'sign_in_required'
   }
-  if (value === 'quotaExhausted') {
-    return isQuotaExhaustedAccount(account)
+  if (value === 'quotaLimited') {
+    return status === 'quota_limited'
+  }
+  if (value === 'unavailable') {
+    return status === 'upstream_busy' || status === 'unavailable'
   }
   return true
 }
@@ -828,7 +860,7 @@ function compareAccountsByActiveSort(left: CodexKeeperAccount, right: CodexKeepe
       result = compareNullableString(left.provider, right.provider, direction)
       break
     case 'status':
-      result = compareNullableNumber(left.disabled ? 1 : 0, right.disabled ? 1 : 0, direction)
+      result = compareNullableNumber(accountStatusSortRank(left), accountStatusSortRank(right), direction)
       break
     case 'priority':
       result = compareNullableNumber(accountPriority(left), accountPriority(right), direction)
@@ -1228,56 +1260,219 @@ function latestActionText(account: CodexKeeperAccount): string {
   return text ? credentialServerText(text, '凭证状态', 'Credential status') : '-'
 }
 
-function isTransientCredentialWarning(account: CodexKeeperAccount): boolean {
-  const text = [account.status_message, account.last_error, account.latest_action]
+const healthyCredentialStatuses = new Set(['active', 'ok', 'ready', 'healthy', 'success', 'available'])
+const pendingCredentialStatuses = new Set(['unknown', 'pending', 'refreshing'])
+const unavailableCredentialStatuses = new Set(['error', 'failed', 'unavailable'])
+const quotaStatusPattern =
+  /(quota[\s_-]*(exhausted|exceeded|blocked)|insufficient[\s_-]*quota|usage[_\s-]*limit[_\s-]*reached|额度耗尽|额度受限|配额受限|配额耗尽)/i
+const signInStatusPattern =
+  /(invalid[_\s-]*grant|invalid[_\s-]*token|refresh[_\s-]*token[^"\n]{0,40}(invalid|expired)|unauthorized|sign[_\s-]*in[_\s-]*required|authentication[_\s-]*required|需要重新登录|登录已过期|认证已过期|令牌无效)/i
+
+function credentialDiagnosticText(account: CodexKeeperAccount): string {
+  return [account.status_message, account.last_error, account.latest_action]
     .filter((value): value is string => Boolean(value?.trim()))
     .join('\n')
     .toLowerCase()
+}
+
+function isTransientCredentialWarning(account: CodexKeeperAccount): boolean {
+  const text = credentialDiagnosticText(account)
   return text.includes('service_unavailable_error') || text.includes('server_is_overloaded')
 }
 
-function accountStatusTags(account: CodexKeeperAccount) {
-  const remoteStatus = account.status?.trim().toLowerCase()
-  const statusMessage = account.status_message?.trim()
-  const healthyStatuses = new Set(['active', 'ok', 'ready', 'healthy', 'success', 'available'])
-  const unavailableStatuses = new Set(['error', 'failed', 'unavailable'])
-  const issueTag = account.requires_sign_in
-    ? { label: t('需要重新登录', 'Sign-in required'), tone: 'is-danger' }
-    : isTransientCredentialWarning(account)
-    ? { label: t('状态警告', 'Status Warning'), tone: 'is-warning' }
-    : account.last_status_code === 401
-    ? { label: t('401报错', '401 Error'), tone: 'is-danger' }
-    : isQuotaExhaustedAccount(account)
-      ? { label: t('额度耗尽', 'Quota Exhausted'), tone: 'is-purple' }
-      : account.unavailable || (remoteStatus !== undefined && unavailableStatuses.has(remoteStatus))
-        ? { label: t('不可用', 'Unavailable'), tone: 'is-danger' }
-        : !account.disabled && remoteStatus && !healthyStatuses.has(remoteStatus)
-          ? { label: account.status ?? remoteStatus, tone: 'is-warning' }
-          : !account.disabled && statusMessage && !healthyStatuses.has(statusMessage.toLowerCase())
-            ? { label: t('状态警告', 'Status Warning'), tone: 'is-warning' }
-            : null
+function hasCredentialSignInRequirement(account: CodexKeeperAccount): boolean {
+  if (account.requires_sign_in || account.last_status_code === 401) {
+    return true
+  }
+  if (
+    account.v8_supported &&
+    (account.recovery_stage === 'sign_in_required' ||
+      account.renewal_state === 'sign_in_required' ||
+      account.renewal_state === 'expired_sign_in_required')
+  ) {
+    return true
+  }
+  return signInStatusPattern.test(credentialDiagnosticText(account))
+}
 
-  return [
-    {
-      label: account.disabled ? t('已禁用', 'Disabled') : t('启用中', 'Enabled'),
-      tone: account.disabled ? 'is-warning' : 'is-success',
-    },
-    account.runtime_only
-      ? { label: t('运行时', 'Runtime'), tone: 'is-type' }
-      : null,
-    issueTag,
-    account.v8_supported && account.recovery_stage && !hiddenCoreRecoveryStages.has(account.recovery_stage)
-      ? { label: coreRecoveryStageLabel(account.recovery_stage), tone: 'is-type' }
-      : null,
-    account.use_siwc ? { label: `SIWC ${account.siwc_status ?? '-'}`, tone: account.siwc_status === 'valid' ? 'is-type' : 'is-warning' } : null,
-  ].filter((item): item is { label: string; tone: string } => item !== null)
+function hasCredentialQuotaLimit(account: CodexKeeperAccount): boolean {
+  if (isQuotaExhaustedAccount(account)) {
+    return true
+  }
+  if (account.v8_supported && account.recovery_stage === 'quota_blocked') {
+    return true
+  }
+  return quotaStatusPattern.test(credentialDiagnosticText(account))
+}
+
+function isAccountCooling(account: CodexKeeperAccount): boolean {
+  if (!account.cooldown_until) {
+    return false
+  }
+  const until = Date.parse(account.cooldown_until)
+  return Number.isFinite(until) && until > Date.now()
+}
+
+function accountPrimaryStatus(account: CodexKeeperAccount): AccountPrimaryStatus | null {
+  if (isAccountCooling(account)) {
+    return 'cooling'
+  }
+  if (account.disabled) {
+    return 'disabled'
+  }
+  if (hasCredentialSignInRequirement(account)) {
+    return 'sign_in_required'
+  }
+  if (hasCredentialQuotaLimit(account)) {
+    return 'quota_limited'
+  }
+  if (isTransientCredentialWarning(account)) {
+    return 'upstream_busy'
+  }
+  const remoteStatus = account.status?.trim().toLowerCase()
+  const statusMessage = account.status_message?.trim().toLowerCase()
+  if (account.unavailable || (remoteStatus !== undefined && unavailableCredentialStatuses.has(remoteStatus))) {
+    return 'unavailable'
+  }
+  if (
+    (remoteStatus !== undefined &&
+      !healthyCredentialStatuses.has(remoteStatus) &&
+      !pendingCredentialStatuses.has(remoteStatus)) ||
+    (statusMessage !== undefined &&
+      !healthyCredentialStatuses.has(statusMessage) &&
+      !pendingCredentialStatuses.has(statusMessage))
+  ) {
+    return 'unavailable'
+  }
+  return null
+}
+
+function accountPrimaryStatusTag(account: CodexKeeperAccount): AccountStatusTag | null {
+  const status = accountPrimaryStatus(account)
+  if (status === 'cooling') {
+    const until = formatDateTime(account.cooldown_until ?? null)
+    const reason = account.cooldown_reason?.trim()
+    return {
+      key: 'cooling',
+      label: t('冷却中', 'Cooling down'),
+      tone: 'is-type',
+      description: reason
+        ? t(`${reason} · 冷却至 ${until}`, `${reason} · cooling until ${until}`)
+        : t(`冷却至 ${until}`, `Cooling until ${until}`),
+    }
+  }
+  if (status === 'disabled') {
+    return {
+      key: 'disabled',
+      label: t('已禁用', 'Disabled'),
+      tone: 'is-warning',
+      description: t('凭证已禁用，不参与调度', 'Credential is disabled and excluded from scheduling'),
+    }
+  }
+  if (status === 'sign_in_required') {
+    const description =
+      account.last_status_code === 401
+        ? t('最近请求返回 HTTP 401，需要重新登录', 'Latest request returned HTTP 401; sign-in is required')
+        : t('认证已失效或需要重新登录', 'Authentication is invalid or requires sign-in')
+    return {
+      key: 'sign_in_required',
+      label: t('需要重新登录', 'Sign-in required'),
+      tone: 'is-danger',
+      description,
+    }
+  }
+  if (status === 'quota_limited') {
+    const reasons: Array<string> = []
+    if (isQuotaExhaustedAccount(account)) {
+      reasons.push(t('巡检额度阈值触发临时降级', 'Temporary downgrade triggered by the inspection quota threshold'))
+    }
+    if (account.v8_supported && account.recovery_stage === 'quota_blocked') {
+      reasons.push(t('Core 报告额度受限', 'Core reports a quota block'))
+    }
+    if (reasons.length === 0) {
+      reasons.push(t('状态消息报告额度受限', 'Status message reports a quota limit'))
+    }
+    return {
+      key: 'quota_limited',
+      label: t('配额受限', 'Quota limited'),
+      tone: 'is-purple',
+      description: reasons.join(' / '),
+    }
+  }
+  if (status === 'upstream_busy') {
+    return {
+      key: 'upstream_busy',
+      label: t('上游繁忙', 'Upstream busy'),
+      tone: 'is-warning',
+      description: t('上游服务暂时不可用或过载', 'Upstream service is temporarily unavailable or overloaded'),
+    }
+  }
+  if (status === 'unavailable') {
+    const remoteStatus = account.status?.trim()
+    return {
+      key: 'unavailable',
+      label: t('暂不可用', 'Unavailable'),
+      tone: 'is-danger',
+      description: remoteStatus
+        ? t(`当前运行状态：${remoteStatus}`, `Current runtime status: ${remoteStatus}`)
+        : t('凭证当前不可用或运行异常', 'Credential is currently unavailable or unhealthy'),
+    }
+  }
+  return null
+}
+
+function siwcStatusTag(account: CodexKeeperAccount): AccountStatusTag | null {
+  if (!account.use_siwc || account.disabled || isAccountCooling(account)) {
+    return null
+  }
+  if (account.siwc_status?.trim().toLowerCase() === 'valid') {
+    return null
+  }
+  const status = account.siwc_status?.trim() || '-'
+  return {
+    key: 'siwc',
+    label: t('SIWC 异常', 'SIWC error'),
+    tone: 'is-warning',
+    description: t(`SIWC 状态：${status}`, `SIWC status: ${status}`),
+  }
+}
+
+function accountStatusTags(account: CodexKeeperAccount): AccountStatusTag[] {
+  return [accountPrimaryStatusTag(account), siwcStatusTag(account)].filter(
+    (tag): tag is AccountStatusTag => tag !== null,
+  )
+}
+
+function accountStatusSortRank(account: CodexKeeperAccount): number {
+  const status = accountPrimaryStatus(account)
+  if (status === null) return 0
+  const ranks: Record<AccountPrimaryStatus, number> = {
+    cooling: 1,
+    sign_in_required: 2,
+    quota_limited: 3,
+    upstream_busy: 4,
+    unavailable: 5,
+    disabled: 6,
+  }
+  return ranks[status]
 }
 
 function accountIdentityTitle(account: CodexKeeperAccount): string {
   const primary = credentialDisplayName(account)
   const statusTags = accountStatusTags(account)
-  const statusLabel = statusTags.map((item) => item.label).join(' / ')
-  return `${primary}\n${account.name}\n${t('提供商', 'Provider')} ${credentialProviderLabel(account.provider)}\n${t('状态', 'Status')} ${statusLabel}`
+  const statusLabel = statusTags.length
+    ? statusTags.map((item) => item.label).join(' / ')
+    : t('正常', 'Normal')
+  const statusDetails = statusTags.map((item) => `${item.label}: ${item.description}`).join('\n')
+  return [
+    primary,
+    account.name,
+    `${t('提供商', 'Provider')} ${credentialProviderLabel(account.provider)}`,
+    `${t('状态', 'Status')} ${statusLabel}`,
+    statusDetails,
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 function credentialDisplayName(account: CodexKeeperAccount): string {
@@ -2590,17 +2785,19 @@ function accountActionKey(account: CodexKeeperAccount, action: AccountAction): s
   return `${action}\u0000${account.name}`
 }
 
-const hiddenCoreRecoveryStages = new Set(['loaded', 'inference_verified'])
-
 function coreRecoveryStageLabel(stage: string): string {
-  if (hiddenCoreRecoveryStages.has(stage)) return ''
+  if (!stage || stage === '-') return stage
   const labels: Record<string, string> = {
     sign_in_required: t('需要重新登录', 'Sign-in required'),
+    credential_saved: t('凭证已保存', 'Credential saved'),
     quota_blocked: t('配额受限', 'Quota blocked'),
     renewal_verified: t('续期已验证', 'Renewal verified'),
-    expired_sign_in_required: t('已过期，需重新登录', 'Expired, sign-in required'),
+    inference_verified: t('推理已验证', 'Inference verified'),
+    loaded: t('已加载', 'Loaded'),
+    expired_sign_in_required: t('登录已过期', 'Sign-in expired'),
     retry_scheduled: t('等待重试续期', 'Renewal retry scheduled'),
     awaiting_first_renewal: t('等待首次续期', 'Awaiting first renewal'),
+    disabled: t('已禁用', 'Disabled'),
   }
   return labels[stage] ?? stage
 }
@@ -2778,20 +2975,20 @@ onBeforeUnmount(() => {
       </Card>
       <Card
         size="sm"
-        class="account-metric-card metric-action is-green"
-        :class="{ 'is-active': isStatusFilterActive('enabled') }"
+        class="account-metric-card metric-action"
+        :class="{ 'is-active': isStatusFilterActive('cooling') }"
         role="button"
         tabindex="0"
-        :aria-pressed="isStatusFilterActive('enabled')"
-        @click="toggleStatusFilter('enabled')"
-        @keydown.enter="toggleStatusFilter('enabled')"
-        @keydown.space.prevent="toggleStatusFilter('enabled')"
+        :aria-pressed="isStatusFilterActive('cooling')"
+        @click="toggleStatusFilter('cooling')"
+        @keydown.enter="toggleStatusFilter('cooling')"
+        @keydown.space.prevent="toggleStatusFilter('cooling')"
       >
         <CardHeader class="account-metric-header">
-          <div><CardDescription>{{ t('启用中', 'Enabled') }}</CardDescription><CardTitle class="text-2xl tabular-nums">{{ formatInteger(enabledAccountCount) }}</CardTitle></div>
-          <div class="account-metric-icon"><ShieldCheck /></div>
+          <div><CardDescription>{{ t('冷却中', 'Cooling down') }}</CardDescription><CardTitle class="text-2xl tabular-nums">{{ formatInteger(coolingAccountCount) }}</CardTitle></div>
+          <div class="account-metric-icon"><RefreshCw /></div>
         </CardHeader>
-        <CardContent class="text-xs text-muted-foreground">{{ t('可参与调度', 'Available for scheduling') }}</CardContent>
+        <CardContent class="text-xs text-muted-foreground">{{ t('规则命中后自动暂停', 'Auto-paused by rule match') }}</CardContent>
       </Card>
       <Card
         size="sm"
@@ -2813,36 +3010,53 @@ onBeforeUnmount(() => {
       <Card
         size="sm"
         class="account-metric-card metric-action is-danger"
-        :class="{ 'is-active': isStatusFilterActive('unauthorized') }"
+        :class="{ 'is-active': isStatusFilterActive('signInRequired') }"
         role="button"
         tabindex="0"
-        :aria-pressed="isStatusFilterActive('unauthorized')"
-        @click="toggleStatusFilter('unauthorized')"
-        @keydown.enter="toggleStatusFilter('unauthorized')"
-        @keydown.space.prevent="toggleStatusFilter('unauthorized')"
+        :aria-pressed="isStatusFilterActive('signInRequired')"
+        @click="toggleStatusFilter('signInRequired')"
+        @keydown.enter="toggleStatusFilter('signInRequired')"
+        @keydown.space.prevent="toggleStatusFilter('signInRequired')"
       >
         <CardHeader class="account-metric-header">
-          <div><CardDescription>{{ t('401报错', '401 Errors') }}</CardDescription><CardTitle class="text-2xl tabular-nums">{{ formatInteger(unauthorizedErrorAccountCount) }}</CardTitle></div>
+          <div><CardDescription>{{ t('需要重新登录', 'Sign-in required') }}</CardDescription><CardTitle class="text-2xl tabular-nums">{{ formatInteger(signInRequiredAccountCount) }}</CardTitle></div>
           <div class="account-metric-icon"><ShieldAlert /></div>
         </CardHeader>
-        <CardContent class="text-xs text-muted-foreground">HTTP 401</CardContent>
+        <CardContent class="text-xs text-muted-foreground">{{ t('认证失效或 HTTP 401', 'Invalid authentication or HTTP 401') }}</CardContent>
       </Card>
       <Card
         size="sm"
         class="account-metric-card metric-action is-purple"
-        :class="{ 'is-active': isStatusFilterActive('quotaExhausted') }"
+        :class="{ 'is-active': isStatusFilterActive('quotaLimited') }"
         role="button"
         tabindex="0"
-        :aria-pressed="isStatusFilterActive('quotaExhausted')"
-        @click="toggleStatusFilter('quotaExhausted')"
-        @keydown.enter="toggleStatusFilter('quotaExhausted')"
-        @keydown.space.prevent="toggleStatusFilter('quotaExhausted')"
+        :aria-pressed="isStatusFilterActive('quotaLimited')"
+        @click="toggleStatusFilter('quotaLimited')"
+        @keydown.enter="toggleStatusFilter('quotaLimited')"
+        @keydown.space.prevent="toggleStatusFilter('quotaLimited')"
       >
         <CardHeader class="account-metric-header">
-          <div><CardDescription>{{ t('额度耗尽', 'Quota Exhausted') }}</CardDescription><CardTitle class="text-2xl tabular-nums">{{ formatInteger(quotaExhaustedAccountCount) }}</CardTitle></div>
+          <div><CardDescription>{{ t('配额受限', 'Quota limited') }}</CardDescription><CardTitle class="text-2xl tabular-nums">{{ formatInteger(quotaLimitedAccountCount) }}</CardTitle></div>
           <div class="account-metric-icon"><Gauge /></div>
         </CardHeader>
-        <CardContent class="text-xs text-muted-foreground">{{ t('临时降级', 'Temporary downgrade') }}</CardContent>
+        <CardContent class="text-xs text-muted-foreground">{{ t('巡检降级或 Core 配额限制', 'Inspection downgrade or Core quota block') }}</CardContent>
+      </Card>
+      <Card
+        size="sm"
+        class="account-metric-card metric-action is-danger"
+        :class="{ 'is-active': isStatusFilterActive('unavailable') }"
+        role="button"
+        tabindex="0"
+        :aria-pressed="isStatusFilterActive('unavailable')"
+        @click="toggleStatusFilter('unavailable')"
+        @keydown.enter="toggleStatusFilter('unavailable')"
+        @keydown.space.prevent="toggleStatusFilter('unavailable')"
+      >
+        <CardHeader class="account-metric-header">
+          <div><CardDescription>{{ t('运行异常', 'Runtime errors') }}</CardDescription><CardTitle class="text-2xl tabular-nums">{{ formatInteger(runtimeAbnormalAccountCount) }}</CardTitle></div>
+          <div class="account-metric-icon"><Activity /></div>
+        </CardHeader>
+        <CardContent class="text-xs text-muted-foreground">{{ t('上游繁忙 / 暂不可用', 'Upstream busy / unavailable') }}</CardContent>
       </Card>
     </div>
 
@@ -2852,9 +3066,12 @@ onBeforeUnmount(() => {
           <div>
             <CardTitle>{{ t('凭证列表', 'Credential List') }}</CardTitle>
             <CardDescription class="toolbar-subtitle">
-              {{ t(`正常 ${filteredNormalAccounts.length} / ${enabledAccountCount} 份凭证`, `Normal ${filteredNormalAccounts.length} / ${enabledAccountCount} credentials`) }}
+              {{ t(`启用 ${filteredEnabledAccounts.length} / ${enabledAccountCount} 份凭证`, `Enabled ${filteredEnabledAccounts.length} / ${enabledAccountCount} credentials`) }}
               <template v-if="hasDisabledAccounts">
                 {{ t(`，已禁用 ${filteredDisabledAccounts.length} / ${disabledAccountCount} 份凭证`, `, disabled ${filteredDisabledAccounts.length} / ${disabledAccountCount} credentials`) }}
+              </template>
+              <template v-if="coolingAccountCount > 0">
+                {{ t(`，冷却中 ${filteredCoolingAccounts.length} / ${coolingAccountCount} 份凭证`, `, cooling ${filteredCoolingAccounts.length} / ${coolingAccountCount} credentials`) }}
               </template>
             </CardDescription>
           </div>
@@ -3026,8 +3243,14 @@ onBeforeUnmount(() => {
                     <div class="account-table-identity" :title="accountIdentityTitle(row)">
                       <span class="account-table-email">{{ credentialDisplayName(row) }}</span>
                       <span class="account-table-name">{{ row.name }}</span>
-                      <span class="account-table-meta">
-                        <span v-for="tag in accountStatusTags(row)" :key="tag.label" class="account-table-chip" :class="tag.tone">
+                      <span v-if="accountStatusTags(row).length" class="account-table-meta">
+                        <span
+                          v-for="tag in accountStatusTags(row)"
+                          :key="tag.key"
+                          class="account-table-chip"
+                          :class="tag.tone"
+                          :title="tag.description"
+                        >
                           {{ tag.label }}
                         </span>
                       </span>
@@ -3130,7 +3353,7 @@ onBeforeUnmount(() => {
                         <DropdownMenuGroup v-if="isCredentialMutable(row)">
                           <DropdownMenuItem :disabled="isRowActing(row) || isBulkOperationRunning" @select="row.disabled ? confirmEnableAccount(row) : confirmDisableAccount(row)">
                             <ShieldCheck v-if="row.disabled" /><PauseCircle v-else />
-                            <span>{{ row.disabled ? t('启用', 'Enable') : t('禁用', 'Disable') }}</span>
+                            <span>{{ row.disabled ? (isAccountCooling(row) ? t('取消冷却', 'Cancel cooldown') : t('启用', 'Enable')) : t('禁用', 'Disable') }}</span>
                           </DropdownMenuItem>
                           <DropdownMenuItem v-if="isCodexCredential(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="refreshAccount(row)"><RefreshCw /><span>{{ t('巡检', 'Inspect') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="row.v8_supported" :disabled="isRowActing(row)" @select="runCoreCredentialAction(row, 'core-refresh')"><RefreshCw /><span>{{ t('Core 刷新令牌', 'Refresh token in Core') }}</span></DropdownMenuItem>
@@ -3193,7 +3416,13 @@ onBeforeUnmount(() => {
             <div v-if="selectedAccount.account" class="detail-row"><dt>{{ t('账户', 'Account') }}</dt><dd>{{ selectedAccount.account }}</dd></div>
             <div v-if="selectedAccount.project_id" class="detail-row"><dt>{{ t('项目 ID', 'Project ID') }}</dt><dd>{{ selectedAccount.project_id }}</dd></div>
             <div v-if="selectedAccount.auth_index" class="detail-row"><dt>{{ t('认证索引', 'Auth Index') }}</dt><dd>{{ selectedAccount.auth_index }}</dd></div>
-            <div class="detail-row"><dt>{{ t('启用状态', 'Enabled Status') }}</dt><dd>{{ selectedAccount.disabled ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}</dd></div>
+            <div class="detail-row"><dt>{{ t('启用状态', 'Enabled Status') }}</dt><dd>{{ isAccountCooling(selectedAccount) ? t('冷却中', 'Cooling down') : selectedAccount.disabled ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}</dd></div>
+            <template v-if="isAccountCooling(selectedAccount)">
+              <div class="detail-row"><dt>{{ t('冷却至', 'Cooling until') }}</dt><dd>{{ formatDateTime(selectedAccount.cooldown_until ?? null) }}</dd></div>
+              <div v-if="selectedAccount.cooldown_reason" class="detail-row"><dt>{{ t('冷却原因', 'Cooldown reason') }}</dt><dd>{{ selectedAccount.cooldown_reason }}</dd></div>
+              <div v-if="selectedAccount.cooldown_status_code" class="detail-row"><dt>{{ t('命中状态码', 'Matched status code') }}</dt><dd>{{ selectedAccount.cooldown_status_code }}</dd></div>
+              <div v-if="selectedAccount.cooldown_keyword" class="detail-row"><dt>{{ t('命中关键词', 'Matched keyword') }}</dt><dd>{{ selectedAccount.cooldown_keyword }}</dd></div>
+            </template>
             <div class="detail-row"><dt>{{ t('运行状态', 'Runtime Status') }}</dt><dd>{{ selectedAccount.status ?? '-' }}</dd></div>
             <template v-if="selectedAccount.v8_supported">
               <div class="detail-row"><dt>{{ t('恢复阶段', 'Recovery stage') }}</dt><dd>{{ coreRecoveryStageLabel(selectedAccount.recovery_stage ?? '-') || '-' }}</dd></div>
@@ -3908,7 +4137,7 @@ onBeforeUnmount(() => {
 
 .account-metrics {
   display: grid;
-  grid-template-columns: repeat(6, minmax(112px, 1fr));
+  grid-template-columns: repeat(7, minmax(112px, 1fr));
   gap: 12px;
 }
 

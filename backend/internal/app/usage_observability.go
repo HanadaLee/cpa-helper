@@ -321,10 +321,11 @@ func (a *usageObservabilityAccumulator) add(row usageObservabilityRow, metadata 
 			a.ttfaAll = append(a.ttfaAll, *ttfa)
 		}
 		if ttft != nil || ttfa != nil {
-			first := *ttft
-			if ttft == nil {
-				first = *ttfa
-			} else if ttfa != nil && *ttfa < first {
+			var first float64
+			if ttft != nil {
+				first = *ttft
+			}
+			if ttfa != nil && (ttft == nil || *ttfa < first) {
 				first = *ttfa
 			}
 			a.firstAll = append(a.firstAll, first)

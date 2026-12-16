@@ -199,6 +199,39 @@ func TestUsageObservabilityAggregatesPerformanceAndReliabilityMetrics(t *testing
 	}
 }
 
+func TestUsageObservabilityHandlesTTFAWithoutTTFT(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("CPA_HELPER_DATA_DIR", dataDir)
+	app, err := backendApp.New()
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	defer app.Close()
+	handler := app.Routes()
+	cookies := requestJSON(t, handler, http.MethodPost, "/api/auth/setup", map[string]any{
+		"username": "admin", "password": "test-password", "nickname": "Admin",
+	}, nil, nil)
+
+	seedObservabilityRecord(t, dataDir, observabilitySeed{
+		Timestamp: "2026-05-16T12:10:00+08:00", LatencyMS: 1500, InputTokens: 200, OutputTokens: 100,
+		TotalTokens: 300, DedupeKey: "obs-ttfa-only",
+		MetadataJSON: `{"timing_version":1,"ttfb_ms":200,"ttfa_ms":700}`,
+	})
+	query := url.Values{
+		"scope": {"admin"},
+		"start": {"2026-05-16T12:00:00+08:00"},
+		"end":   {"2026-05-16T13:00:00+08:00"},
+	}
+	var response observabilityResponse
+	requestJSON(t, handler, http.MethodGet, "/api/usage/observability?"+query.Encode(), nil, cookies, &response)
+	if response.Timings.TTFT.SampleCount != 0 || response.Timings.TTFA.SampleCount != 1 ||
+		!almost(response.Timings.TTFA.P50, 700) || response.Timings.FirstContent.SampleCount != 1 ||
+		!almost(response.Timings.FirstContent.P50, 700) {
+		t.Fatalf("ttfa-only semantic timing = ttft:%#v ttfa:%#v first:%#v",
+			response.Timings.TTFT, response.Timings.TTFA, response.Timings.FirstContent)
+	}
+}
+
 func TestUsageOverviewRealtimeTrafficUsesThreeHourTenMinuteBuckets(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("CPA_HELPER_DATA_DIR", dataDir)

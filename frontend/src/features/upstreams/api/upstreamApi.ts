@@ -14,6 +14,10 @@ export const upstreamSectionNames = [
 export type UpstreamSection = (typeof upstreamSectionNames)[number]
 export type UpstreamItem = Record<string, unknown>
 
+export function validUpstreamWeight(weight: number | null): boolean {
+  return weight === null || (Number.isSafeInteger(weight) && weight <= 1_000_000)
+}
+
 export interface DiscoveredUpstreamModel {
   name: string
   alias?: string

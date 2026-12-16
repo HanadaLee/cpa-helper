@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -466,6 +467,20 @@ func (a *App) getUpstreamSection(w http.ResponseWriter, r *http.Request, section
 	return nil
 }
 
+// Values here were decoded by json.Unmarshal. An omitted weight defaults to 1;
+// non-positive integers are valid and exclude the key from weighted routing.
+func validateUpstreamWeight(item map[string]any) error {
+	if item["weight"] == nil {
+		return nil
+	}
+	w, ok := item["weight"].(float64)
+	const minSafeInteger = -(1<<53 - 1) // JSON numbers must round-trip through the browser.
+	if !ok || w != math.Trunc(w) || w > 1_000_000 || w < minSafeInteger {
+		return validationError("轮询权重必须是不超过 1000000 的整数")
+	}
+	return nil
+}
+
 func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, section string) error {
 	var body json.RawMessage
 	if err := decodeJSON(r, &body); err != nil {
@@ -485,9 +500,22 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 	if len(items) > 10000 {
 		return validationError("单个上游类型最多允许 10000 条配置")
 	}
-	for _, item := range items {
-		if _, ok := item.(map[string]any); !ok {
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if !ok {
 			return validationError("上游配置必须是 JSON 对象数组")
+		}
+		if section == "openai-compatibility" {
+			if item["weight"] != nil {
+				return validationError("OpenAI 兼容上游的轮询权重应设置在各 API 密钥条目上")
+			}
+			for _, entry := range upstreamUsageObjectList(item["api-key-entries"]) {
+				if err := validateUpstreamWeight(entry); err != nil {
+					return err
+				}
+			}
+		} else if err := validateUpstreamWeight(item); err != nil {
+			return err
 		}
 	}
 

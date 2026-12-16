@@ -95,13 +95,13 @@ func TestUpstreamsV8OpenAIAndNewKeys(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatal("deletion did not remove group")
 	}
-	newKey := map[string]any{"api-key": "new", "base-url": "https://new.invalid", "priority": float64(4), "websockets": true}
+	newKey := map[string]any{"api-key": "new", "base-url": "https://new.invalid", "priority": float64(4), "websockets": true, "weight": float64(1000000)}
 	got, err = rebuildUpstreamsV8(nil, []any{newKey}, "codex-api-key")
 	if err != nil || len(got) != 1 {
 		t.Fatalf("new group: %+v %v", got, err)
 	}
 	keys, _ := upstreamV8Keys(got[0])
-	if got[0]["base-url"] != newKey["base-url"] || !reflect.DeepEqual(keys[0], map[string]any{"api-key": "new", "websockets": true}) {
+	if got[0]["base-url"] != newKey["base-url"] || got[0]["weight"] != nil || !reflect.DeepEqual(keys[0], map[string]any{"api-key": "new", "websockets": true, "weight": float64(1000000)}) {
 		t.Fatalf("provider-only fields written at group level: %+v", got)
 	}
 }

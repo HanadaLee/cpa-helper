@@ -394,7 +394,7 @@ test('Core 0.2.15 settings round-trip typed compaction, KV, plugin and provider 
 test('V8 upstream editing preserves untouched empty overrides and refreshes the revision after saving', async ({ page }) => {
   await mockConfig(page)
   let revision = `"${'a'.repeat(64)}"`
-  let items = [{ 'api-key': 'synthetic-key', 'base-url': 'https://example.invalid/v1', priority: 3,
+  let items = [{ 'api-key': 'synthetic-key', 'base-url': 'https://example.invalid/v1', priority: 3, weight: 5,
     'credential-id': 'codex-team', websockets: false, 'http-to-websockets': false, 'disable-image-generation': 'chat',
     'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
     'connection-pool': { enabled: false, 'max-idle-conns-per-host': 2 },
@@ -416,6 +416,16 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
   const editor = page.locator('[data-slot="sheet-content"]')
   await editor.locator('#upstream-priority').fill('8')
+  const weight = editor.getByLabel('轮询权重', { exact: true })
+  await expect(weight).toHaveValue('5')
+  for (const invalid of ['1.5', '1000001']) {
+    await weight.fill(invalid)
+    await expect(weight).toHaveAttribute('aria-invalid', 'true')
+    await editor.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(editor).toBeVisible()
+    expect(writes).toHaveLength(0)
+  }
+  await weight.fill('0')
   await expect(editor.locator('#upstream-credential-id')).toHaveValue('codex-team')
   await editor.locator('#upstream-api-key').fill('synthetic-rotated')
   await expect(editor.locator('#upstream-http-to-websockets')).not.toBeChecked()
@@ -428,7 +438,7 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ api_version: 8, revision: `"${'a'.repeat(64)}"` })
   expect(writes[0].items[0]).toMatchObject({
-    priority: 8, 'credential-id': 'codex-team', 'api-key': 'synthetic-rotated', websockets: false, 'http-to-websockets': true,
+    priority: 8, weight: 0, 'credential-id': 'codex-team', 'api-key': 'synthetic-rotated', websockets: false, 'http-to-websockets': true,
     'disable-image-generation': 'passthrough', 'disable-cooling': false, models: [], headers: {}, 'excluded-models': [],
     'connection-pool': { enabled: false, 'max-idle-conns-per-host': 2 },
     _cpa_v8: { group: 0, key: 0 },
@@ -436,6 +446,14 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
   await page.getByRole('switch', { name: '切换上游状态', exact: true }).click()
   await expect.poll(() => writes.length).toBe(2)
   expect(writes[1].revision).toBe(`"${'b'.repeat(64)}"`)
+  expect(writes[1].items[0].weight).toBe(0)
+  await page.getByRole('button', { name: '打开 配置 #1 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+  await expect(weight).toHaveValue('0')
+  await weight.clear()
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editor).toBeHidden()
+  expect(writes[2].items[0]).not.toHaveProperty('weight')
 })
 
 test('OpenAI-compatible key rotation keeps sibling IDs and per-key policy', async ({ page }) => {
@@ -450,10 +468,50 @@ test('OpenAI-compatible key rotation keeps sibling IDs and per-key policy', asyn
   await page.getByRole('button', { name: '打开 team 的操作菜单' }).click()
   await page.getByRole('menuitem', { name: '编辑' }).click()
   await page.getByPlaceholder('API 密钥 #1', { exact: true }).fill('new-key')
+  await expect(page.getByLabel('轮询权重 #1', { exact: true })).toHaveValue('2')
+  await expect(page.getByLabel('轮询权重 #2', { exact: true })).toHaveValue('')
   await page.getByLabel('上游凭证 ID #2', { exact: true }).fill('team-renamed')
   await page.locator('[data-slot="sheet-content"]').getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].items[0]['api-key-entries']).toEqual([{ 'api-key': 'new-key', 'credential-id': 'team-1', weight: 2 }, { 'api-key': 'sibling', 'credential-id': 'team-renamed' }])
+})
+
+test('OpenAI-compatible routing weights are per key and preserve sibling policies', async ({ page }) => {
+  await mockConfig(page)
+  const group = { name: 'relay', 'base-url': 'https://relay.invalid/v1', priority: 3, _cpa_v8: { group: 0, key: -1 },
+    'api-key-entries': [
+      { 'api-key': 'first', weight: 10, 'credential-id': 'one', 'proxy-url': 'direct' },
+      { 'api-key': 'second', weight: 5, 'credential-id': 'two', 'proxy-url': null },
+      { 'api-key': 'third', 'credential-id': 'three', 'request-retry': 0 },
+    ] }
+  const writes: { items: typeof group[] }[] = []
+  await page.route('**/api/upstreams', route => route.fulfill({ json: { sections: { 'openai-compatibility': [group] }, api_version: 8, revision: '"' + 'a'.repeat(64) + '"' } }))
+  await page.route('**/api/upstreams/openai-compatibility', route => {
+    writes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { status: 'updated' } })
+  })
+  await page.goto('/admin/upstreams')
+  await page.getByRole('tab', { name: /^OpenAI/ }).click()
+  await page.getByRole('button', { name: '打开 relay 的操作菜单' }).click()
+  await page.getByRole('menuitem', { name: '详情', exact: true }).click()
+  const editor = page.locator('[data-slot="sheet-content"]')
+  await expect(editor.getByText('#1: 10 · #2: 5 · #3: 1')).toBeVisible()
+  await editor.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(editor.locator('#upstream-weight')).toHaveCount(0)
+  await editor.getByLabel('轮询权重 #1', { exact: true }).clear()
+  await editor.getByLabel('轮询权重 #2', { exact: true }).fill('0')
+  await editor.getByRole('button', { name: '添加密钥' }).click()
+  await editor.getByPlaceholder('API 密钥 #4').fill('fourth')
+  await editor.getByLabel('轮询权重 #4', { exact: true }).fill('1000000')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editor).toBeHidden()
+  expect(writes[0].items[0]).not.toHaveProperty('weight')
+  expect(writes[0].items[0]['api-key-entries']).toEqual([
+    { 'api-key': 'first', 'credential-id': 'one', 'proxy-url': 'direct' },
+    { 'api-key': 'second', weight: 0, 'credential-id': 'two', 'proxy-url': null },
+    group['api-key-entries'][2],
+    { 'api-key': 'fourth', weight: 1000000 },
+  ])
 })
 
 for (const language of ['zh', 'en']) {

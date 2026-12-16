@@ -34,11 +34,13 @@ import {
 import {
   Field,
   FieldContent,
+  FieldDescription,
   FieldGroup,
   FieldLabel,
   FieldTitle,
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import UpstreamWeightField from '@/features/upstreams/components/UpstreamWeightField.vue'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import {
   Select,
@@ -97,6 +99,7 @@ import {
   listUpstreamSections,
   replaceUpstreamSection,
   upstreamSectionNames,
+  validUpstreamWeight,
   type DiscoveredUpstreamModel,
   type UpstreamItem,
   type UpstreamSection,
@@ -141,6 +144,7 @@ interface APIKeyFormRow {
   apiKey: string
   credentialId: string
   proxyUrl: string
+  weight: number | null
   raw?: UpstreamItem
 }
 
@@ -153,6 +157,7 @@ interface UpstreamForm {
   proxyUrl: string
   prefix: string
   priority: number | null
+  weight: number | null
   disabled: boolean
   websockets: boolean
   httpToWebsockets: boolean
@@ -310,6 +315,7 @@ function emptyForm(): UpstreamForm {
     proxyUrl: '',
     prefix: '',
     priority: null,
+    weight: null,
     disabled: false,
     websockets: false,
     httpToWebsockets: false,
@@ -318,7 +324,7 @@ function emptyForm(): UpstreamForm {
     headers: [],
     models: [],
     excludedModels: '',
-    apiKeyEntries: [{ apiKey: '', proxyUrl: '', credentialId: '' }],
+    apiKeyEntries: [],
     cloakMode: null,
     cloakStrict: false,
     cloakCacheUserId: false,
@@ -556,6 +562,7 @@ function formFromItem(item: UpstreamItem): UpstreamForm {
     proxyUrl: readString(item, 'proxy-url'),
     prefix: readString(item, 'prefix'),
     priority: readNumber(item, 'priority'),
+    weight: readNumber(item, 'weight'),
     disabled: upstreamDisabled(activeSection.value, item),
     websockets: item.websockets === true,
     httpToWebsockets: item['http-to-websockets'] === true,
@@ -573,6 +580,7 @@ function formFromItem(item: UpstreamItem): UpstreamForm {
       credentialId: readString(entry, 'credential-id'),
       apiKey: readString(entry, 'api-key'),
       proxyUrl: readString(entry, 'proxy-url'),
+      weight: readNumber(entry, 'weight'),
       raw: entry,
     })),
     cloakMode: readString(cloak, 'mode') || null,
@@ -609,7 +617,7 @@ function addModel() {
 }
 
 function addAPIKeyEntry() {
-  form.apiKeyEntries.push({ apiKey: '', proxyUrl: '', credentialId: '' })
+  form.apiKeyEntries.push({ apiKey: '', proxyUrl: '', credentialId: '', weight: null })
 }
 
 function resetModelDiscovery() {
@@ -789,7 +797,19 @@ function retainUneditedV8Fields(payload: UpstreamItem): UpstreamItem {
   return payload
 }
 
+function applyKeyWeight(item: UpstreamItem, weight: number | null) {
+  // Preserve an untouched null or omitted field; an explicit zero is not a default.
+  if (weight === readNumber(item, 'weight')) return
+  if (weight === null) delete item.weight
+  else item.weight = weight
+}
+
 function buildPayload(): UpstreamItem | null {
+  const keys = isOpenAISection.value ? form.apiKeyEntries : [form]
+  if (keys.some(key => !validUpstreamWeight(key.weight))) {
+    message.error(t('轮询权重必须是不超过 1000000 的整数', 'Routing weight must be an integer no greater than 1000000'))
+    return null
+  }
   const existing = selectedItem.value ? { ...selectedItem.value } : {}
   if (apiVersion.value === 8) {
     const text = form.connectionPool.trim()
@@ -826,6 +846,7 @@ function buildPayload(): UpstreamItem | null {
         const apiKey = row.apiKey.trim()
         if (!apiKey) return null
         const entry: UpstreamItem = { ...(row.raw ?? {}), 'api-key': apiKey }
+        applyKeyWeight(entry, row.weight)
         if (apiVersion.value === 8 && row.credentialId !== readString(row.raw ?? {}, 'credential-id')) {
           setOptionalString(entry, 'credential-id', row.credentialId)
         }
@@ -856,6 +877,7 @@ function buildPayload(): UpstreamItem | null {
     return null
   }
   existing['api-key'] = apiKey
+  applyKeyWeight(existing, form.weight)
   if (apiVersion.value === 8) setOptionalString(existing, 'credential-id', form.credentialId)
   setOptionalString(existing, 'proxy-url', form.proxyUrl)
   if (form.websockets) existing.websockets = true
@@ -1317,6 +1339,13 @@ void loadGroupMemberships()
                 <dd>{{ readNumber(selectedItem, 'priority') ?? '-' }}</dd>
               </div>
               <div class="detail-row">
+                <dt>{{ t('轮询权重', 'Routing weight') }}</dt>
+                <dd v-if="isOpenAISection">
+                  {{ readObjectArray(selectedItem, 'api-key-entries').map((entry, i) => `#${i + 1}: ${readNumber(entry, 'weight') ?? 1}`).join(' · ') || '—' }}
+                </dd>
+                <dd v-else>{{ readNumber(selectedItem, 'weight') ?? 1 }}</dd>
+              </div>
+              <div class="detail-row">
                 <dt>{{ t('模型 / 请求头 / 密钥', 'Models / Headers / Keys') }}</dt>
                 <dd>
                   {{ modelCount(selectedItem) }} / {{ headerCount(selectedItem) }} /
@@ -1387,7 +1416,7 @@ void loadGroupMemberships()
                   <FieldLabel for="upstream-proxy-url">{{ t('代理 URL', 'Proxy URL') }}</FieldLabel>
                   <ProxyInput id="upstream-proxy-url" v-model="form.proxyUrl" />
                 </Field>
-                <Field>
+                <Field :class="cn(!isOpenAISection && 'col-span-full')">
                   <FieldLabel for="upstream-prefix">{{ t('前缀', 'Prefix') }}</FieldLabel>
                   <Input id="upstream-prefix" v-model="form.prefix" />
                 </Field>
@@ -1401,6 +1430,7 @@ void loadGroupMemberships()
                     @update:model-value="setPriority"
                   />
                 </Field>
+                <UpstreamWeightField v-if="!isOpenAISection" id="upstream-weight" v-model="form.weight" />
               </FieldGroup>
 
               <FieldGroup class="switch-grid">
@@ -1466,37 +1496,44 @@ void loadGroupMemberships()
                 <div class="form-section__header">
                   <div>
                     <h3>{{ t('API 密钥条目', 'API key entries') }}</h3>
-                    <p>{{ t('一个提供商可以配置多个密钥和独立代理。', 'A provider can use multiple keys and per-key proxies.') }}</p>
+                    <p>{{ t('加权轮询时按密钥分配请求。权重留空默认为 1，非正数不参与加权轮询。', 'Weighted routing distributes requests per key. Blank defaults to 1; non-positive weights are excluded.') }}</p>
                   </div>
                   <Button type="button" size="sm" variant="outline" @click="addAPIKeyEntry">
                     <Plus data-icon="inline-start" />
                     {{ t('添加密钥', 'Add key') }}
                   </Button>
                 </div>
-                <div
+                <FieldGroup
                   v-for="(entry, index) in form.apiKeyEntries"
                   :key="index"
-                  class="repeat-row repeat-row--keys"
-                  :class="{ 'repeat-row--with-id': apiVersion === 8 }"
+                  class="form-grid"
                 >
-                  <Input
-                    v-model="entry.apiKey"
-                    type="password"
-                    :placeholder="t(`API 密钥 #${index + 1}`, `API key #${index + 1}`)"
-                  />
-                  <ProxyInput v-model="entry.proxyUrl" :placeholder="t('代理 URL（可选）', 'Proxy URL (optional)')" />
-                  <Input v-if="apiVersion === 8" v-model="entry.credentialId" :aria-label="t(`上游凭证 ID #${index + 1}`, `Upstream credential ID #${index + 1}`)" :placeholder="t('上游凭证 ID', 'Upstream credential ID')" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" />
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    :disabled="form.apiKeyEntries.length <= 1"
-                    :aria-label="t('删除密钥', 'Delete key')"
-                    @click="form.apiKeyEntries.splice(index, 1)"
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
+                  <Field :class="cn(apiVersion !== 8 && 'col-span-full')">
+                    <FieldLabel :for="`upstream-key-${index}`">{{ t(`API 密钥 #${index + 1}`, `API key #${index + 1}`) }}</FieldLabel>
+                    <InputGroup>
+                      <InputGroupInput :id="`upstream-key-${index}`" v-model="entry.apiKey" type="password" :placeholder="t(`API 密钥 #${index + 1}`, `API key #${index + 1}`)" />
+                      <InputGroupAddon align="inline-end">
+                        <InputGroupButton
+                          type="button"
+                          :disabled="form.apiKeyEntries.length <= 1"
+                          :aria-label="t('删除密钥', 'Delete key')"
+                          @click="form.apiKeyEntries.splice(index, 1)"
+                        >
+                          <Trash2 />
+                        </InputGroupButton>
+                      </InputGroupAddon>
+                    </InputGroup>
+                  </Field>
+                  <Field v-if="apiVersion === 8">
+                    <FieldLabel :for="`upstream-id-${index}`">{{ t(`上游凭证 ID #${index + 1}`, `Upstream credential ID #${index + 1}`) }}</FieldLabel>
+                    <Input :id="`upstream-id-${index}`" v-model="entry.credentialId" :placeholder="t('上游凭证 ID', 'Upstream credential ID')" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" />
+                  </Field>
+                  <Field>
+                    <FieldLabel :for="`upstream-proxy-${index}`">{{ t('代理 URL', 'Proxy URL') }}</FieldLabel>
+                    <ProxyInput :id="`upstream-proxy-${index}`" v-model="entry.proxyUrl" :placeholder="t('代理 URL（可选）', 'Proxy URL (optional)')" />
+                  </Field>
+                  <UpstreamWeightField :id="`upstream-weight-${index}`" v-model="entry.weight" :key-number="index + 1" />
+                </FieldGroup>
               </section>
 
               <section class="form-section">
@@ -2106,11 +2143,6 @@ void loadGroupMemberships()
   align-items: center;
 }
 
-.repeat-row--keys {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2rem;
-}
-
-.repeat-row--with-id,
 .repeat-row--models {
   grid-template-columns: repeat(3, minmax(0, 1fr)) 2rem;
 }
@@ -2150,8 +2182,6 @@ void loadGroupMemberships()
   .form-grid,
   .switch-grid,
   .repeat-row,
-  .repeat-row--keys,
-  .repeat-row--with-id,
   .repeat-row--models {
     grid-template-columns: 1fr;
   }

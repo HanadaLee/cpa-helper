@@ -87,10 +87,20 @@ func TestUpstreamManagementProxiesProviderConfiguration(t *testing.T) {
 		t.Fatalf("gemini prefix = %#v", got)
 	}
 
+	for _, weight := range []any{1.5, 1000001, "5", false} {
+		key := map[string]any{"api-key": "invalid-test", "weight": weight}
+		requestJSONExpectStatus(t, handler, http.MethodPut, "/api/upstreams/codex-api-key", []any{key}, adminCookies, http.StatusUnprocessableEntity)
+		requestJSONExpectStatus(t, handler, http.MethodPut, "/api/upstreams/openai-compatibility", []any{
+			map[string]any{"name": "team", "api-key-entries": []any{key}},
+		}, adminCookies, http.StatusUnprocessableEntity)
+	}
+	if receivedCodex != nil {
+		t.Fatal("invalid weights reached Core")
+	}
 	requestJSON(t, handler, http.MethodPut, "/api/upstreams/codex-api-key", []any{
-		map[string]any{"api-key": "new-codex-secret", "priority": 8},
+		map[string]any{"api-key": "new-codex-secret", "priority": 8, "weight": 0},
 	}, adminCookies, nil)
-	if len(receivedCodex) != 1 || receivedCodex[0]["api-key"] != "new-codex-secret" {
+	if len(receivedCodex) != 1 || receivedCodex[0]["api-key"] != "new-codex-secret" || receivedCodex[0]["weight"] != float64(0) {
 		t.Fatalf("proxied codex config = %#v", receivedCodex)
 	}
 }

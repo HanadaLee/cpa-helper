@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { parse } from 'yaml'
 import { cpaConfigFields, cpaConfigSections } from '../../src/features/settings/components/cpaConfigFields'
 import { cpaConfigPath } from '../../src/features/settings/components/cpaConfigPaths'
+import { setTime } from './helpers/date-time'
 
 const nativeYAML = `# retained comment
 config-version: 8
@@ -73,6 +74,72 @@ async function mockConfig(page: Page, version = 8, fail = false, initialContent?
   await page.getByRole('tab', { name: language === 'zh' ? 'CPA 配置' : 'CPA Configuration', exact: true }).click()
   await expect(page.locator('#cpa-config-port')).toHaveValue('18316')
   return writes
+}
+
+const upstreamUsageRevision = `"${'a'.repeat(64)}"`
+const upstreamConfigItems = [
+  {
+    'api-key': 'gemini-alpha-key', 'base-url': 'https://alpha.invalid/v1', prefix: 'alpha',
+    models: [{ name: 'gemini-2.5-pro' }], _cpa_v8: { group: 0, key: 0 },
+  },
+  {
+    'api-key': 'gemini-beta-key', 'base-url': 'https://beta.invalid/v1', prefix: 'beta',
+    models: [], _cpa_v8: { group: 0, key: 1 },
+  },
+]
+const baseUpstreamUsageRow = {
+  records: 1203,
+  failed_records: 7,
+  input_tokens: 1_000_000,
+  output_tokens: 250_000,
+  cached_tokens: 200_000,
+  reasoning_tokens: 50_000,
+  total_tokens: 1_250_000,
+  base_cost_usd: 12.3456,
+  unpriced_records: 2,
+  ambiguous: false,
+  trends: [
+    { bucket: '2026-12-16 08:00', records: 600, failed_records: 3, total_tokens: 600_000, base_cost_usd: 5.1234 },
+    { bucket: '2026-12-16 09:00', records: 603, failed_records: 4, total_tokens: 650_000, base_cost_usd: 7.2222 },
+  ],
+  models: [
+    { model: 'gemini-2.5-pro', records: 1000, total_tokens: 1_000_000, base_cost_usd: 10.5, unpriced_records: 1 },
+    { model: 'gemini-2.5-flash', records: 203, total_tokens: 250_000, base_cost_usd: 1.8456, unpriced_records: 1 },
+  ],
+}
+
+function upstreamUsageRow(overrides: Partial<typeof baseUpstreamUsageRow> = {}) {
+  return { ...baseUpstreamUsageRow, ...overrides }
+}
+
+const ambiguousUpstreamUsageRow = upstreamUsageRow({
+  records: 0,
+  failed_records: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  cached_tokens: 0,
+  reasoning_tokens: 0,
+  total_tokens: 0,
+  base_cost_usd: 0,
+  unpriced_records: 0,
+  ambiguous: true,
+  trends: [],
+  models: [],
+})
+
+function upstreamUsagePayload(
+  url: URL,
+  revision: string,
+  rows: ReturnType<typeof upstreamUsageRow>[],
+  partial = false,
+) {
+  return {
+    revision,
+    start: url.searchParams.get('start') ?? '',
+    end: url.searchParams.get('end') ?? '',
+    partial,
+    sections: { 'gemini-api-key': rows },
+  }
 }
 
 async function chooseConfigSection(page: Page, name: string) {
@@ -451,3 +518,292 @@ for (const language of ['zh', 'en']) {
     }
   })
 }
+
+test('upstream usage list shows requests, tokens, estimated cost, unpriced usage and ambiguity', async ({ page }) => {
+  await mockConfig(page)
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
+  } }))
+  const usageRequests: URL[] = []
+  await page.route('**/api/upstreams/usage**', route => {
+    const url = new URL(route.request().url())
+    usageRequests.push(url)
+    return route.fulfill({
+      json: upstreamUsagePayload(url, upstreamUsageRevision, [upstreamUsageRow(), ambiguousUpstreamUsageRow], true),
+    })
+  })
+
+  await page.goto('/admin/upstreams')
+  await expect.poll(() => usageRequests.length).toBe(1)
+  expect(usageRequests[0]!.searchParams.get('start')).toContain('T00:00:00')
+  expect(usageRequests[0]!.searchParams.get('end')).toContain('T00:00:00')
+  await expect(page.getByRole('columnheader', { name: '请求', exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: 'Token', exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '估算费用', exact: true })).toBeVisible()
+  await expect(page.getByText('部分时间范围超出明细保留期', { exact: true })).toBeVisible()
+
+  const rows = page.locator('.upstream-workbench tbody tr')
+  const alphaRow = rows.filter({ hasText: 'alpha' })
+  await expect(alphaRow).toContainText('1,203')
+  await expect(alphaRow).toContainText('失败 7')
+  await expect(alphaRow).toContainText('1.3M')
+  await expect(alphaRow.getByText('$12.3456', { exact: true })).toBeVisible()
+  await expect(alphaRow).toContainText('未定价 2')
+
+  const betaRow = rows.filter({ hasText: 'beta' })
+  const betaCells = betaRow.getByRole('cell')
+  await expect(betaCells.nth(4)).toContainText('归属不唯一')
+  await expect(betaCells.nth(4).locator('span').first()).toHaveText('—')
+  await expect(betaCells.nth(5)).toHaveText('—')
+  await expect(betaCells.nth(6)).toHaveText('—')
+})
+
+test('upstream usage detail shows token breakdown, trend, model costs and ambiguity', async ({ page }) => {
+  await mockConfig(page)
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
+  } }))
+  await page.route('**/api/upstreams/usage**', route => route.fulfill({
+    json: upstreamUsagePayload(new URL(route.request().url()), upstreamUsageRevision, [upstreamUsageRow(), ambiguousUpstreamUsageRow]),
+  }))
+
+  await page.goto('/admin/upstreams')
+  const rows = page.locator('.upstream-workbench tbody tr')
+  const alphaRow = rows.filter({ hasText: 'alpha' })
+  await expect(alphaRow).toContainText('$12.3456')
+  await alphaRow.getByRole('button', { name: '打开 alpha 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '详情', exact: true }).click()
+
+  const drawer = page.locator('[data-slot="sheet-content"]')
+  const detail = drawer.locator('[data-upstream-usage-detail]')
+  await expect(detail).toBeVisible()
+  await expect(detail.getByText('用量核算', { exact: true })).toBeVisible()
+  await expect(detail).toContainText('1,203')
+  await expect(detail).toContainText('失败 7')
+  await expect(detail).toContainText('总 Token')
+  await expect(detail).toContainText('1,250,000')
+  for (const [label, value] of [['输入', '1M'], ['输出', '250K'], ['缓存', '200K'], ['推理', '50K']] as const) {
+    const item = detail.locator('.usage-token-item').filter({ hasText: label })
+    await expect(item.locator('strong')).toHaveText(value)
+  }
+  await expect(detail.getByText('用量趋势', { exact: true })).toBeVisible()
+  await expect(detail.locator('.usage-trend-chart')).toBeVisible()
+
+  await expect(detail.getByText('模型费用', { exact: true })).toBeVisible()
+  const proRow = detail.getByRole('row').filter({ hasText: 'gemini-2.5-pro' })
+  await expect(proRow).toContainText('1,000')
+  await expect(proRow).toContainText('1M')
+  await expect(proRow.getByText('$10.5000', { exact: true })).toBeVisible()
+  await expect(proRow).toContainText('未定价 1')
+
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  const betaRow = rows.filter({ hasText: 'beta' })
+  await betaRow.getByRole('button', { name: '打开 beta 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '详情', exact: true }).click()
+  await expect(drawer.locator('[data-upstream-usage-detail]')).toContainText('归属不唯一')
+  await expect(drawer.getByText('无法唯一归属用量', { exact: true })).toBeVisible()
+})
+
+test('upstream usage range controls reload the selected Beijing window and support custom time', async ({ page }) => {
+  await mockConfig(page)
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
+  } }))
+  await page.route('**/api/upstreams/usage**', route => {
+    const url = new URL(route.request().url())
+    const start = new Date(url.searchParams.get('start')!).getTime()
+    const end = new Date(url.searchParams.get('end')!).getTime()
+    const days = Math.round((end - start) / 86_400_000)
+    return route.fulfill({
+      json: upstreamUsagePayload(url, upstreamUsageRevision, [
+        upstreamUsageRow({ base_cost_usd: days }),
+        ambiguousUpstreamUsageRow,
+      ]),
+    })
+  })
+
+  await page.goto('/admin/upstreams')
+  const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
+  await expect(alphaRow.getByText('$1.0000', { exact: true })).toBeVisible()
+
+  for (const [name, days] of [['昨日', 1], ['近 24 小时', 1], ['近 3 日', 3], ['近 7 日', 7], ['近 30 日', 30], ['今日', 1]] as const) {
+    const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+    await page.getByRole('tab', { name, exact: true }).click()
+    const params = new URL((await request).url()).searchParams
+    const start = params.get('start')!
+    const end = params.get('end')!
+    if (name === '昨日' || name === '今日') {
+      expect(start).toContain('T00:00:00')
+      expect(end).toContain('T00:00:00')
+    } else {
+      expect(new Date(end).getTime() - new Date(start).getTime()).toBe(days * 86_400_000)
+    }
+    await expect(alphaRow.getByText(`$${days.toFixed(4)}`, { exact: true })).toBeVisible()
+  }
+
+  await page.locator('[data-slot="date-time-range-trigger"]').click()
+  await setTime(page.getByRole('group', { name: '开始时间', exact: true }), '00:15')
+  const customRequest = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+  await page.getByRole('button', { name: '应用', exact: true }).click()
+  const customParams = new URL((await customRequest).url()).searchParams
+  expect(customParams.get('start')).toContain('T00:15:00')
+  await expect(page.locator('[data-slot="date-time-range-trigger"]')).toContainText('00:15')
+})
+
+test('upstream usage revision mismatch hides mismatched indexes and recovers on refresh', async ({ page }) => {
+  await mockConfig(page)
+  let servedRevision = `"${'b'.repeat(64)}"`
+  const usageRequests: URL[] = []
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
+  } }))
+  await page.route('**/api/upstreams/usage**', route => {
+    const url = new URL(route.request().url())
+    usageRequests.push(url)
+    return route.fulfill({
+      json: upstreamUsagePayload(url, servedRevision, [upstreamUsageRow({ base_cost_usd: 99 }), ambiguousUpstreamUsageRow]),
+    })
+  })
+
+  await page.goto('/admin/upstreams')
+  await expect(page.getByText('上游配置已更新，请刷新用量', { exact: true })).toBeVisible()
+  const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
+  await expect(alphaRow).not.toContainText('$99.0000')
+  await expect(alphaRow.getByRole('cell').nth(6)).toHaveText('—')
+
+  servedRevision = upstreamUsageRevision
+  const reloaded = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await reloaded
+  await expect(page.getByText('上游配置已更新，请刷新用量', { exact: true })).toHaveCount(0)
+  await expect(alphaRow.getByText('$99.0000', { exact: true })).toBeVisible()
+  expect(usageRequests).toHaveLength(2)
+})
+
+test('upstream usage failures clear stale figures without blocking configuration editing', async ({ page }) => {
+  await mockConfig(page)
+  let failUsage = false
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
+  } }))
+  await page.route('**/api/upstreams/usage**', route => {
+    if (failUsage) return route.fulfill({ status: 503, json: { detail: { message: 'usage backend unavailable' } } })
+    return route.fulfill({
+      json: upstreamUsagePayload(new URL(route.request().url()), upstreamUsageRevision, [upstreamUsageRow(), ambiguousUpstreamUsageRow]),
+    })
+  })
+
+  await page.goto('/admin/upstreams')
+  const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
+  await expect(alphaRow.getByText('$12.3456', { exact: true })).toBeVisible()
+  failUsage = true
+  const failed = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await failed
+  await expect(page.getByRole('alert').filter({ hasText: '上游用量暂不可用' })).toBeVisible()
+  await expect(alphaRow).not.toContainText('$12.3456')
+  await expect(alphaRow.getByRole('cell').nth(6)).toHaveText('—')
+
+  await alphaRow.getByRole('button', { name: '打开 alpha 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+  const drawer = page.locator('[data-slot="sheet-content"]')
+  await expect(drawer).toBeVisible()
+  await expect(drawer.locator('#upstream-prefix')).toHaveValue('alpha')
+})
+
+test('upstream config mutation reloads usage against the new revision', async ({ page }) => {
+  await mockConfig(page)
+  let revision = upstreamUsageRevision
+  let items = upstreamConfigItems.map(item => ({ ...item }))
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': items }, api_version: 8, revision,
+  } }))
+  await page.route('**/api/upstreams/gemini-api-key', route => {
+    items = route.request().postDataJSON().items
+    revision = `"${'b'.repeat(64)}"`
+    return route.fulfill({ json: { status: 'updated' } })
+  })
+  await page.route('**/api/upstreams/usage**', route => {
+    const url = new URL(route.request().url())
+    const cost = revision === upstreamUsageRevision ? 1 : 2
+    return route.fulfill({
+      json: upstreamUsagePayload(url, revision, [upstreamUsageRow({ base_cost_usd: cost }), ambiguousUpstreamUsageRow]),
+    })
+  })
+
+  await page.goto('/admin/upstreams')
+  const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
+  await expect(alphaRow.getByText('$1.0000', { exact: true })).toBeVisible()
+  const reloaded = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+  await page.getByRole('switch', { name: '切换上游状态', exact: true }).first().click()
+  await reloaded
+  await expect(alphaRow.getByText('$2.0000', { exact: true })).toBeVisible()
+  await expect(alphaRow).not.toContainText('$1.0000')
+})
+
+test('upstream usage quick-range refresh recalculates its current end time', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-16T10:00:00+08:00') })
+  await mockConfig(page)
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': upstreamConfigItems }, api_version: 8, revision: upstreamUsageRevision,
+  } }))
+  await page.route('**/api/upstreams/usage**', route => route.fulfill({
+    json: upstreamUsagePayload(new URL(route.request().url()), upstreamUsageRevision, [upstreamUsageRow(), ambiguousUpstreamUsageRow]),
+  }))
+
+  await page.goto('/admin/upstreams')
+  const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
+  await expect(alphaRow.getByText('$12.3456', { exact: true })).toBeVisible()
+  const selected = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+  await page.getByRole('tab', { name: '近 24 小时', exact: true }).click()
+  const selectedParams = new URL((await selected).url()).searchParams
+  const selectedStart = Date.parse(selectedParams.get('start')!)
+  const selectedEnd = Date.parse(selectedParams.get('end')!)
+  expect(selectedEnd - selectedStart).toBe(86_400_000)
+
+  await page.clock.fastForward(30 * 60_000)
+  const refreshed = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  const refreshedParams = new URL((await refreshed).url()).searchParams
+  const refreshedStart = Date.parse(refreshedParams.get('start')!)
+  const refreshedEnd = Date.parse(refreshedParams.get('end')!)
+  expect(refreshedEnd - selectedEnd).toBeGreaterThanOrEqual(30 * 60_000)
+  expect(refreshedEnd - selectedEnd).toBeLessThan(30 * 60_000 + 10_000)
+  expect(refreshedEnd - refreshedStart).toBe(86_400_000)
+})
+
+test('legacy upstream config mutation reloads usage with the new revision', async ({ page }) => {
+  await mockConfig(page)
+  let revision = 'legacy-revision-a'
+  let items = upstreamConfigItems.map(item => ({ ...item }))
+  const writes: unknown[] = []
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'gemini-api-key': items }, revision,
+  } }))
+  await page.route('**/api/upstreams/gemini-api-key', route => {
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    items = body
+    revision = 'legacy-revision-b'
+    return route.fulfill({ json: { status: 'updated' } })
+  })
+  await page.route('**/api/upstreams/usage**', route => {
+    const url = new URL(route.request().url())
+    const cost = revision === 'legacy-revision-a' ? 1 : 2
+    return route.fulfill({
+      json: upstreamUsagePayload(url, revision, [upstreamUsageRow({ base_cost_usd: cost }), ambiguousUpstreamUsageRow]),
+    })
+  })
+
+  await page.goto('/admin/upstreams')
+  const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
+  await expect(alphaRow.getByText('$1.0000', { exact: true })).toBeVisible()
+  const reloaded = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
+  await page.getByRole('switch', { name: '切换上游状态', exact: true }).first().click()
+  await reloaded
+  expect(writes).toHaveLength(1)
+  expect(Array.isArray(writes[0])).toBe(true)
+  await expect(alphaRow.getByText('$2.0000', { exact: true })).toBeVisible()
+  await expect(page.getByText('上游配置已更新，请刷新用量', { exact: true })).toHaveCount(0)
+})

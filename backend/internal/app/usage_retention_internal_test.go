@@ -99,11 +99,18 @@ func TestStoredUsageCostRollupCleanupAndPermanentDedup(t *testing.T) {
 		t.Fatalf("rollup summary = records %d, tokens %d, cost %.8f", aggregate.summary.records, aggregate.summary.tokens, aggregate.summary.cost)
 	}
 
+	if n, err := app.rollupUpstreamUsageBatch(context.Background(), 10); err != nil || n != 1 {
+		t.Fatalf("upstream rollup = %d, err %v", n, err)
+	}
 	deleted, err := app.cleanupUsageBatch(context.Background(), minimumUsageRetentionDays, usageCleanupBatchSize)
 	if err != nil || deleted != 1 {
 		t.Fatalf("cleanup batch = deleted %d, err %v", deleted, err)
 	}
 	var detailCount, dedupCount int
+	var upstreamHours int
+	if err := app.db.QueryRow(`SELECT COUNT(*) FROM upstream_usage_hourly`).Scan(&upstreamHours); err != nil || upstreamHours != 0 {
+		t.Fatalf("expired upstream hours = %d, err %v", upstreamHours, err)
+	}
 	var dedupUsageRecordID, chargeUsageRecordID any
 	if err := app.db.QueryRow(`SELECT COUNT(*) FROM usage_records WHERE id = ?`, record.ID).Scan(&detailCount); err != nil {
 		t.Fatalf("count detail: %v", err)

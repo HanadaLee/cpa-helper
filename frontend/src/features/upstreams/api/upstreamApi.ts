@@ -28,6 +28,45 @@ export interface DiscoverUpstreamModelsRequest {
   headers?: Record<string, string>
 }
 
+export interface UpstreamUsageTrendPoint {
+  bucket: string
+  records: number
+  failed_records: number
+  total_tokens: number
+  base_cost_usd: number
+}
+
+export interface UpstreamUsageModel {
+  model: string
+  records: number
+  total_tokens: number
+  base_cost_usd: number
+  unpriced_records: number
+}
+
+export interface UpstreamUsageRow {
+  records: number
+  failed_records: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  reasoning_tokens: number
+  total_tokens: number
+  base_cost_usd: number
+  unpriced_records: number
+  ambiguous: boolean
+  trends: UpstreamUsageTrendPoint[]
+  models: UpstreamUsageModel[]
+}
+
+export interface UpstreamUsageResponse {
+  revision: string
+  start: string
+  end: string
+  partial: boolean
+  sections: Partial<Record<UpstreamSection, UpstreamUsageRow[]>>
+}
+
 interface UpstreamSectionsResponse {
   sections: Partial<Record<UpstreamSection, UpstreamItem[]>>
   api_version?: number
@@ -49,4 +88,8 @@ export function replaceUpstreamSection(section: UpstreamSection, items: Upstream
 export async function discoverUpstreamModels(payload: DiscoverUpstreamModelsRequest): Promise<DiscoveredUpstreamModel[]> {
   const response = await apiClient.post<{ models: DiscoveredUpstreamModel[] }>('/upstreams/models', payload)
   return Array.isArray(response.models) ? response.models : []
+}
+
+export function getUpstreamUsage(start: string, end: string): Promise<UpstreamUsageResponse> {
+  return apiClient.get<UpstreamUsageResponse>('/upstreams/usage', { start, end })
 }

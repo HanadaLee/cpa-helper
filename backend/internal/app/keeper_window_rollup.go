@@ -121,17 +121,18 @@ func (a *App) saveKeeperWindowRollup(ctx context.Context, expected string, state
 	return n == 1, err
 }
 
-func (a *App) startKeeperWindowRollup(parent context.Context) {
+// Both rollups start immediately and use the same cadence, but neither one's
+// backfill or remote dependencies can delay the other worker's next tick.
+func (a *App) startResourceRollups(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
-	a.keeperWindowRollupCancel = cancel
-	a.keeperWindowRollupDone = make(chan struct{})
-	go func() {
-		defer close(a.keeperWindowRollupDone)
+	a.resourceRollupCancel = cancel
+	run := func(name string, rollup func(context.Context) error) {
+		defer a.resourceRollups.Done()
 		ticker := time.NewTicker(keeperWindowRollupInterval)
 		defer ticker.Stop()
 		for {
-			if err := a.runKeeperWindowRollup(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("credential usage rollup: %v", err)
+			if err := rollup(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("%s usage rollup: %v", name, err)
 			}
 			select {
 			case <-ctx.Done():
@@ -139,7 +140,10 @@ func (a *App) startKeeperWindowRollup(parent context.Context) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	}
+	a.resourceRollups.Add(2)
+	go run("credential", a.runKeeperWindowRollup)
+	go run("upstream", a.runUpstreamUsageRollup)
 }
 
 func (a *App) runKeeperWindowRollup(ctx context.Context) error {

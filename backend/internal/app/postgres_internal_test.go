@@ -186,6 +186,9 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if n, err := a.rollupUpstreamUsageBatch(ctx, 100); err != nil || n != 100 {
+		t.Fatalf("partial upstream backfill before transfer: %d %v", n, err)
+	}
 	// A deleted high ID must not be reused after import; watermark/dedup depend on this.
 	if _, err := a.db.Exec("UPDATE sqlite_sequence SET seq=9000000001 WHERE name='usage_records'"); err != nil {
 		t.Fatal(err)
@@ -222,6 +225,13 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer migrated.Close()
+	if n, err := migrated.rollupUpstreamUsageBatch(ctx, 1000); err != nil || n != 105 {
+		t.Fatalf("resume upstream rollup after transfer: %d %v", n, err)
+	}
+	var upstreamCount int
+	if err := migrated.db.QueryRow(`SELECT SUM(record_count) FROM upstream_usage_hourly`).Scan(&upstreamCount); err != nil || upstreamCount != 205 {
+		t.Fatalf("transferred upstream count = %d %v", upstreamCount, err)
+	}
 	if got := migrated.currentExchangeRate(); got != quote {
 		t.Fatalf("exchange rate after transfer: %+v, want %+v", got, quote)
 	}

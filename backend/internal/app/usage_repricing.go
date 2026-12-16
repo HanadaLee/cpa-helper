@@ -21,6 +21,7 @@ const repricingBatchSize = 500
 type repricingLine struct {
 	record          UsageRecord
 	key             usageRollupKey
+	authIndex       string
 	priceID, userID int
 	chargeID        int64
 	deduct          bool
@@ -168,9 +169,24 @@ func (a *App) repriceUsage(ctx context.Context, admin *AuthUser, filters UsageFi
 	if err := tx.QueryRowContext(ctx, `SELECT last_rolled_usage_id FROM usage_rollup_state WHERE id = 1`+tx.ForUpdate()).Scan(&watermark); err != nil {
 		return empty, err
 	}
+	upstreamWatermark, err := lockUpstreamUsageState(ctx, tx)
+	if err != nil {
+		return empty, err
+	}
 	for _, line := range chosen {
 		if err := settleUsageLine(ctx, tx, line, watermark, admin, now); err != nil {
 			return empty, err
+		}
+		r, k := line.record, line.key
+		if int64(r.ID) <= upstreamWatermark && !isOAuthUpstreamAuth(k.auth) {
+			// The upstream pays the original cost even when the user multiplier is zero.
+			if err := requireRepricingUpdate(tx.ExecContext(ctx, `UPDATE upstream_usage_hourly
+				SET base_cost_usd = ROUND(base_cost_usd + ?, 8), unpriced_records = unpriced_records - 1
+				WHERE bucket_start = ? AND provider = ? AND auth = ? AND auth_index = ?
+				AND source_key = ? AND model = ? AND unpriced_records > 0`,
+				r.BaseCostUSD, k.bucketStart, k.provider, k.auth, line.authIndex, k.sourceKey, k.model)); err != nil {
+				return empty, err
+			}
 		}
 	}
 	if err := invalidateRepricedWindows(ctx, tx, chosen); err != nil {
@@ -195,7 +211,7 @@ func planRepricing(ctx context.Context, tx *database.Tx, filters UsageFilters, p
 	preview := repricingPreview{Items: []repricingGroup{}}
 	where, args := usageWhere(filters)
 	rows, err := tx.QueryContext(ctx, `SELECT u.id, u.dedupe_key, u.timestamp, u.usage_username, u.api_key_description,
-		u.provider, u.model, u.source_key, u.source, u.auth, u.endpoint, u.request_service_tier,
+		u.provider, u.model, u.source_key, u.source, u.auth, u.auth_index, u.endpoint, u.request_service_tier,
 		u.input_tokens, u.output_tokens, u.cached_tokens, u.cache_read_tokens, u.cache_creation_tokens,
 		u.reasoning_tokens, u.total_tokens, u.cpa_metadata_json,
 		CASE WHEN u.cpa_metadata_json IN ('', '{}') THEN u.raw_json ELSE '' END,
@@ -221,9 +237,9 @@ func planRepricing(ctx context.Context, tx *database.Tx, filters UsageFilters, p
 		var line repricingLine
 		r := &line.record
 		var timestamp string
-		var username, description, provider, model, sourceKey, source, auth, endpoint, tier sql.NullString
+		var username, description, provider, model, sourceKey, source, auth, authIndex, endpoint, tier sql.NullString
 		if err := rows.Scan(&r.ID, &r.DedupeKey, &timestamp, &username, &description, &provider, &model,
-			&sourceKey, &source, &auth, &endpoint, &tier, &r.InputTokens, &r.OutputTokens, &r.CachedTokens,
+			&sourceKey, &source, &auth, &authIndex, &endpoint, &tier, &r.InputTokens, &r.OutputTokens, &r.CachedTokens,
 			&r.CacheReadTokens, &r.CacheCreationTokens, &r.ReasoningTokens, &r.TotalTokens, &r.CPAMetadataJSON,
 			&r.RawJSON, &line.chargeID, &line.userID, &line.deduct); err != nil {
 			return preview, nil, err
@@ -249,6 +265,7 @@ func planRepricing(ctx context.Context, tx *database.Tx, filters UsageFilters, p
 		}
 		r.CostStored, r.BaseCostStored, r.RawJSON, r.CPAMetadataJSON = true, true, "", ""
 		line.priceID = price.ID
+		line.authIndex = normalizedRollupDimension(authIndex)
 		line.key = rollupKeyForUsage(*r, username, description, provider, model, sourceKey, source, auth, endpoint)
 		key := [2]string{line.key.usageUsername, line.key.model}
 		index, found := groups[key]

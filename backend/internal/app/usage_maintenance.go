@@ -343,7 +343,11 @@ func (a *App) cleanupUsageBatch(ctx context.Context, retentionDays, limit int) (
 	if err := tx.QueryRowContext(ctx, `SELECT last_rolled_usage_id FROM usage_rollup_state WHERE id = 1`+tx.ForUpdate()).Scan(&watermark); err != nil {
 		return 0, err
 	}
-	cutoff := dbTime(time.Now().In(appTimeLocation).AddDate(0, 0, -retentionDays))
+	if _, err := lockUpstreamUsageState(ctx, tx); err != nil {
+		return 0, err
+	}
+	cutoffTime := time.Now().In(appTimeLocation).AddDate(0, 0, -retentionDays)
+	cutoff := dbTime(cutoffTime)
 	result, err := tx.ExecContext(ctx, `
 		DELETE FROM usage_records
 		WHERE id IN (
@@ -359,6 +363,15 @@ func (a *App) cleanupUsageBatch(ctx context.Context, retentionDays, limit int) (
 	count, err := result.RowsAffected()
 	if err != nil {
 		return 0, err
+	}
+	if count < int64(limit) {
+		// Retain the boundary hour and any late records still awaiting the main
+		// rollup. Repricing must always find a bucket for a retained rolled row.
+		floor := dbTime(cutoffTime.Truncate(time.Hour))
+		if _, err := tx.ExecContext(ctx, `DELETE FROM upstream_usage_hourly WHERE bucket_start < ?
+			AND NOT EXISTS (SELECT 1 FROM usage_records WHERE timestamp < ?)`, floor, floor); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

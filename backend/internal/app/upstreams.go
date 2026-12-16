@@ -55,6 +55,9 @@ func (a *App) handleUpstreams(w http.ResponseWriter, r *http.Request) error {
 		return forbiddenError("需要管理员权限")
 	}
 
+	if r.URL.Path == "/api/upstreams/usage" {
+		return a.handleUpstreamUsage(w, r)
+	}
 	if r.URL.Path == "/api/upstreams" || r.URL.Path == "/api/upstreams/" {
 		if err := requireMethod(r, http.MethodGet); err != nil {
 			return err
@@ -411,60 +414,16 @@ func (a *App) listUpstreamSections(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	native, err := a.loadUpstreamsV8(r, cfg)
+	snapshot, err := a.loadUpstreamSectionsSnapshot(r, cfg, true)
 	if err != nil {
 		return err
 	}
-	if native != nil {
-		sections := make(map[string]any, len(upstreamSectionNames))
-		for _, name := range upstreamSectionNames {
-			items, err := upstreamV8Items(native.Groups[upstreamV8Family(name)], name)
-			if err != nil {
-				return err
-			}
-			sections[name] = items
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{"sections": sections, "api_version": 8, "revision": native.Revision})
-		return nil
+	response := map[string]any{"sections": snapshot.Sections, "revision": snapshot.Revision}
+	if snapshot.APIVersion == 8 {
+		response["api_version"] = 8
 	}
-	_, payload, err := a.keeperRequest(
-		r.Context(),
-		cfg,
-		http.MethodGet,
-		"/v0/management/config",
-		nil,
-		nil,
-		time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second,
-	)
-	if err != nil {
-		return err
-	}
-	var config map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &config); err != nil {
-		return validationError("CLIProxyAPI 配置响应不是有效 JSON")
-	}
-
-	sections := make(map[string]any, len(upstreamSectionNames))
-	for _, name := range upstreamSectionNames {
-		sections[name] = []any{}
-		raw, ok := config[name]
-		if !ok || len(raw) == 0 || string(raw) == "null" {
-			continue
-		}
-		var items []any
-		if err := json.Unmarshal(raw, &items); err != nil {
-			return validationError("CLIProxyAPI 上游配置格式无效：" + name)
-		}
-		sections[name] = items
-	}
-
-	var sources []any
-	for _, items := range sections {
-		sources = append(sources, items)
-	}
-	a.rememberProxies(r.Context(), sources...)
-	writeJSON(w, http.StatusOK, map[string]any{"sections": sections})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, response)
 	return nil
 }
 

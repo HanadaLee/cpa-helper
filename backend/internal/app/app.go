@@ -72,8 +72,8 @@ type App struct {
 	exchangeRate              atomic.Pointer[exchangeRate]
 	exchangeRateCancel        context.CancelFunc
 	exchangeRateDone          chan struct{}
-	keeperWindowRollupCancel  context.CancelFunc
-	keeperWindowRollupDone    chan struct{}
+	resourceRollupCancel      context.CancelFunc
+	resourceRollups           sync.WaitGroup
 	keeperResetCache          keeperResetCreditCache
 	keeperRedeemMu            sync.Mutex
 	creditWatchCancel         context.CancelFunc
@@ -195,7 +195,7 @@ func (a *App) startBackground(ctx context.Context) {
 	a.keeper.LoadPersistedState(ctx)
 	a.keeper.StartAutoIfConfigured()
 	a.startKeeperCreditWatch(ctx)
-	a.startKeeperWindowRollup(ctx)
+	a.startResourceRollups(ctx)
 	a.usageMaintenance.Start()
 	a.startQuotaMaintenance(ctx)
 }
@@ -205,9 +205,9 @@ func (a *App) Close() {
 		a.exchangeRateCancel()
 		<-a.exchangeRateDone
 	}
-	if a.keeperWindowRollupCancel != nil {
-		a.keeperWindowRollupCancel()
-		<-a.keeperWindowRollupDone
+	if a.resourceRollupCancel != nil {
+		a.resourceRollupCancel()
+		a.resourceRollups.Wait()
 	}
 	if a.creditWatchCancel != nil {
 		a.creditWatchCancel()

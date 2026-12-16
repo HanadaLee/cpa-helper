@@ -103,6 +103,10 @@ func upstreamV8Items(groups []map[string]any, section string) ([]any, error) {
 }
 
 func (a *App) loadUpstreamsV8(r *http.Request, cfg AppConfig) (*upstreamV8Snapshot, error) {
+	return a.loadUpstreamsV8Snapshot(r, cfg, true)
+}
+
+func (a *App) loadUpstreamsV8Snapshot(r *http.Request, cfg AppConfig, captureProxies bool) (*upstreamV8Snapshot, error) {
 	response, payload, err := a.keeperRequest(r.Context(), cfg, http.MethodGet,
 		"/v8/management/config/api-keys", nil, nil, time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second)
 	revision := ""
@@ -125,11 +129,13 @@ func (a *App) loadUpstreamsV8(r *http.Request, cfg AppConfig) (*upstreamV8Snapsh
 	if err := json.Unmarshal(payload, &snapshot.Groups); err != nil {
 		return nil, validationError("CPA V8 上游配置响应格式无效")
 	}
-	var sources []any
-	for _, groups := range snapshot.Groups {
-		sources = append(sources, groups)
+	if captureProxies {
+		var sources []any
+		for _, groups := range snapshot.Groups {
+			sources = append(sources, groups)
+		}
+		a.rememberProxies(r.Context(), sources...)
 	}
-	a.rememberProxies(r.Context(), sources...)
 	return snapshot, nil
 }
 

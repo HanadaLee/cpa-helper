@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ProxyInput from '@/features/proxies/ProxyInput.vue'
 import type { Component } from 'vue'
-import { computed, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -93,16 +93,21 @@ import {
 
 import {
   discoverUpstreamModels,
+  getUpstreamUsage,
   listUpstreamSections,
   replaceUpstreamSection,
   upstreamSectionNames,
   type DiscoveredUpstreamModel,
   type UpstreamItem,
   type UpstreamSection,
+  type UpstreamUsageResponse,
+  type UpstreamUsageRow,
 } from '@/features/upstreams/api/upstreamApi'
 import { listResourceGroups } from '@/features/groups/api/groupsApi'
 import { useI18n } from '@/shared/i18n'
-import { formatDateTime } from '@/shared/utils/format'
+import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
+import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
+import { beijingDayRange, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam } from '@/shared/utils/format'
 
 interface SectionDefinition {
   name: UpstreamSection
@@ -113,9 +118,12 @@ interface SectionDefinition {
 
 interface UpstreamTableRow {
   key: string
+  section: UpstreamSection
   index: number
   item: UpstreamItem
 }
+
+type QuickRange = 'today' | 'yesterday' | 'last24h' | 'last3d' | 'last7d' | 'last30d'
 
 interface HeaderFormRow {
   key: string
@@ -164,6 +172,7 @@ interface UpstreamForm {
 type DrawerMode = 'detail' | 'edit' | 'create'
 
 const message = toast
+const UpstreamUsageDetail = defineAsyncComponent(() => import('@/features/upstreams/components/UpstreamUsageDetail.vue'))
 const dialog = useConfirmDialog()
 const { errorText, t } = useI18n()
 const isLoading = ref(false)
@@ -173,6 +182,11 @@ const loadError = ref('')
 const updatedAt = ref<Date | null>(null)
 const apiVersion = ref(0)
 const configRevision = ref('')
+const usageResponse = ref<UpstreamUsageResponse | null>(null)
+const usageLoading = ref(false)
+const usageError = ref('')
+const dateRange = ref<[number, number]>(beijingDayRange())
+const activeQuickRange = ref<QuickRange | null>('today')
 const activeSection = ref<UpstreamSection>('gemini-api-key')
 const searchText = ref('')
 const drawerOpen = ref(false)
@@ -197,6 +211,7 @@ const sections = reactive<Record<UpstreamSection, UpstreamItem[]>>({
 })
 const groupNamesByCredential = ref<Record<string, string[]>>({})
 const form = reactive<UpstreamForm>(emptyForm())
+let usageSequence = 0
 
 const sectionDefinitions = computed<SectionDefinition[]>(() => [
   { name: 'gemini-api-key', label: 'Gemini', description: t('Gemini API 密钥', 'Gemini API keys'), icon: Sparkles },
@@ -252,9 +267,24 @@ const configuredFamilies = computed(() => upstreamSectionNames.filter((name) => 
 const normalizedSearch = computed(() => searchText.value.trim().toLowerCase())
 const filteredRows = computed<UpstreamTableRow[]>(() =>
   currentItems.value
-    .map((item, index) => ({ key: `${activeSection.value}:${index}`, index, item }))
+    .map((item, index) => ({ key: `${activeSection.value}:${index}`, section: activeSection.value, index, item }))
     .filter((row) => upstreamSearchText(row.item).includes(normalizedSearch.value)),
 )
+const quickRanges = computed<Array<{ key: QuickRange, label: string }>>(() => [
+  { key: 'today', label: t('今日', 'Today') },
+  { key: 'yesterday', label: t('昨日', 'Yesterday') },
+  { key: 'last24h', label: t('近 24 小时', 'Last 24 hours') },
+  { key: 'last3d', label: t('近 3 日', 'Last 3 days') },
+  { key: 'last7d', label: t('近 7 日', 'Last 7 days') },
+  { key: 'last30d', label: t('近 30 日', 'Last 30 days') },
+])
+const usageRevisionMatches = computed(() => (
+  usageResponse.value !== null && usageResponse.value.revision === configRevision.value
+))
+const selectedUsage = computed<UpstreamUsageRow | null>(() => {
+  if (!usageRevisionMatches.value || editingIndex.value < 0) return null
+  return usageResponse.value?.sections[activeSection.value]?.[editingIndex.value] ?? null
+})
 
 const drawerTitle = computed(() => {
   const provider = activeDefinition.value?.label ?? ''
@@ -266,7 +296,7 @@ const drawerTitle = computed(() => {
 const drawerContentClass = computed(() => cn(
   'overflow-hidden data-[side=right]:w-full',
   drawerMode.value === 'detail'
-    ? 'data-[side=right]:sm:max-w-[460px]'
+    ? 'data-[side=right]:sm:max-w-[560px]'
     : 'data-[side=right]:sm:max-w-[720px]',
 ))
 
@@ -381,6 +411,70 @@ function upstreamSearchText(item: UpstreamItem): string {
     .toLowerCase()
 }
 
+function usageForRow(row: UpstreamTableRow): UpstreamUsageRow | null {
+  if (!usageRevisionMatches.value) return null
+  return usageResponse.value?.sections[row.section]?.[row.index] ?? null
+}
+
+function formatUsageRangeLabel(): string {
+  const start = formatDateTime(dateRange.value[0]).slice(0, 16)
+  const end = formatDateTime(dateRange.value[1]).slice(0, 16)
+  return `${start} — ${end}`
+}
+
+function buildQuickRange(value: QuickRange): [number, number] {
+  const now = Date.now()
+  if (value === 'today') return beijingDayRange(0, now)
+  if (value === 'yesterday') return beijingDayRange(-1, now)
+  const days = { last24h: 1, last3d: 3, last7d: 7, last30d: 30 }[value]
+  return [now - days * 86_400_000, now]
+}
+
+function invalidateUsage() {
+  usageSequence += 1
+  usageLoading.value = false
+  usageResponse.value = null
+  usageError.value = ''
+}
+
+async function loadUsage() {
+  const sequence = ++usageSequence
+  const expectedRevision = configRevision.value
+  const start = formatLocalDateTimeParam(dateRange.value[0])
+  const end = formatLocalDateTimeParam(dateRange.value[1])
+  usageLoading.value = true
+  usageError.value = ''
+  usageResponse.value = null
+  try {
+    const next = await getUpstreamUsage(start, end)
+    if (sequence !== usageSequence) return
+    if (expectedRevision !== configRevision.value || next.revision !== configRevision.value) {
+      usageError.value = t('上游配置已更新，请刷新用量', 'Upstream configuration changed; refresh usage')
+      return
+    }
+    usageResponse.value = next
+  } catch (error) {
+    if (sequence !== usageSequence) return
+    usageError.value = errorText(error, '上游用量加载失败', 'Failed to load upstream usage')
+  } finally {
+    if (sequence === usageSequence) usageLoading.value = false
+  }
+}
+
+function selectQuickRange(value: unknown) {
+  if (typeof value !== 'string' || !quickRanges.value.some((item) => item.key === value)) return
+  activeQuickRange.value = value as QuickRange
+  dateRange.value = buildQuickRange(value as QuickRange)
+  void loadUsage()
+}
+
+function setCustomRange(value: [number, number] | null) {
+  if (!value) return
+  activeQuickRange.value = null
+  dateRange.value = value
+  void loadUsage()
+}
+
 function selectSection(name: UpstreamSection) {
   activeSection.value = name
   searchText.value = ''
@@ -396,9 +490,11 @@ async function loadUpstreams(showSuccess = false) {
   loadError.value = ''
   try {
     const next = await listUpstreamSections()
+    const previousRevision = configRevision.value
     for (const name of upstreamSectionNames) sections[name] = next.sections[name]
     apiVersion.value = next.apiVersion
     configRevision.value = next.revision
+    if (previousRevision !== next.revision) invalidateUsage()
     updatedAt.value = new Date()
     if (showSuccess) message.success(t('上游配置已刷新', 'Upstream configurations refreshed'))
   } catch (error) {
@@ -406,6 +502,18 @@ async function loadUpstreams(showSuccess = false) {
   } finally {
     isLoading.value = false
   }
+}
+
+async function loadAll(showSuccess = false) {
+  await loadUpstreams(showSuccess)
+  if (activeQuickRange.value) dateRange.value = buildQuickRange(activeQuickRange.value)
+  if (!loadError.value) await loadUsage()
+}
+
+async function reloadAfterMutation() {
+  invalidateUsage()
+  await loadUpstreams()
+  if (!loadError.value) await loadUsage()
 }
 
 async function loadGroupMemberships() {
@@ -793,8 +901,9 @@ async function saveUpstream() {
     if (editingIndex.value >= 0) current.splice(editingIndex.value, 1, payload)
     else current.push(payload)
     await replaceUpstreamSection(activeSection.value, current, apiVersion.value, configRevision.value)
+    invalidateUsage()
     sections[activeSection.value] = current
-    if (apiVersion.value === 8) await loadUpstreams()
+    await reloadAfterMutation()
     drawerOpen.value = false
     updatedAt.value = new Date()
     message.success(editingIndex.value >= 0 ? t('上游配置已更新', 'Upstream updated') : t('上游配置已创建', 'Upstream created'))
@@ -820,8 +929,9 @@ async function toggleUpstream(row: UpstreamTableRow, enabled: boolean) {
     }
     next.splice(row.index, 1, item)
     await replaceUpstreamSection(activeSection.value, next, apiVersion.value, configRevision.value)
+    invalidateUsage()
     sections[activeSection.value] = next
-    if (apiVersion.value === 8) await loadUpstreams()
+    await reloadAfterMutation()
     message.success(enabled ? t('上游已启用', 'Upstream enabled') : t('上游已停用', 'Upstream disabled'))
   } catch (error) {
     message.error(errorText(error, '更新上游状态失败', 'Failed to update upstream status'))
@@ -848,8 +958,9 @@ function confirmDelete(row: UpstreamTableRow) {
       try {
         const next = sections[activeSection.value].filter((_, index) => index !== row.index)
         await replaceUpstreamSection(activeSection.value, next, apiVersion.value, configRevision.value)
+        invalidateUsage()
         sections[activeSection.value] = next
-        if (apiVersion.value === 8) await loadUpstreams()
+        await reloadAfterMutation()
         message.success(t('上游已删除', 'Upstream deleted'))
       } catch (error) {
         message.error(errorText(error, '删除上游失败', 'Failed to delete upstream'))
@@ -864,16 +975,16 @@ function formatUpdatedAt(): string {
   return formatDateTime(updatedAt.value)
 }
 
-void loadUpstreams()
+void loadAll()
 void loadGroupMemberships()
 </script>
 
 <template>
-  <section class="page upstream-page">
+  <section class="page upstream-page" :aria-busy="isLoading || usageLoading">
     <div class="page-toolbar upstream-header">
       <h1 data-page-title class="page-title">{{ t('上游管理', 'Upstream Management') }}</h1>
-      <Button variant="outline" :disabled="isLoading" @click="loadUpstreams(true)">
-        <Spinner v-if="isLoading" data-icon="inline-start" />
+      <Button variant="outline" :disabled="isLoading || usageLoading" @click="loadAll(true)">
+        <Spinner v-if="isLoading || usageLoading" data-icon="inline-start" />
         <RefreshCw v-else data-icon="inline-start" />
         {{ t('刷新', 'Refresh') }}
       </Button>
@@ -926,10 +1037,18 @@ void loadGroupMemberships()
       </Card>
     </div>
 
-    <Alert v-if="loadError" variant="destructive">
-      <AlertTitle>{{ t('无法加载上游配置', 'Unable to load upstream configurations') }}</AlertTitle>
-      <AlertDescription>{{ loadError }}</AlertDescription>
-    </Alert>
+    <Card size="sm">
+      <CardContent class="flex flex-col gap-3">
+        <div class="upstream-time-row">
+          <Tabs :model-value="activeQuickRange ?? undefined" @update:model-value="selectQuickRange">
+            <TabsList class="grid h-auto w-full grid-cols-3 xl:grid-cols-6" :aria-label="t('快捷时间范围', 'Quick time ranges')">
+              <TabsTrigger v-for="item in quickRanges" :key="item.key" :value="item.key">{{ item.label }}</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <DateTimeRangePicker :model-value="dateRange" @update:model-value="setCustomRange" />
+        </div>
+      </CardContent>
+    </Card>
 
     <Card class="upstream-workbench gap-0 py-0">
       <CardHeader class="provider-switcher">
@@ -960,49 +1079,70 @@ void loadGroupMemberships()
 
       <CardContent class="min-h-0 p-0">
         <div class="provider-panel">
-          <div class="provider-panel__toolbar">
-            <InputGroup class="provider-search">
-              <InputGroupAddon>
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                v-model="searchText"
-                :placeholder="t('搜索密钥、地址或前缀', 'Search keys, URLs, or prefixes')"
-              />
-              <InputGroupAddon v-if="searchText" align="inline-end">
-                <InputGroupButton
-                  :aria-label="t('清空搜索', 'Clear search')"
-                  :title="t('清空搜索', 'Clear search')"
-                  @click="searchText = ''"
-                >
-                  <X aria-hidden="true" />
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-            <div class="provider-toolbar__actions">
-              <Badge variant="secondary" class="provider-result-count tabular-nums">
-                {{ filteredRows.length }} / {{ sections[activeSection].length }}
-              </Badge>
-              <Button class="provider-create-button" :disabled="isLoading" @click="openEditor()">
-                <Plus data-icon="inline-start" />
-                {{ t('新建', 'New') }}
-              </Button>
+          <div class="provider-panel__header">
+            <div v-if="loadError || usageError || usageResponse?.partial" class="provider-alerts">
+              <Alert v-if="loadError" variant="destructive">
+                <AlertTitle>{{ t('无法加载上游配置', 'Unable to load upstream configurations') }}</AlertTitle>
+                <AlertDescription>{{ loadError }}</AlertDescription>
+              </Alert>
+              <Alert v-if="usageError" variant="destructive">
+                <AlertTitle>{{ t('上游用量暂不可用', 'Upstream usage unavailable') }}</AlertTitle>
+                <AlertDescription>{{ usageError }}</AlertDescription>
+              </Alert>
+              <Alert v-if="usageResponse?.partial">
+                <AlertTitle>{{ t('部分时间范围超出明细保留期', 'Part of this range is outside detail retention') }}</AlertTitle>
+                <AlertDescription>
+                  {{ t('当前仅统计仍保留明细的时间段，未保留部分未计入。', 'Only usage with retained details is included; older usage is excluded.') }}
+                </AlertDescription>
+              </Alert>
+            </div>
+            <div class="provider-panel__toolbar">
+              <InputGroup class="provider-search">
+                <InputGroupAddon>
+                  <Search aria-hidden="true" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  v-model="searchText"
+                  :placeholder="t('搜索密钥、地址或前缀', 'Search keys, URLs, or prefixes')"
+                />
+                <InputGroupAddon v-if="searchText" align="inline-end">
+                  <InputGroupButton
+                    :aria-label="t('清空搜索', 'Clear search')"
+                    :title="t('清空搜索', 'Clear search')"
+                    @click="searchText = ''"
+                  >
+                    <X aria-hidden="true" />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+              <div class="provider-toolbar__actions">
+                <Badge variant="secondary" class="provider-result-count tabular-nums">
+                  {{ filteredRows.length }} / {{ sections[activeSection].length }}
+                </Badge>
+                <Button class="provider-create-button" :disabled="isLoading" @click="openEditor()">
+                  <Plus data-icon="inline-start" />
+                  {{ t('新建', 'New') }}
+                </Button>
+              </div>
             </div>
           </div>
 
           <div class="provider-table-shell">
-            <Table class="min-w-[766px] table-fixed">
+            <Table class="min-w-[1040px] table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHead class="w-[160px]">
+                  <TableHead class="w-[150px]">
                     {{ isOpenAISection ? t('提供商', 'Provider') : t('密钥', 'Key') }}
                   </TableHead>
-                  <TableHead class="w-[180px]">{{ t('服务地址', 'Base URL') }}</TableHead>
-                  <TableHead class="w-[80px]">{{ t('前缀', 'Prefix') }}</TableHead>
-                  <TableHead class="w-[140px]">{{ t('模型 / 请求头', 'Models / Headers') }}</TableHead>
-                  <TableHead class="w-[70px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
-                  <TableHead class="w-[80px]">{{ t('状态', 'Status') }}</TableHead>
-                  <TableHead class="w-[56px]">
+                  <TableHead class="w-[170px]">{{ t('服务地址', 'Base URL') }}</TableHead>
+                  <TableHead class="w-[70px]">{{ t('前缀', 'Prefix') }}</TableHead>
+                  <TableHead class="w-[120px]">{{ t('模型 / 请求头', 'Models / Headers') }}</TableHead>
+                  <TableHead class="w-[105px] text-right">{{ t('请求', 'Requests') }}</TableHead>
+                  <TableHead class="w-[95px] text-right">Token</TableHead>
+                  <TableHead class="w-[130px] text-right">{{ t('估算费用', 'Estimated cost') }}</TableHead>
+                  <TableHead class="w-[64px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
+                  <TableHead class="w-[72px]">{{ t('状态', 'Status') }}</TableHead>
+                  <TableHead class="w-[52px]">
                     <span class="sr-only">{{ t('操作', 'Actions') }}</span>
                   </TableHead>
                 </TableRow>
@@ -1010,13 +1150,13 @@ void loadGroupMemberships()
               <TableBody>
                 <template v-if="isLoading && filteredRows.length === 0">
                   <TableRow v-for="rowIndex in 6" :key="`upstream-skeleton-${rowIndex}`">
-                    <TableCell v-for="columnIndex in 7" :key="columnIndex">
+                    <TableCell v-for="columnIndex in 10" :key="columnIndex">
                       <Skeleton class="h-4 w-full" />
                     </TableCell>
                   </TableRow>
                 </template>
 
-                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="7">
+                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="10">
                   {{ t('暂无上游配置', 'No upstream configurations') }}
                 </TableEmpty>
 
@@ -1051,6 +1191,46 @@ void loadGroupMemberships()
                         {{ t(`头 ${headerCount(row.item)}`, `Headers ${headerCount(row.item)}`) }}
                       </Badge>
                     </div>
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">
+                    <Skeleton v-if="usageLoading && !usageForRow(row)" class="ml-auto h-4 w-16" />
+                    <template v-else-if="usageForRow(row)?.ambiguous">
+                      <span class="block">—</span>
+                      <Badge variant="outline" class="mt-1">{{ t('归属不唯一', 'Ambiguous') }}</Badge>
+                    </template>
+                    <template v-else-if="usageForRow(row)">
+                      <span class="block font-medium">{{ formatInteger(usageForRow(row)?.records ?? 0) }}</span>
+                      <span v-if="(usageForRow(row)?.failed_records ?? 0) > 0" class="block text-xs text-destructive">
+                        {{ t(`失败 ${formatInteger(usageForRow(row)?.failed_records ?? 0)}`, `${formatInteger(usageForRow(row)?.failed_records ?? 0)} failed`) }}
+                      </span>
+                    </template>
+                    <span v-else>—</span>
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">
+                    <Skeleton v-if="usageLoading && !usageForRow(row)" class="ml-auto h-4 w-14" />
+                    <template v-else-if="usageForRow(row)?.ambiguous">—</template>
+                    <span
+                      v-else-if="usageForRow(row)"
+                      :title="formatInteger(usageForRow(row)?.total_tokens ?? 0)"
+                    >
+                      {{ formatCompact(usageForRow(row)?.total_tokens ?? 0) }}
+                    </span>
+                    <span v-else>—</span>
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">
+                    <Skeleton v-if="usageLoading && !usageForRow(row)" class="ml-auto h-4 w-20" />
+                    <template v-else-if="usageForRow(row)?.ambiguous">—</template>
+                    <template v-else-if="usageForRow(row)">
+                      <MoneyAmount :value="usageForRow(row)?.base_cost_usd" />
+                      <span
+                        v-if="(usageForRow(row)?.unpriced_records ?? 0) > 0"
+                        class="mt-1 block text-[11px] text-muted-foreground"
+                        :title="t('这些请求没有可用模型价格，估算费用未包含它们。', 'These requests have no model price and are excluded from the estimated cost.')"
+                      >
+                        {{ t(`未定价 ${usageForRow(row)?.unpriced_records}`, `${usageForRow(row)?.unpriced_records} unpriced`) }}
+                      </span>
+                    </template>
+                    <span v-else>—</span>
                   </TableCell>
                   <TableCell class="text-center tabular-nums">
                     {{ readNumber(row.item, 'priority') ?? '-' }}
@@ -1152,9 +1332,16 @@ void loadGroupMemberships()
                 </dd>
               </div>
             </dl>
+            <UpstreamUsageDetail
+              :usage="selectedUsage"
+              :loading="usageLoading"
+              :error="usageError"
+              :range-label="formatUsageRangeLabel()"
+              :partial="usageResponse?.partial ?? false"
+            />
             <Button
               class="w-full"
-              @click="openEditor({ key: '', index: editingIndex, item: selectedItem })"
+              @click="openEditor({ key: '', section: activeSection, index: editingIndex, item: selectedItem })"
             >
               <Pencil data-icon="inline-start" />
               {{ t('编辑', 'Edit') }}
@@ -1582,6 +1769,17 @@ void loadGroupMemberships()
   gap: 1rem;
 }
 
+.upstream-time-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 480px);
+  gap: .625rem;
+  align-items: center;
+}
+
+.upstream-time-row > * {
+  min-width: 0;
+}
+
 .upstream-workbench {
   min-height: 0;
   overflow: hidden;
@@ -1632,6 +1830,17 @@ void loadGroupMemberships()
   display: grid;
   min-width: 0;
   grid-template-rows: auto minmax(0, 1fr);
+}
+
+.provider-panel__header {
+  min-width: 0;
+}
+
+.provider-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  padding: .75rem 1rem 0;
 }
 
 .provider-panel__toolbar {
@@ -1909,6 +2118,12 @@ void loadGroupMemberships()
 @media (max-width: 980px) {
   .metric-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 1200px) {
+  .upstream-time-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

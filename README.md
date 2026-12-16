@@ -43,6 +43,7 @@ For clarity, model requests initiated by an Agent are still sent directly from t
 ## Features
 
 - **Usage analytics and cost estimation**: Track requests, tokens, success rate, latency, model distribution and estimated cost from global, per-user and current-account views.
+- **Upstream usage**: Administrators can review requests, failures, token usage, trends and model costs for each configured upstream within the detail retention period. Costs exclude the user quota multiplier. The dashboard combines hourly summaries updated every minute with new requests and partial hours. Ambiguous requests are not assigned to multiple upstreams.
 - **Request record tracing**: Admins can filter global request events by time, user, API key description, provider, model, endpoint and failure state; regular users inspect only their own account records.
 - **User and permission management**: Provide administrator and regular-user views; admins can create or disable regular accounts and manage nicknames, login accounts, passwords and roles.
 - **User balances and automatic key pause**: Users are unlimited by default; admins can configure monthly balance and lifetime balance, usage is priced in USD with current model prices, monthly balance is consumed first, and exhausted users only have their CPA API keys paused.

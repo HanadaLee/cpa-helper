@@ -53,6 +53,9 @@ func TestUsageRepricingZeroMultiplierSettlesPositiveBaseAndSkipsZeroBase(t *test
 				t.Fatal(err)
 			}
 
+			if n, err := a.rollupUpstreamUsageBatch(ctx, 10); err != nil || n != 2 {
+				t.Fatalf("roll up unpriced records: n=%d err=%v", n, err)
+			}
 			preview, err := a.repriceUsage(ctx, admin, UsageFilters{}, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -64,6 +67,11 @@ func TestUsageRepricingZeroMultiplierSettlesPositiveBaseAndSkipsZeroBase(t *test
 				t.Fatal(err)
 			}
 
+			var upstreamCost float64
+			var unpriced int
+			if err := a.db.QueryRow(`SELECT SUM(base_cost_usd), SUM(unpriced_records) FROM upstream_usage_hourly`).Scan(&upstreamCost, &unpriced); err != nil || upstreamCost != 50 || unpriced != 1 {
+				t.Fatalf("repriced upstream summary = %v/%d, want 50/1, err=%v", upstreamCost, unpriced, err)
+			}
 			settled, err := a.getUsageRecord(ctx, positive.ID)
 			if err != nil {
 				t.Fatal(err)

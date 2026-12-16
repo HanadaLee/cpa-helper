@@ -1,4 +1,5 @@
 export type CPAConfigFieldKind = 'boolean' | 'string' | 'number' | 'decimal' | 'select' | 'string-list' | 'integer-list' | 'yaml' | 'yaml-object'
+export type CPAConfigSectionGroup = 'foundation' | 'requests' | 'features'
 
 export interface CPAConfigOption {
   value: string
@@ -19,10 +20,12 @@ export interface CPAConfigFieldDefinition {
   options?: CPAConfigOption[]
   wide?: boolean
   secret?: boolean
+  advanced?: boolean
 }
 
 export interface CPAConfigSectionDefinition {
   v8Only?: boolean
+  group?: CPAConfigSectionGroup
   key: string
   labelZH: string
   labelEN: string
@@ -57,7 +60,7 @@ const routingOptions: CPAConfigOption[] = [
   { value: 'fill-first', labelZH: '优先填满', labelEN: 'Fill first' },
 ]
 
-export const cpaConfigSections: CPAConfigSectionDefinition[] = [
+const rawConfigSections: CPAConfigSectionDefinition[] = [
   {
     key: 'server',
     labelZH: '服务与访问',
@@ -67,6 +70,7 @@ export const cpaConfigSections: CPAConfigSectionDefinition[] = [
     fields: [
       { key: 'host', path: ['host'], kind: 'string', labelZH: '监听地址', labelEN: 'Listen host', placeholder: '0.0.0.0' },
       { key: 'port', path: ['port'], kind: 'number', labelZH: '监听端口', labelEN: 'Listen port', placeholder: '8317' },
+      { key: 'max-request-body-bytes', path: ['max-request-body-bytes'], kind: 'number', labelZH: '最大请求体（字节）', labelEN: 'Maximum request body (bytes)', descriptionZH: '限制 CPA 接收的单个请求体大小；0 表示使用 Core 默认策略。', descriptionEN: 'Limit the size of a single request body accepted by CPA; 0 uses the Core default.' },
       booleanField('tls-enable', ['tls', 'enable'], '启用 TLS', 'Enable TLS', '由 CPA 直接提供 HTTPS。', 'Serve HTTPS directly from CPA.'),
       { key: 'tls-cert', path: ['tls', 'cert'], kind: 'string', labelZH: 'TLS 证书文件', labelEN: 'TLS certificate file' },
       { key: 'tls-key', path: ['tls', 'key'], kind: 'string', labelZH: 'TLS 私钥文件', labelEN: 'TLS private key file' },
@@ -76,6 +80,7 @@ export const cpaConfigSections: CPAConfigSectionDefinition[] = [
       booleanField('rm-disable-panel', ['remote-management', 'disable-control-panel'], '禁用控制面板', 'Disable control panel', '关闭 CPA 自带的管理面板。', 'Disable the built-in CPA management panel.'),
       booleanField('rm-disable-auto-update', ['remote-management', 'disable-auto-update-panel'], '禁用面板自动更新', 'Disable panel auto-update', '阻止 CPA 自动更新面板资源。', 'Prevent automatic panel asset updates.'),
       { key: 'rm-panel-repo', path: ['remote-management', 'panel-github-repository'], kind: 'string', labelZH: '面板仓库', labelEN: 'Panel repository', placeholder: 'owner/repository' },
+      { key: 'github-token', path: ['github-token'], kind: 'string', labelZH: 'GitHub Token', labelEN: 'GitHub Token', descriptionZH: '用于访问私有 GitHub 资源或提高 GitHub API 限额，保存时不会回显明文。', descriptionEN: 'Used for private GitHub resources or higher API limits; the value is not echoed after saving.', secret: true },
       { key: 'api-keys', path: ['api-keys'], kind: 'string-list', labelZH: '客户端 API 密钥', labelEN: 'Client API keys', descriptionZH: '每行填写一个密钥。', descriptionEN: 'Enter one key per line.', wide: true, secret: true },
       booleanField('plugins-enabled', ['plugins', 'enabled'], '启用插件', 'Enable plugins', '启用 CPA 插件运行时。', 'Enable the CPA plugin runtime.'),
       { key: 'plugin-dir', path: ['plugins', 'dir'], kind: 'string', labelZH: '插件目录', labelEN: 'Plugin directory', placeholder: '/opt/cpa-pat-plugins', descriptionZH: '填写包含动态库插件的目录；完整插件版镜像的预置目录为 /opt/cpa-pat-plugins。', descriptionEN: 'Directory containing dynamic plugin libraries; the full plugin image bundles its plugins in /opt/cpa-pat-plugins.' },
@@ -100,6 +105,7 @@ export const cpaConfigSections: CPAConfigSectionDefinition[] = [
       booleanField('usage-statistics', ['usage-statistics-enabled'], '启用用量统计', 'Enable usage statistics', '由 CPA 记录用量统计。', 'Let CPA collect usage statistics.'),
       { key: 'redis-queue-retention', path: ['redis-usage-queue-retention-seconds'], kind: 'number', labelZH: 'Redis 用量队列保留秒数', labelEN: 'Redis usage queue retention (seconds)' },
       { key: 'proxy-url', path: ['proxy-url'], kind: 'string', labelZH: '全局代理地址', labelEN: 'Global proxy URL', placeholder: 'http://127.0.0.1:7890' },
+      { key: 'tls-handshake-timeout-seconds', path: ['tls-handshake-timeout-seconds'], kind: 'number', labelZH: 'TLS 握手超时（秒）', labelEN: 'TLS handshake timeout (seconds)', descriptionZH: '连接上游时等待 TLS 握手的最大时长。', descriptionEN: 'Maximum time to wait for an upstream TLS handshake.' },
       booleanField('force-model-prefix', ['force-model-prefix'], '强制模型前缀', 'Force model prefix', '要求请求模型名带提供商前缀。', 'Require provider prefixes in request model names.'),
       booleanField('passthrough-headers', ['passthrough-headers'], '透传响应头', 'Pass through response headers', '将上游响应头透传给客户端。', 'Pass upstream response headers to clients.'),
       { key: 'request-retry', path: ['request-retry'], kind: 'number', labelZH: '请求重试次数', labelEN: 'Request retries' },
@@ -244,7 +250,7 @@ export const cpaConfigSections: CPAConfigSectionDefinition[] = [
   },
 ]
 
-cpaConfigSections.push({
+rawConfigSections.push({
   key: 'core-v8',
   labelZH: 'Core 高级配置', labelEN: 'Core Advanced',
   descriptionZH: '管理新版 Core 的持久化、会话、客户端适配与上游行为。对象字段使用 YAML，留空恢复默认。',
@@ -256,6 +262,7 @@ cpaConfigSections.push({
     { key: 'resource-allowlists', path: ['access', 'resource-allowlists'], kind: 'yaml-object', labelZH: '资源授权名单', labelEN: 'Resource allowlists', descriptionZH: '按认证文件、上游凭证 ID 或模型填写客户端 Key 的 ref，不填写明文密钥。资源值为 [] 时拒绝所有客户端。', descriptionEN: 'Map auth-files, upstream-api-keys or models to client key refs, not plaintext keys. An empty array denies every client for that resource.', wide: true },
     booleanField('auto-model-enabled', ['routing', 'auto-model', 'enabled'], '启用全局自动选模', 'Enable global auto model selection', '仅用于没有显式 auto 别名的请求。', 'Applies only when no explicit auto alias exists.'),
     { key: 'auto-model-candidates', path: ['routing', 'auto-model', 'candidates'], kind: 'string-list', labelZH: '自动选模候选顺序', labelEN: 'Auto model candidates', descriptionZH: '每行一个模型，按填写顺序选择。', descriptionEN: 'Enter one model per line in selection order.', wide: true },
+    { key: 'streaming-send-keepalive-before-ft', path: ['requests', 'streaming', 'send-keepalive-before-ft'], kind: 'boolean', labelZH: '首 Token 前发送保活', labelEN: 'Send keepalive before first token', descriptionZH: '上游首 Token 尚未返回时也按保活间隔发送流式保活。', descriptionEN: 'Send streaming keepalives at the configured interval before the first upstream token arrives.', wide: true },
     { key: 'payload-replace', path: ['requests', 'payload', 'replace'], kind: 'yaml', labelZH: '请求文本替换规则', labelEN: 'Payload replacement rules', wide: true },
     booleanField('claude-oauth-create-key-scope', ['oauth', 'providers', 'claude', 'oauth-include-create-api-key'], 'Claude OAuth 请求创建密钥权限', 'Request the Claude OAuth key creation scope', '只影响后续 OAuth 登录。', 'Only applies to subsequent OAuth logins.', true),
     booleanField('kv-disabled', ['server', 'kv-store', 'disabled'], '禁用本地 KV', 'Disable local KV', '关闭本地 KV 持久化。', 'Disable local KV persistence.'),
@@ -272,7 +279,9 @@ cpaConfigSections.push({
     { key: 'session-rebind', path: ['routing', 'session-affinity-rebind-on'], kind: 'select', labelZH: '会话重新绑定策略', labelEN: 'Session rebind policy', defaultValue: 'any', options: [
       { value: 'any', labelZH: '任意凭证故障', labelEN: 'Any credential failure' },
       { value: 'quota', labelZH: '仅配额故障', labelEN: 'Quota failures only' },
+      { value: 'never', labelZH: '不自动重新绑定', labelEN: 'Never rebind' },
     ] },
+    { key: 'routing-rebind-models', path: ['routing', 'session-affinity-rebind-on-models'], kind: 'string-list', labelZH: '允许重新绑定的模型', labelEN: 'Rebind model allowlist', descriptionZH: '每行一个模型名；填写后仅这些模型会在凭证故障时重新绑定会话。', descriptionEN: 'One model per line; when set, only these models may rebind sessions after a credential failure.', wide: true },
     { key: 'reasoning-policy', path: ['requests', 'reasoning-effort'], kind: 'yaml', labelZH: '推理强度策略', labelEN: 'Reasoning effort policy', wide: true },
     booleanField('multi-agent-v2', ['client', 'codex', 'optimize-multi-agent-v2'], 'Codex 多代理适配', 'Codex multi-agent compatibility', '适配 Codex 多代理请求与工具行为。', 'Adapt Codex multi-agent requests and tool behavior.'),
     booleanField('apply-patch', ['client', 'codex', 'enable-apply-patch'], 'Codex apply_patch 适配', 'Codex apply_patch compatibility', '启用 Core 的 apply_patch 客户端适配。', 'Enable Core apply_patch client compatibility.'),
@@ -281,18 +290,319 @@ cpaConfigSections.push({
     { key: 'response-compression', path: ['server', 'response-compression'], kind: 'yaml-object', labelZH: '响应压缩配置', labelEN: 'Response compression', wide: true },
     { key: 'credential-concurrency', path: ['credentials', 'concurrency'], kind: 'yaml-object', labelZH: '凭证并发策略', labelEN: 'Credential concurrency policy', wide: true },
     { key: 'credential-in-flight', path: ['credentials', 'in-flight'], kind: 'yaml-object', labelZH: '在途请求策略', labelEN: 'In-flight request policy', wide: true },
-    { key: 'codex-outbound', path: ['upstream', 'codex', 'outbound'], kind: 'yaml-object', labelZH: 'Codex 出站策略', labelEN: 'Codex outbound policy', wide: true },
-    { key: 'codex-cache-affinity', path: ['upstream', 'codex', 'cache-affinity'], kind: 'yaml-object', labelZH: 'Codex 缓存亲和', labelEN: 'Codex cache affinity', wide: true },
+    { key: 'codex-cache-affinity-strategy', path: ['upstream', 'codex', 'cache-affinity', 'strategy'], kind: 'select', labelZH: 'Codex 缓存亲和策略', labelEN: 'Codex cache affinity strategy', defaultValue: '', options: [
+      { value: '', labelZH: '自动（沿用 Core 默认）', labelEN: 'Automatic (Core default)' },
+      { value: 'client-aware', labelZH: '按客户端识别', labelEN: 'Client aware' },
+      { value: 'stable-id', labelZH: '使用稳定 ID', labelEN: 'Stable ID' },
+      { value: 'legacy', labelZH: '旧版策略', labelEN: 'Legacy' },
+    ], descriptionZH: '控制 Codex 请求在凭证之间保持缓存亲和时使用的会话标识。', descriptionEN: 'Controls the session identity used to keep Codex cache affinity across credentials.' },
+    { key: 'codex-zcode-context-usage', path: ['upstream', 'codex', 'zcode-context-usage'], kind: 'select', labelZH: 'ZCode 上下文用量处理', labelEN: 'ZCode context usage handling', defaultValue: '', options: [
+      { value: '', labelZH: '自动（沿用 Core 默认）', labelEN: 'Automatic (Core default)' },
+      { value: 'disabled', labelZH: '关闭', labelEN: 'Disabled' },
+      { value: 'observe', labelZH: '仅观察', labelEN: 'Observe only' },
+      { value: 'correct', labelZH: '检测并校正', labelEN: 'Detect and correct' },
+    ], descriptionZH: '针对 ZCode 客户端声明上下文用量的兼容策略。', descriptionEN: 'Compatibility policy for context usage reported by ZCode clients.' },
+    { key: 'codex-outbound-transport', path: ['upstream', 'codex', 'outbound', 'transport'], kind: 'select', labelZH: 'Codex 出站传输方式', labelEN: 'Codex outbound transport', defaultValue: '', options: [
+      { value: '', labelZH: '自动（沿用 Core 默认）', labelEN: 'Automatic (Core default)' },
+      { value: 'follow', labelZH: '跟随客户端', labelEN: 'Follow client' },
+      { value: 'websocket', labelZH: 'WebSocket', labelEN: 'WebSocket' },
+      { value: 'auto', labelZH: '自动选择', labelEN: 'Auto' },
+    ], descriptionZH: '决定 Codex 请求使用 HTTP 还是 WebSocket 发往上游。', descriptionEN: 'Choose whether Codex requests reach upstream over HTTP or WebSocket.' },
+    { key: 'codex-outbound-websocket-threshold-bytes', path: ['upstream', 'codex', 'outbound', 'websocket-threshold-bytes'], kind: 'number', labelZH: 'WebSocket 切换阈值（字节）', labelEN: 'WebSocket switch threshold (bytes)', placeholder: '786432', descriptionZH: '自动选择传输方式时，请求体达到该大小后优先切到 WebSocket。', descriptionEN: 'When auto-selecting transport, prefer WebSocket once the request body reaches this size.' },
+    { key: 'codex-outbound-request-compression', path: ['upstream', 'codex', 'outbound', 'request-compression'], kind: 'select', labelZH: 'Codex 请求体压缩', labelEN: 'Codex request compression', defaultValue: '', options: [
+      { value: '', labelZH: '自动（沿用 Core 默认）', labelEN: 'Automatic (Core default)' },
+      { value: 'auto', labelZH: '自动压缩', labelEN: 'Auto' },
+      { value: 'none', labelZH: '不压缩', labelEN: 'None' },
+    ], descriptionZH: '控制发往 Codex 上游的请求体压缩策略。', descriptionEN: 'Control request body compression for Codex upstreams.' },
+    { key: 'codex-outbound-accept-encoding', path: ['upstream', 'codex', 'outbound', 'accept-encoding'], kind: 'select', labelZH: 'Codex Accept-Encoding', labelEN: 'Codex Accept-Encoding', defaultValue: '', options: [
+      { value: '', labelZH: '自动（沿用 Core 默认）', labelEN: 'Automatic (Core default)' },
+      { value: 'official', labelZH: '官方格式', labelEN: 'Official' },
+      { value: 'legacy', labelZH: '兼容格式', labelEN: 'Legacy' },
+    ], descriptionZH: '选择 Codex 上游响应压缩声明格式。', descriptionEN: 'Choose the upstream response encoding announcement format for Codex.' },
     { key: 'codex-model-fallback', path: ['upstream', 'codex', 'model-fallback'], kind: 'yaml-object', labelZH: 'Codex 模型回退', labelEN: 'Codex model fallback', wide: true },
     { key: 'codex-continuity', path: ['upstream', 'codex', 'rate-limit-continuity'], kind: 'yaml-object', labelZH: 'Codex 限流连续性', labelEN: 'Codex rate-limit continuity', wide: true },
     { key: 'claude-timezone', path: ['upstream', 'claude', 'header-defaults', 'timezone'], kind: 'string', labelZH: 'Claude 时区', labelEN: 'Claude timezone' },
     booleanField('claude-upstream-compression', ['upstream', 'claude', 'upstream-request-compression'], 'Claude 上游请求压缩', 'Claude upstream request compression', '对 api.anthropic.com 的请求体启用 gzip 压缩。', 'Enable gzip request bodies for api.anthropic.com.'),
     booleanField('claude-caller-reminder', ['upstream', 'claude', 'cloak', 'caller-system-as-reminder'], 'Claude 调用方提示放入首轮用户消息', 'Place Claude caller prompts in first user message', '伪装 Claude 请求时，将调用方 system prompt 作为 system-reminder 放入首条用户消息。', 'Place caller system prompts into the first user message as system-reminder blocks when cloaking Claude requests.'),
+    { key: 'claude-cloak-cache-ttl', path: ['upstream', 'claude', 'cloak', 'cache-ttl'], kind: 'select', labelZH: 'Claude 伪装缓存有效期', labelEN: 'Claude cloak cache TTL', defaultValue: '', options: [
+      { value: '', labelZH: '沿用运行策略', labelEN: 'Inherit runtime policy' },
+      { value: '5m', labelZH: '5 分钟', labelEN: '5 minutes' },
+      { value: '1h', labelZH: '1 小时', labelEN: '1 hour' },
+    ], descriptionZH: '控制 Claude 伪装请求的缓存有效期。', descriptionEN: 'Set the cache lifetime used by Claude cloak requests.' },
     { key: 'meta-connection-pool', path: ['upstream', 'meta', 'connection-pool'], kind: 'yaml-object', labelZH: 'Meta 连接池配置', labelEN: 'Meta connection pool', descriptionZH: '配置上游 HTTP/1.1 连接池的 enabled、idle-conn-timeout 和 max-idle-conns-per-host。', descriptionEN: 'Configure upstream HTTP/1.1 pooling with enabled, idle-conn-timeout and max-idle-conns-per-host.', wide: true },
     { key: 'google-ultra-client-id', path: ['oauth', 'providers', 'google-ultra', 'client-id'], kind: 'string', labelZH: 'Google AI Ultra OAuth Client ID', labelEN: 'Google AI Ultra OAuth Client ID', descriptionZH: '与 Client Secret、Client Version 同时配置后启用 Google AI Ultra 登录。', descriptionEN: 'Configure together with Client Secret and Client Version to enable Google AI Ultra login.' },
     { key: 'google-ultra-client-secret', path: ['oauth', 'providers', 'google-ultra', 'client-secret'], kind: 'string', secret: true, labelZH: 'Google AI Ultra OAuth Client Secret', labelEN: 'Google AI Ultra OAuth Client Secret' },
     { key: 'google-ultra-client-version', path: ['oauth', 'providers', 'google-ultra', 'client-version'], kind: 'string', labelZH: 'Google AI Ultra Client Version', labelEN: 'Google AI Ultra Client Version', descriptionZH: '作为 x-goog-api-client 和 User-Agent 使用的客户端版本标识。', descriptionEN: 'Client version used for x-goog-api-client and User-Agent.' },
+    { key: 'models-catalog', path: ['models', 'catalog'], kind: 'string', labelZH: '通用模型目录', labelEN: 'General model catalog', descriptionZH: '可选的自定义模型目录地址，覆盖默认通用模型来源。', descriptionEN: 'Optional custom catalog URL overriding the default general model source.' },
+    { key: 'models-codex-catalog', path: ['models', 'codex-catalog'], kind: 'string', labelZH: 'Codex 模型目录', labelEN: 'Codex model catalog', descriptionZH: '可选的 Codex 专用模型目录地址。', descriptionEN: 'Optional model catalog URL used specifically for Codex.' },
+    { key: 'models-devin-catalog', path: ['models', 'devin-catalog'], kind: 'string', labelZH: 'Devin 模型目录', labelEN: 'Devin model catalog', descriptionZH: '可选的 Devin 专用模型目录地址。', descriptionEN: 'Optional model catalog URL used specifically for Devin.' },
+    { key: 'antigravity-sensitive-words', path: ['oauth', 'providers', 'antigravity', 'sensitive-words'], kind: 'string-list', labelZH: 'Antigravity 敏感词', labelEN: 'Antigravity sensitive words', descriptionZH: '每行一个敏感词，在 Antigravity 请求中替换或移除。', descriptionEN: 'One sensitive word per line to replace or remove in Antigravity requests.', wide: true },
+    { key: 'antigravity-sensitive-words-replace', path: ['oauth', 'providers', 'antigravity', 'sensitive-words-replace'], kind: 'yaml-object', labelZH: 'Antigravity 敏感词替换表', labelEN: 'Antigravity literal replacements', descriptionZH: 'YAML 映射：原词 → 替换文本。', descriptionEN: 'YAML mapping from original literal to replacement text.', wide: true },
+    { key: 'antigravity-sensitive-patterns-replace', path: ['oauth', 'providers', 'antigravity', 'sensitive-patterns-replace'], kind: 'yaml', labelZH: 'Antigravity 正则替换规则', labelEN: 'Antigravity pattern replacements', descriptionZH: '规则数组，每项包含 pattern 与 replacement。', descriptionEN: 'Rule array with pattern and replacement entries.', wide: true },
+    { key: 'devin-sensitive-words', path: ['oauth', 'providers', 'devin', 'sensitive-words'], kind: 'string-list', labelZH: 'Devin 敏感词', labelEN: 'Devin sensitive words', descriptionZH: '每行一个敏感词，在 Devin 请求中替换或移除。', descriptionEN: 'One sensitive word per line to replace or remove in Devin requests.', wide: true },
+    { key: 'devin-sensitive-words-replace', path: ['oauth', 'providers', 'devin', 'sensitive-words-replace'], kind: 'yaml-object', labelZH: 'Devin 敏感词替换表', labelEN: 'Devin literal replacements', descriptionZH: 'YAML 映射：原词 → 替换文本。', descriptionEN: 'YAML mapping from original literal to replacement text.', wide: true },
+    { key: 'devin-sensitive-patterns-replace', path: ['oauth', 'providers', 'devin', 'sensitive-patterns-replace'], kind: 'yaml', labelZH: 'Devin 正则替换规则', labelEN: 'Devin pattern replacements', descriptionZH: '规则数组，每项包含 pattern 与 replacement。', descriptionEN: 'Rule array with pattern and replacement entries.', wide: true },
   ],
 })
+
+const rawConfigFields = rawConfigSections.flatMap(section => section.fields)
+const rawFieldByKey = new Map(rawConfigFields.map(field => [field.key, field]))
+
+function fieldsFor(keys: string[]): CPAConfigFieldDefinition[] {
+  return keys.map((key) => {
+    const field = rawFieldByKey.get(key)
+    if (!field) {
+      throw new Error(`Unknown CPA config field: ${key}`)
+    }
+    return {
+      ...field,
+      advanced: field.advanced ?? (field.kind === 'yaml' || field.kind === 'yaml-object'),
+    }
+  })
+}
+
+export const cpaConfigGroups: Array<{
+  key: CPAConfigSectionGroup
+  labelZH: string
+  labelEN: string
+}> = [
+  { key: 'foundation', labelZH: '基础设置', labelEN: 'Foundation' },
+  { key: 'requests', labelZH: '请求与路由', labelEN: 'Requests & Routing' },
+  { key: 'features', labelZH: '高级能力', labelEN: 'Advanced Features' },
+]
+
+export const cpaConfigSections: CPAConfigSectionDefinition[] = [
+  {
+    key: 'listener', group: 'foundation',
+    labelZH: '服务监听', labelEN: 'Listener',
+    descriptionZH: '设置监听地址、端口、请求体上限和 CPA 自身的 TLS。',
+    descriptionEN: 'Configure the listener address, port, request body limit, and direct CPA TLS.',
+    fields: fieldsFor(['host', 'port', 'max-request-body-bytes', 'tls-enable', 'tls-cert', 'tls-key']),
+  },
+  {
+    key: 'management', group: 'foundation',
+    labelZH: '管理面板', labelEN: 'Management',
+    descriptionZH: '控制远程管理、管理密钥、控制面板与 GitHub Token。',
+    descriptionEN: 'Control remote management, the management secret, the panel, and GitHub credentials.',
+    fields: fieldsFor(['rm-allow-remote', 'rm-secret-key', 'rm-disable-panel', 'rm-disable-auto-update', 'rm-panel-repo', 'github-token']),
+  },
+  {
+    key: 'access', group: 'foundation',
+    labelZH: '客户端与认证', labelEN: 'Client & Auth',
+    descriptionZH: '管理客户端 API 密钥、认证文件目录、自动刷新与 WebSocket 鉴权。',
+    descriptionEN: 'Manage client API keys, auth storage, auto-refresh workers, and WebSocket authentication.',
+    fields: fieldsFor(['auth-dir', 'api-keys', 'auth-auto-refresh-workers', 'ws-auth']),
+  },
+  {
+    key: 'access-v8', group: 'foundation', v8Only: true,
+    labelZH: '资源授权', labelEN: 'Resource Access',
+    descriptionZH: '按认证文件、上游凭证 ID 或模型限制客户端 Key 可访问的资源。',
+    descriptionEN: 'Restrict client keys to specific auth files, upstream credentials, or models.',
+    fields: fieldsFor(['resource-allowlists']),
+  },
+  {
+    key: 'oauth', group: 'foundation', v8Only: true,
+    labelZH: 'OAuth 客户端', labelEN: 'OAuth Clients',
+    descriptionZH: '配置 Google AI Ultra OAuth 应用及 Claude OAuth 权限范围。',
+    descriptionEN: 'Configure Google AI Ultra OAuth credentials and Claude OAuth scope.',
+    fields: fieldsFor(['google-ultra-client-id', 'google-ultra-client-secret', 'google-ultra-client-version', 'claude-oauth-create-key-scope']),
+  },
+  {
+    key: 'logs', group: 'foundation',
+    labelZH: '日志与调试', labelEN: 'Logs & Debug',
+    descriptionZH: '控制调试日志、请求日志、文件日志及日志保留上限。',
+    descriptionEN: 'Control debug output, request logging, file logs, and retention limits.',
+    fields: fieldsFor(['debug', 'request-log', 'logging-to-file', 'logs-max-total-size', 'error-logs-max-files']),
+  },
+  {
+    key: 'runtime', group: 'foundation',
+    labelZH: '运行与用量统计', labelEN: 'Runtime & Usage',
+    descriptionZH: '配置运行模式以及 CPA 的用量统计和 Redis 队列保留。',
+    descriptionEN: 'Configure runtime mode, usage statistics, and Redis usage queue retention.',
+    fields: fieldsFor(['commercial-mode', 'usage-statistics', 'redis-queue-retention']),
+  },
+  {
+    key: 'usage-v8', group: 'foundation', v8Only: true,
+    labelZH: '用量明细', labelEN: 'Usage Details',
+    descriptionZH: '控制单个 Core 实例在内存中保留的请求明细数量。',
+    descriptionEN: 'Control how many request details each Core instance retains in memory.',
+    fields: fieldsFor(['usage-detail-max-records']),
+  },
+  {
+    key: 'http', group: 'foundation',
+    labelZH: '代理与连接', labelEN: 'Proxy & Connection',
+    descriptionZH: '设置全局代理、TLS 握手超时和上游响应头透传。',
+    descriptionEN: 'Configure the global proxy, TLS handshake timeout, and response header passthrough.',
+    fields: fieldsFor(['proxy-url', 'tls-handshake-timeout-seconds', 'passthrough-headers']),
+  },
+  {
+    key: 'models', group: 'foundation', v8Only: true,
+    labelZH: '模型目录', labelEN: 'Model Catalog',
+    descriptionZH: '为通用、Codex 与 Devin 分别指定可选的自定义模型目录。',
+    descriptionEN: 'Set optional custom model catalog URLs for general, Codex, and Devin clients.',
+    fields: fieldsFor(['models-catalog', 'models-codex-catalog', 'models-devin-catalog']),
+  },
+  {
+    key: 'storage', group: 'foundation', v8Only: true,
+    labelZH: 'KV 与响应压缩', labelEN: 'KV & Compression',
+    descriptionZH: '管理本地 KV 持久化、同步模式、TTL 刷新和响应压缩。',
+    descriptionEN: 'Manage local KV persistence, sync mode, TTL refresh, and response compression.',
+    fields: fieldsFor(['kv-disabled', 'kv-path', 'kv-sync-mode', 'kv-sync-interval', 'kv-ttl-refresh-threshold', 'response-compression']),
+  },
+  {
+    key: 'routing', group: 'requests',
+    labelZH: '路由与会话', labelEN: 'Routing & Sessions',
+    descriptionZH: '配置配额耗尽回退、路由策略、会话亲和和模型前缀。',
+    descriptionEN: 'Configure quota fallback, routing strategy, session affinity, and model prefixes.',
+    fields: fieldsFor(['quota-switch-project', 'quota-switch-preview', 'quota-antigravity', 'routing-strategy', 'routing-session-affinity', 'routing-session-ttl', 'force-model-prefix']),
+  },
+  {
+    key: 'routing-v8', group: 'requests', v8Only: true,
+    labelZH: '自动选模与冷却状态', labelEN: 'Auto Model & Cooldown State',
+    descriptionZH: '配置全局自动选模、会话重新绑定、冷却状态持久化和保活时机。',
+    descriptionEN: 'Configure global auto model selection, session rebinding, cooldown persistence, and keepalive timing.',
+    fields: fieldsFor(['auto-model-enabled', 'auto-model-candidates', 'session-subagents', 'session-rebind', 'routing-rebind-models', 'save-cooldown', 'streaming-send-keepalive-before-ft']),
+  },
+  {
+    key: 'retries', group: 'requests',
+    labelZH: '重试与冷却', labelEN: 'Retries & Cooling',
+    descriptionZH: '控制上游重试次数、重试凭证数量、瞬时错误冷却和凭证冷却开关。',
+    descriptionEN: 'Control retry attempts, retry credential count, transient cooldown, and credential cooling.',
+    fields: fieldsFor(['request-retry', 'max-retry-credentials', 'max-retry-interval', 'transient-cooldown', 'disable-cooling']),
+  },
+  {
+    key: 'streaming', group: 'requests',
+    labelZH: '流式保活', labelEN: 'Streaming Keepalive',
+    descriptionZH: '配置流式/非流式保活间隔和流式启动重试。',
+    descriptionEN: 'Configure streaming/non-stream keepalive intervals and streaming bootstrap retries.',
+    fields: fieldsFor(['streaming-keepalive', 'streaming-bootstrap-retries', 'nonstream-keepalive']),
+  },
+  {
+    key: 'credentials', group: 'requests', v8Only: true,
+    labelZH: '凭证并发与在途限制', labelEN: 'Credential Concurrency',
+    descriptionZH: '通过 YAML 配置凭证并发和在途请求策略。',
+    descriptionEN: 'Configure credential concurrency and in-flight request policies as YAML.',
+    fields: fieldsFor(['credential-concurrency', 'credential-in-flight']),
+  },
+  {
+    key: 'multimedia', group: 'requests',
+    labelZH: '图像生成', labelEN: 'Image Generation',
+    descriptionZH: '选择是否禁用图像生成入口，并配置 GPT Image 2 基础模型。',
+    descriptionEN: 'Choose whether image generation endpoints are disabled and set the GPT Image 2 base model.',
+    fields: fieldsFor(['disable-image-generation', 'gpt-image-base-model']),
+  },
+  {
+    key: 'payload-defaults', group: 'requests',
+    labelZH: '请求体默认规则', labelEN: 'Payload Defaults',
+    descriptionZH: '在请求发往上游前补充默认参数或原始 JSON 参数。',
+    descriptionEN: 'Add default parameters or raw JSON values before requests reach upstream.',
+    fields: fieldsFor(['payload-default', 'payload-default-raw']),
+  },
+  {
+    key: 'payload-overrides', group: 'requests',
+    labelZH: '请求体覆盖规则', labelEN: 'Payload Overrides',
+    descriptionZH: '强制覆盖默认参数，或配置原始 JSON 覆盖规则。',
+    descriptionEN: 'Force-override default parameters or configure raw JSON override rules.',
+    fields: fieldsFor(['payload-override', 'payload-override-raw']),
+  },
+  {
+    key: 'payload-filters', group: 'requests',
+    labelZH: '请求体参数过滤', labelEN: 'Payload Filters',
+    descriptionZH: '按模型或协议过滤不应发送给上游的请求参数。',
+    descriptionEN: 'Filter request parameters that should not be sent upstream for matching models or protocols.',
+    fields: fieldsFor(['payload-filter']),
+  },
+  {
+    key: 'payload-v8', group: 'requests', v8Only: true,
+    labelZH: '高级请求处理', labelEN: 'Advanced Request Processing',
+    descriptionZH: '配置请求文本替换和推理强度策略（YAML）。',
+    descriptionEN: 'Configure request text replacement and reasoning effort policies in YAML.',
+    fields: fieldsFor(['payload-replace', 'reasoning-policy']),
+  },
+  {
+    key: 'headers-claude', group: 'features',
+    labelZH: 'Claude 请求头', labelEN: 'Claude Headers',
+    descriptionZH: '覆盖发往 Claude 上游的客户端标识、版本和设备画像。',
+    descriptionEN: 'Override client identity, versions, and device profile sent to Claude upstreams.',
+    fields: fieldsFor(['claude-user-agent', 'claude-package-version', 'claude-runtime-version', 'claude-os', 'claude-arch', 'claude-timeout', 'claude-stabilize-profile']),
+  },
+  {
+    key: 'claude-v8', group: 'features', v8Only: true,
+    labelZH: 'Claude 上游策略', labelEN: 'Claude Upstream Policy',
+    descriptionZH: '配置 Claude 时区、请求压缩、调用方提示与伪装缓存有效期。',
+    descriptionEN: 'Configure Claude timezone, request compression, caller prompts, and cloak cache TTL.',
+    fields: fieldsFor(['claude-timezone', 'claude-upstream-compression', 'claude-caller-reminder', 'claude-cloak-cache-ttl']),
+  },
+  {
+    key: 'headers-codex', group: 'features',
+    labelZH: 'Codex 请求头', labelEN: 'Codex Headers',
+    descriptionZH: '覆盖 Codex 上游使用的 User-Agent 和 Beta Features。',
+    descriptionEN: 'Override the User-Agent and beta feature headers sent to Codex upstreams.',
+    fields: fieldsFor(['codex-user-agent', 'codex-beta-features']),
+  },
+  {
+    key: 'codex-client-v8', group: 'features', v8Only: true,
+    labelZH: 'Codex 客户端与出站', labelEN: 'Codex Client & Outbound',
+    descriptionZH: '管理 Codex 身份适配、压缩交接、缓存亲和、上下文处理和出站传输。',
+    descriptionEN: 'Manage Codex identity adaptation, compaction handoff, cache affinity, context handling, and outbound transport.',
+    fields: fieldsFor([
+      'codex-identity-confuse', 'multi-agent-v2', 'apply-patch', 'show-commentary', 'search-result-cache', 'codex-compaction',
+      'codex-cache-affinity-strategy', 'codex-zcode-context-usage', 'codex-outbound-transport',
+      'codex-outbound-websocket-threshold-bytes', 'codex-outbound-request-compression', 'codex-outbound-accept-encoding',
+    ]),
+  },
+  {
+    key: 'codex-retry-scope', group: 'features',
+    labelZH: 'Codex 重试范围', labelEN: 'Codex Retry Scope',
+    descriptionZH: '限定异常思考重试的处理方式、模型、思考等级、Token 与认证范围。',
+    descriptionEN: 'Define the abnormal reasoning retry action and matching models, efforts, tokens, and auth kinds.',
+    fields: fieldsFor(['codex-retry-action', 'codex-retry-enabled', 'codex-retry-models', 'codex-retry-efforts', 'codex-retry-tokens', 'codex-retry-auth-kinds', 'codex-retry-auth-ids']),
+  },
+  {
+    key: 'codex-retry-delivery', group: 'features',
+    labelZH: 'Codex 重试交付', labelEN: 'Codex Retry Delivery',
+    descriptionZH: '配置流缓冲、最大重试次数、耗尽行为、结果交付与客户端用量汇总。',
+    descriptionEN: 'Configure stream buffering, retry limits, exhausted behavior, result delivery, and client usage aggregation.',
+    fields: fieldsFor(['codex-stream-buffer', 'codex-stream-buffer-max', 'codex-max-retries', 'codex-exhausted', 'codex-usage-aggregation', 'codex-delivery-policy', 'codex-fallback-policy']),
+  },
+  {
+    key: 'codex-retry-hedging', group: 'features',
+    labelZH: 'Codex 竞速重试', labelEN: 'Codex Hedged Retry',
+    descriptionZH: '控制延迟并发请求、竞速模式和独立凭证要求。',
+    descriptionEN: 'Control delayed concurrent attempts, hedging mode, and distinct credential requirements.',
+    fields: fieldsFor(['codex-hedged-enabled', 'codex-hedged-mode', 'codex-hedge-delay', 'codex-hedge-distinct-auth']),
+  },
+  {
+    key: 'upstream-v8', group: 'features', v8Only: true,
+    labelZH: '其他上游策略', labelEN: 'Other Upstream Policies',
+    descriptionZH: '配置 Codex 模型回退、限流连续性和 Meta 连接池（YAML）。',
+    descriptionEN: 'Configure Codex model fallback, rate-limit continuity, and Meta connection pooling as YAML.',
+    fields: fieldsFor(['codex-model-fallback', 'codex-continuity', 'meta-connection-pool']),
+  },
+  {
+    key: 'compatibility', group: 'features',
+    labelZH: '兼容入口与签名', labelEN: 'Compatibility & Signatures',
+    descriptionZH: '控制 Gemini CLI 入口以及 Antigravity 签名缓存与绕过策略。',
+    descriptionEN: 'Control the Gemini CLI endpoint and Antigravity signature cache/bypass behavior.',
+    fields: fieldsFor(['gemini-cli-endpoint', 'antigravity-signature-cache', 'antigravity-signature-bypass']),
+  },
+  {
+    key: 'sensitive-v8', group: 'features', v8Only: true,
+    labelZH: '兼容性敏感词替换', labelEN: 'Sensitive Word Replacements',
+    descriptionZH: '为 Antigravity 和 Devin 配置敏感词、字面替换表和正则替换规则。',
+    descriptionEN: 'Configure sensitive words, literal replacements, and regex replacements for Antigravity and Devin.',
+    fields: fieldsFor([
+      'antigravity-sensitive-words', 'antigravity-sensitive-words-replace', 'antigravity-sensitive-patterns-replace',
+      'devin-sensitive-words', 'devin-sensitive-words-replace', 'devin-sensitive-patterns-replace',
+    ]),
+  },
+  {
+    key: 'plugins', group: 'features',
+    labelZH: '插件运行时', labelEN: 'Plugin Runtime',
+    descriptionZH: '启用插件、设置预置插件目录、插件实例配置、插件源及认证规则。',
+    descriptionEN: 'Enable plugins and configure the bundled plugin directory, plugin instances, sources, and auth rules.',
+    fields: fieldsFor(['plugins-enabled', 'plugin-dir', 'plugin-configs', 'plugin-store-sources', 'plugin-store-auth']),
+  },
+]
 
 export const cpaConfigFields = cpaConfigSections.flatMap(section => section.fields)

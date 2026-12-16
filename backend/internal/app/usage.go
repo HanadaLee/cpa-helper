@@ -151,6 +151,11 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		return a.usageDistributions(w, r, filters, user)
+	case "observability":
+		if err := requireMethod(r, http.MethodGet); err != nil {
+			return err
+		}
+		return a.usageObservability(w, r, filters, user)
 	case "overview":
 		if err := requireMethod(r, http.MethodGet); err != nil {
 			return err

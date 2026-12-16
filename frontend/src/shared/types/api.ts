@@ -522,6 +522,103 @@ export interface TrendPoint {
   estimated_cost_usd: number
 }
 
+export interface RealtimeTrafficPoint {
+  bucket: string
+  records: number
+  failed_records: number
+}
+
+export interface UsagePercentileSummary {
+  p50: number | null
+  p90: number | null
+  p95: number | null
+  p99: number | null
+  average: number | null
+  sample_count: number
+}
+
+export interface UsageTimingSummaries {
+  latency: UsagePercentileSummary
+  ttft: UsagePercentileSummary
+  ttfa: UsagePercentileSummary
+  first_content: UsagePercentileSummary
+}
+
+export interface UsageLatencyHistogram {
+  edges_ms: number[]
+  counts: number[]
+  sample_count: number
+}
+
+export interface UsageLatencySeries {
+  times: number[]
+  sample_counts: number[]
+  p50: Array<number | null>
+  p95: Array<number | null>
+  p99: Array<number | null>
+  average: Array<number | null>
+}
+
+export interface UsageThroughputPoint {
+  timestamp_ms: number
+  output_tokens: number
+  decode_duration_ms: number
+  output_samples: number
+  average_tokens: number
+  average_duration_ms: number
+  average_samples: number
+  visible_tokens: number
+  visible_duration_ms: number
+  visible_samples: number
+}
+
+export interface UsageCacheTrendPoint {
+  timestamp_ms: number
+  requests: number
+  cached_requests: number
+  input_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  cache_rate: number | null
+}
+
+export interface UsageCacheSummary {
+  requests: number
+  cached_requests: number
+  cache_hit_request_ratio: number | null
+  input_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  cache_read_rate: number | null
+}
+
+export interface UsageRequestSizeDistribution {
+  edges: number[]
+  requests: number[]
+  failures: number[]
+  websocket_requests: number[]
+  websocket_failures: number[]
+  sample_count: number
+  unmeasured: number
+}
+
+export interface UsageObservabilityGrain {
+  latency: UsageLatencySeries
+  throughput: UsageThroughputPoint[]
+  cache: UsageCacheTrendPoint[]
+}
+
+export interface UsageObservabilityResponse {
+  start: string
+  end: string
+  timings: UsageTimingSummaries
+  histogram: UsageLatencyHistogram
+  cache: UsageCacheSummary
+  request_size?: UsageRequestSizeDistribution
+  hour: UsageObservabilityGrain
+  day: UsageObservabilityGrain
+}
+
 export interface RankingItem {
   key: string
   label: string
@@ -580,6 +677,7 @@ export interface UsageOverviewResponse {
   failed_trends: TrendPoint[]
   failed_endpoint_distribution: DistributionItem[]
   realtime_summary: UsageSummary
+  realtime_trends?: RealtimeTrafficPoint[]
 }
 
 export interface UsageRecordListItem {

@@ -129,7 +129,7 @@ test('initial navigation uses shell and dashboard skeletons instead of a blank s
   await expect(dashboardSkeleton).toBeHidden()
   await expect(page.locator('.dashboard-metric-grid')).toBeVisible()
   const tokenPanelBox = await page.locator('.area-token').boundingBox()
-  const rankingColumnBox = await page.locator('.dashboard-column-right').boundingBox()
+  const rankingColumnBox = await page.locator('.area-primary-ranking').boundingBox()
   expect(tokenPanelBox).not.toBeNull()
   expect(rankingColumnBox).not.toBeNull()
   expect(Math.abs((tokenPanelBox?.x ?? 0) - (rankingColumnBox?.x ?? 0))).toBeLessThanOrEqual(1)

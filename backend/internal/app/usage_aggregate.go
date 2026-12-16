@@ -14,6 +14,12 @@ type usageAggregateParts uint8
 const usageRealtimeWindow = 10 * time.Minute
 
 const (
+	usageRealtimeTrafficWindow = 3 * time.Hour
+	usageRealtimeTrafficStep   = 10 * time.Minute
+	usageRealtimeTrafficCount  = int(usageRealtimeTrafficWindow / usageRealtimeTrafficStep)
+)
+
+const (
 	usageAggregateSummary usageAggregateParts = 1 << iota
 	usageAggregateTrends
 	usageAggregateRankings
@@ -615,6 +621,66 @@ func usageRangeCoversObservedToday(current, today UsageFilters, now time.Time) b
 		!current.End.Before(now.Add(-2*time.Minute))
 }
 
+func usageRealtimeTrafficBuckets(now time.Time) (time.Time, []time.Time) {
+	local := now.In(appTimeLocation)
+	current := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), (local.Minute()/10)*10, 0, 0, appTimeLocation)
+	end := current.Add(usageRealtimeTrafficStep)
+	start := end.Add(-usageRealtimeTrafficWindow)
+	buckets := make([]time.Time, 0, usageRealtimeTrafficCount)
+	for cursor := start; cursor.Before(end); cursor = cursor.Add(usageRealtimeTrafficStep) {
+		buckets = append(buckets, cursor)
+	}
+	return start, buckets
+}
+
+func (a *App) usageRealtimeTrafficTrends(ctx context.Context, baseFilters UsageFilters, now time.Time) ([]map[string]any, error) {
+	start, bucketTimes := usageRealtimeTrafficBuckets(now)
+	filters := baseFilters
+	filters.Start = &start
+	filters.End = &now
+	filters.Failed = nil
+	where, args := usageWhere(filters)
+	rows, err := a.db.QueryContext(ctx, `SELECT CAST(timestamp AS TEXT), failed FROM usage_records `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	records := make([]int, len(bucketTimes))
+	failed := make([]int, len(bucketTimes))
+	for rows.Next() {
+		var timestamp string
+		var rowFailed bool
+		if err := rows.Scan(&timestamp, &rowFailed); err != nil {
+			return nil, err
+		}
+		parsed, ok := parseDBTime(timestamp)
+		if !ok || parsed.Before(start) || !parsed.Before(now) {
+			continue
+		}
+		index := int(parsed.Sub(start) / usageRealtimeTrafficStep)
+		if index < 0 || index >= len(bucketTimes) {
+			continue
+		}
+		records[index]++
+		if rowFailed {
+			failed[index]++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(bucketTimes))
+	for index, bucket := range bucketTimes {
+		items = append(items, map[string]any{
+			"bucket":         bucket.In(appTimeLocation).Format("2006-01-02 15:04"),
+			"records":        records[index],
+			"failed_records": failed[index],
+		})
+	}
+	return items, nil
+}
+
 func (a *App) usageOverviewAggregates(ctx context.Context, scoped UsageFilters, scope usageAccessScope, users map[string]userInfo) (map[string]any, error) {
 	now := time.Now().In(appTimeLocation)
 	todayStart, todayEnd := defaultTodayRange()
@@ -686,6 +752,10 @@ func (a *App) usageOverviewAggregates(ctx context.Context, scoped UsageFilters, 
 	if err != nil {
 		return nil, err
 	}
+	realtimeTrends, err := a.usageRealtimeTrafficTrends(ctx, currentBase, now)
+	if err != nil {
+		return nil, err
+	}
 
 	apiKeyRanking := usageRankingResponse("api_key_description", current.apiKeys)
 	userRanking := map[string]any{"group_by": "user", "items": []any{}}
@@ -705,5 +775,6 @@ func (a *App) usageOverviewAggregates(ctx context.Context, scoped UsageFilters, 
 		"failed_trends":                failedAggregate.trendResponse(),
 		"failed_endpoint_distribution": usageDistributionResponse(failedAggregate.endpoints),
 		"realtime_summary":             realtime.summaryResponse(),
+		"realtime_trends":              realtimeTrends,
 	}, nil
 }

@@ -184,3 +184,30 @@ func TestCPAUpstreamConnectionPoolInheritance(t *testing.T) {
 		t.Errorf("connection-pool missing from V8 shared-field list")
 	}
 }
+
+func TestCPAUsageMetadataRetainsRequestSizeFields(t *testing.T) {
+	payload := map[string]any{
+		"provider": "codex", "model": "gpt-5", "api_key": "fixture", "latency_ms": 1200,
+		"size_version": 1, "client_request_bytes": 900, "client_request_encoding": "gzip",
+		"upstream_transport": "websocket", "upstream_request_bytes": 70000,
+		"upstream_request_wire_bytes": 65000, "upstream_request_encoding": "zstd", "upstream_response_bytes": 12000,
+		"tokens": map[string]any{"input_tokens": 10, "output_tokens": 2, "total_tokens": 12},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized, err := normalizeUsage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(normalized.CPAMetadataJSON), &metadata); err != nil {
+		t.Fatalf("decode metadata: %v", err)
+	}
+	if metadata["size_version"] != float64(1) || metadata["upstream_transport"] != "websocket" ||
+		metadata["upstream_request_bytes"] != float64(70000) || metadata["upstream_request_wire_bytes"] != float64(65000) ||
+		metadata["upstream_response_bytes"] != float64(12000) {
+		t.Fatalf("request size metadata = %#v", metadata)
+	}
+}

@@ -15,7 +15,7 @@ import { formatCompact } from '@/shared/utils/format'
 interface TrendChartPoint {
   bucket: string
   records: number
-  total_tokens: number
+  total_tokens?: number
   failed_records: number
 }
 
@@ -47,15 +47,15 @@ const requestMaximum = computed(() => Math.max(
   1,
   ...props.data.map((item) => Math.max(item.records, item.failed_records)),
 ))
-const tokenMaximum = computed(() => Math.max(0, ...props.data.map((item) => item.total_tokens)))
+const tokenMaximum = computed(() => Math.max(0, ...props.data.map((item) => item.total_tokens ?? 0)))
 const tokenScale = computed(() => tokenMaximum.value > 0 ? requestMaximum.value / tokenMaximum.value : 1)
 const chartData = computed<ChartDatum[]>(() => props.data.map((item, index) => ({
   x: index + 1,
   bucketLabel: props.formatBucket(item.bucket),
   requests: item.records,
   success: Math.max(0, item.records - Math.max(0, item.failed_records)),
-  tokens: item.total_tokens,
-  tokenPlot: item.total_tokens * tokenScale.value,
+  tokens: item.total_tokens ?? 0,
+  tokenPlot: (item.total_tokens ?? 0) * tokenScale.value,
   failed: Math.min(Math.max(0, item.failed_records), Math.max(0, item.records)),
 })))
 const requestBarY = computed<Array<(datum: ChartDatum) => number>>(() => [

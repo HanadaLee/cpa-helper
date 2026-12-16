@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { parse } from 'yaml'
-import { cpaConfigFields } from '../../src/features/settings/components/cpaConfigFields'
+import { cpaConfigFields, cpaConfigSections } from '../../src/features/settings/components/cpaConfigFields'
 import { cpaConfigPath } from '../../src/features/settings/components/cpaConfigPaths'
 
 const nativeYAML = `# retained comment
@@ -75,9 +75,31 @@ async function mockConfig(page: Page, version = 8, fail = false, initialContent?
   return writes
 }
 
+async function chooseConfigSection(page: Page, name: string) {
+  await page.locator('.cpa-config-nav-item').filter({ hasText: name }).click()
+}
+
+async function openAdvancedConfig(page: Page, key: string) {
+  const details = page.locator(`#cpa-config-field-${key} details`)
+  if (await details.count()) {
+    const input = page.locator(`#cpa-config-${key}`)
+    if (!(await input.isVisible())) await details.locator('summary').click()
+  }
+  await expect(page.locator(`#cpa-config-${key}`)).toBeVisible()
+}
+
+async function replaceStringList(page: Page, key: string, values: string[]) {
+  const field = page.locator(`#cpa-config-field-${key}`)
+  for (const remove of await field.locator('.cpa-list-remove').all()) await remove.click()
+  for (const value of values) {
+    await field.getByRole('button', { name: '添加一项', exact: true }).click()
+    await field.locator('input').last().fill(value)
+  }
+}
+
 test('Core usage detail cap round-trips without changing the collection queue', async ({ page }) => {
   const writes = await mockConfig(page, 8, false, nativeYAML.replace('usage-statistics-enabled: true', 'usage-statistics-enabled: true, redis-usage-queue-retention-seconds: 180'))
-  await page.getByRole('tab', { name: 'Core 高级配置', exact: true }).click()
+  await chooseConfigSection(page, '用量明细')
   const cap = page.getByLabel('内存用量明细上限（条）')
   const save = page.getByRole('button', { name: '保存设置', exact: true })
   await cap.fill('-1'); await save.click()
@@ -104,8 +126,9 @@ test('upstream credit countdown loads and saves in credential inspection setting
 test('Core 0.2 advanced settings preserve structured configuration and reject non-object policies', async ({ page }) => {
   const content = nativeYAML.replace('server: {host: \'\', port: 18316}', 'server: {host: \'\', port: 18316, response-compression: {enabled: true, future-option: keep}}')
   const writes = await mockConfig(page, 8, false, content)
-  await page.getByRole('tab', { name: 'Core 高级配置', exact: true }).click()
+  await chooseConfigSection(page, 'KV 与响应压缩')
   await page.locator('#cpa-config-kv-path').fill('/data/core-kv.db')
+  await openAdvancedConfig(page, 'response-compression')
   await page.locator('#cpa-config-response-compression').fill('[invalid-object]')
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   expect(writes).toHaveLength(0)
@@ -121,10 +144,14 @@ test('Core 0.2 advanced settings preserve structured configuration and reject no
 
 test('Core 0.2.10 preserves deny-all rules, auto model order and replacement rules', async ({ page }) => {
   const writes = await mockConfig(page)
-  await page.getByRole('tab', { name: 'Core 高级配置', exact: true }).click()
+  await chooseConfigSection(page, '资源授权')
+  await openAdvancedConfig(page, 'resource-allowlists')
   const allow = page.locator('#cpa-config-resource-allowlists')
   await allow.fill('models: {private: []}')
-  await page.locator('#cpa-config-auto-model-candidates').fill('second\nfirst')
+  await chooseConfigSection(page, '自动选模与冷却状态')
+  await replaceStringList(page, 'auto-model-candidates', ['second', 'first'])
+  await chooseConfigSection(page, '高级请求处理')
+  await openAdvancedConfig(page, 'payload-replace')
   await page.locator('#cpa-config-payload-replace').fill('- {models: [{name: "*"}], target: {role: user, all: true}, replacements: [{old: new}]}')
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
@@ -138,17 +165,22 @@ test('Core 0.2.10 preserves deny-all rules, auto model order and replacement rul
 
 test('legacy Core does not expose native V8 advanced settings', async ({ page }) => {
   await mockConfig(page, 0)
-  await expect(page.getByRole('tab', { name: 'Core 高级配置', exact: true })).toHaveCount(0)
+  await expect(page.locator('.cpa-config-nav-item').filter({ hasText: '用量明细' })).toHaveCount(0)
+  await expect(page.locator('.cpa-config-nav-item').filter({ hasText: 'KV 与响应压缩' })).toHaveCount(0)
 })
 
 test('V8 visual settings keep provider groups separate from client keys and preserve unknown fields', async ({ page }) => {
   const writes = await mockConfig(page)
-  await expect(page.locator('#cpa-config-api-keys')).toHaveValue('')
+  await chooseConfigSection(page, '客户端与认证')
+  await page.locator('#cpa-config-api-keys-editor').getByRole('button', { name: '添加密钥', exact: true }).click()
   await page.locator('#cpa-config-api-keys').fill('new-client')
+  await chooseConfigSection(page, '服务监听')
   await page.locator('#cpa-config-port').fill('18320')
-  await page.getByRole('tab', { name: '运行与日志', exact: true }).click()
+  await chooseConfigSection(page, '重试与冷却')
   await expect(page.locator('#cpa-config-request-retry')).toHaveValue('0')
+  await chooseConfigSection(page, '兼容入口与签名')
   await expect(page.getByText('启用 Gemini CLI 入口', { exact: true })).toHaveCount(0)
+  await chooseConfigSection(page, '日志与调试')
   await page.locator('.cpa-config-switch').filter({ hasText: '调试模式' }).getByRole('switch').click()
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
@@ -178,7 +210,9 @@ test('V8 conflict keeps the draft and never replaces its revision automatically'
 
 test('legacy Core keeps its original field paths during staged upgrades', async ({ page }) => {
   const writes = await mockConfig(page, 0)
+  await chooseConfigSection(page, '客户端与认证')
   await expect(page.locator('#cpa-config-api-keys')).toHaveValue('legacy-client')
+  await chooseConfigSection(page, '服务监听')
   await page.locator('#cpa-config-port').fill('18320')
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
@@ -197,6 +231,9 @@ test('V8 configuration path mapping separates shared Codex, OAuth headers and pa
     'quota-antigravity': 'oauth.providers.antigravity.antigravity-credits',
     'payload-override': 'requests.payload.override',
     'api-keys': 'access.api-keys',
+    'max-request-body-bytes': 'server.max-request-body-bytes',
+    'github-token': 'server.github-token',
+    'tls-handshake-timeout-seconds': 'requests.tls-handshake-timeout-seconds',
     'rm-secret-key': 'management.secret-key',
     'plugin-dir': 'plugins.dir',
     'plugin-configs': 'plugins.configs',
@@ -206,6 +243,13 @@ test('V8 configuration path mapping separates shared Codex, OAuth headers and pa
     'meta-connection-pool': 'upstream.meta.connection-pool',
     'claude-upstream-compression': 'upstream.claude.upstream-request-compression',
     'claude-caller-reminder': 'upstream.claude.cloak.caller-system-as-reminder',
+    'claude-cloak-cache-ttl': 'upstream.claude.cloak.cache-ttl',
+    'codex-cache-affinity-strategy': 'upstream.codex.cache-affinity.strategy',
+    'codex-outbound-transport': 'upstream.codex.outbound.transport',
+    'codex-outbound-websocket-threshold-bytes': 'upstream.codex.outbound.websocket-threshold-bytes',
+    'antigravity-sensitive-words': 'oauth.providers.antigravity.sensitive-words',
+    'devin-sensitive-words': 'oauth.providers.devin.sensitive-words',
+    'models-catalog': 'models.catalog',
   })) {
     const field = cpaConfigFields.find(item => item.key === key)!
     expect(cpaConfigPath(field, 8).join('.')).toBe(expected)
@@ -213,13 +257,45 @@ test('V8 configuration path mapping separates shared Codex, OAuth headers and pa
   }
 })
 
+test('CPA settings navigation assigns every visual field exactly once', () => {
+  const assigned = cpaConfigSections.flatMap(section => section.fields.map(field => field.key))
+  expect(new Set(assigned).size).toBe(assigned.length)
+  expect(new Set(assigned)).toEqual(new Set(cpaConfigFields.map(field => field.key)))
+})
+
+test('CPA settings search jumps across grouped pages and writes new CPAMC-aligned fields', async ({ page }) => {
+  const writes = await mockConfig(page, 8)
+  const search = page.getByLabel('搜索 CPA 设置项', { exact: true })
+  await search.fill('最大请求体')
+  await expect(page.locator('#cpa-config-max-request-body-bytes')).toBeVisible()
+  await page.locator('#cpa-config-max-request-body-bytes').fill('1048576')
+
+  await search.fill('出站传输方式')
+  await expect(page.locator('#cpa-config-codex-outbound-transport')).toBeVisible()
+  await page.locator('#cpa-config-codex-outbound-transport').click()
+  await page.getByRole('option', { name: 'WebSocket', exact: true }).click()
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+
+  await expect.poll(() => writes.length).toBe(1)
+  const saved = parse(writes[0].content)
+  expect(saved.server['max-request-body-bytes']).toBe(1048576)
+  expect(saved.upstream.codex.outbound.transport).toBe('websocket')
+})
+
 test('Core 0.2.15 settings round-trip typed compaction, KV, plugin and provider values', async ({ page }) => {
   const writes = await mockConfig(page, 8, false, nativeYAML0215)
+  await chooseConfigSection(page, '插件运行时')
   await page.locator('#cpa-config-plugin-dir').fill('/opt/cpa-pat-plugins-test')
-  await page.getByRole('tab', { name: 'Core 高级配置', exact: true }).click()
+  await chooseConfigSection(page, 'Codex 客户端与出站')
+  await openAdvancedConfig(page, 'codex-compaction')
   await expect(page.locator('#cpa-config-codex-compaction')).toHaveValue(/prompt-profile: legacy/)
+  await chooseConfigSection(page, 'OAuth 客户端')
   await expect(page.locator('#cpa-config-google-ultra-client-secret')).toHaveValue('synthetic-client-secret')
+  await page.locator('#cpa-config-google-ultra-client-version').fill('1.2.4')
+  await chooseConfigSection(page, '其他上游策略')
+  await openAdvancedConfig(page, 'meta-connection-pool')
   await expect(page.locator('#cpa-config-meta-connection-pool')).toHaveValue(/enabled: false/)
+  await chooseConfigSection(page, 'KV 与响应压缩')
   await expect(page.locator('#cpa-config-kv-sync-mode')).toContainText('批量同步')
   await expect(page.locator('#cpa-config-kv-sync-interval')).toHaveValue('10s')
   await page.locator('#cpa-config-kv-ttl-refresh-threshold').fill('1')
@@ -230,7 +306,6 @@ test('Core 0.2.15 settings round-trip typed compaction, KV, plugin and provider 
   await page.locator('#cpa-config-kv-sync-mode').click()
   await page.getByRole('option', { name: '定时同步（可能丢失近期写入）', exact: true }).click()
   await page.locator('#cpa-config-kv-sync-interval').fill('15s')
-  await page.locator('#cpa-config-google-ultra-client-version').fill('1.2.4')
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
   const saved = parse(writes[0].content)

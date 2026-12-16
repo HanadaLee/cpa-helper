@@ -52,6 +52,8 @@ var cpaUsageMetadataKeys = []string{
 	"outbound_service_tier", "response_service_tier", "effective_service_tier", "response_cyber_program",
 	"execution_id", "diagnostics_id", "diagnostics_instance_id", "trace_id", "session_id", "parent_session_id", "node_kind", "is_fork", "is_compaction",
 	"timing_version", "ttfb_ms", "ttfa_ms", "output_timing", "stream", "fail", "speed", "inference_geo",
+	"size_version", "client_request_bytes", "client_request_encoding", "upstream_transport",
+	"upstream_request_bytes", "upstream_request_wire_bytes", "upstream_request_encoding", "upstream_response_bytes",
 	"cache_details", "cache_observation", "web_search_requests", "image_count", "requested_image_details", "image_details",
 	"media_counts", "tool_usage_details", "iterations", "cost_details",
 }

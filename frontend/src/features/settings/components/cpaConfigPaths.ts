@@ -5,7 +5,9 @@ import type { CPAConfigFieldDefinition } from './cpaConfigFields'
 // older Core instances during a staged rollout, never mixed into a V8 document.
 const v8Paths: Record<string, string> = {
   host: 'server.host',
+  'github-token': 'server.github-token',
   port: 'server.port',
+  'max-request-body-bytes': 'server.max-request-body-bytes',
   tls: 'server.tls',
   'kv-store': 'server.kv-store',
   'response-compression': 'server.response-compression',
@@ -22,6 +24,7 @@ const v8Paths: Record<string, string> = {
   'disable-cooling': 'routing.cooldown.disable-cooling',
   'transient-error-cooldown-seconds': 'routing.cooldown.transient-error-cooldown-seconds',
   'proxy-url': 'requests.proxy-url',
+  'tls-handshake-timeout-seconds': 'requests.tls-handshake-timeout-seconds',
   'passthrough-headers': 'requests.passthrough-headers',
   streaming: 'requests.streaming',
   'nonstream-keepalive-interval': 'requests.nonstream-keepalive-interval',

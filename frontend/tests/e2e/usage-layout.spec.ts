@@ -49,6 +49,69 @@ const trend = [
   { bucket: '2026-12-15 11:00', records: 12, failed_records: 3, total_tokens: 111800000, estimated_cost_usd: 0.7345 },
 ]
 
+const realtimeTrends = Array.from({ length: 18 }, (_, index) => ({
+  bucket: `2026-12-15 ${String(8 + Math.floor(index / 6)).padStart(2, '0')}:${String((index % 6) * 10).padStart(2, '0')}`,
+  records: index === 17 ? 3 : 0,
+  failed_records: index === 17 ? 1 : 0,
+}))
+
+const observabilityBucket = {
+  latency: {
+    times: [Date.parse('2026-12-15T10:00:00+08:00'), Date.parse('2026-12-15T11:00:00+08:00')],
+    sample_counts: [2, 2],
+    p50: [1000, 1500],
+    p95: [2000, 3000],
+    p99: [2500, 3500],
+    average: [1250, 1750],
+  },
+  throughput: [
+    {
+      timestamp_ms: Date.parse('2026-12-15T10:00:00+08:00'), output_tokens: 300, decode_duration_ms: 3000,
+      output_samples: 2, average_tokens: 300, average_duration_ms: 4000, average_samples: 2,
+      visible_tokens: 280, visible_duration_ms: 4000, visible_samples: 2,
+    },
+    {
+      timestamp_ms: Date.parse('2026-12-15T11:00:00+08:00'), output_tokens: 200, decode_duration_ms: 2000,
+      output_samples: 2, average_tokens: 220, average_duration_ms: 3200, average_samples: 2,
+      visible_tokens: 200, visible_duration_ms: 3200, visible_samples: 2,
+    },
+  ],
+  cache: [
+    {
+      timestamp_ms: Date.parse('2026-12-15T10:00:00+08:00'), requests: 2, cached_requests: 1,
+      input_tokens: 1000, cache_read_tokens: 200, cache_write_tokens: 100, cache_rate: 0.2,
+    },
+    {
+      timestamp_ms: Date.parse('2026-12-15T11:00:00+08:00'), requests: 2, cached_requests: 2,
+      input_tokens: 800, cache_read_tokens: 240, cache_write_tokens: 80, cache_rate: 0.3,
+    },
+  ],
+}
+
+const observability = {
+  start: summary.start,
+  end: summary.end,
+  timings: {
+    latency: { p50: 1250, p90: 2000, p95: 2500, p99: 3000, average: 1750, sample_count: 4 },
+    ttft: { p50: 300, p90: 500, p95: 600, p99: 700, average: 400, sample_count: 3 },
+    ttfa: { p50: 500, p90: 700, p95: 800, p99: 900, average: 600, sample_count: 3 },
+    first_content: { p50: 300, p90: 500, p95: 600, p99: 700, average: 400, sample_count: 3 },
+  },
+  histogram: { edges_ms: [0, 100, 250, 500, 1000, 2500, 5000, 10000], counts: [0, 0, 0, 1, 2, 1, 0, 0], sample_count: 4 },
+  cache: {
+    requests: 22, cached_requests: 10, cache_hit_request_ratio: 0.4545,
+    input_tokens: 1800, cache_read_tokens: 440, cache_write_tokens: 180, cache_read_rate: 0.2444,
+  },
+  request_size: {
+    edges: [0, 65536, 262144, 524288, 786432, 1048576, 2097152],
+    requests: [2, 1, 1, 0, 1, 0, 0], failures: [0, 0, 0, 0, 1, 0, 0],
+    websocket_requests: [0, 0, 1, 0, 1, 0, 0], websocket_failures: [0, 0, 0, 0, 1, 0, 0],
+    sample_count: 5, unmeasured: 1,
+  },
+  hour: observabilityBucket,
+  day: observabilityBucket,
+}
+
 const ranking = (label: string, records: number, totalTokens = 211800000) => ({
   key: label,
   label,
@@ -84,6 +147,7 @@ const overview = {
   failed_trends: trend.map((item) => ({ ...item, records: item.failed_records })),
   failed_endpoint_distribution: [{ key: '/v1/responses', label: '/v1/responses', records: 5, total_tokens: 0, estimated_cost_usd: 0 }],
   realtime_summary: summary,
+  realtime_trends: realtimeTrends,
 }
 
 const user = {
@@ -166,6 +230,7 @@ async function mockLayoutApis(page: Page) {
     }
     if (pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (pathname === '/api/usage/overview') return route.fulfill({ json: overview })
+    if (pathname === '/api/usage/observability') return route.fulfill({ json: observability })
     if (pathname === '/api/account/quota') return route.fulfill({ json: quota })
     if (pathname === '/api/users') return route.fulfill({ json: [user] })
     if (pathname === '/api/groups') return route.fulfill({ json: { items: [], sync: { last_success_at: null, last_error: '', updated_at: null } } })
@@ -239,6 +304,17 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await expect(modelRanking.locator('.ranking-label-line span').first()).toHaveText('34 次 211.8M')
   await expect(page.locator('.trend-legend')).toContainText('成功请求')
   await expect(page.locator('.trend-legend')).toContainText('失败请求')
+  await expect(page.getByText('服务商分布', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('接口分布', { exact: true })).toHaveCount(0)
+  await expect(page.locator('.area-realtime')).toContainText('实时流量')
+  const observabilitySection = page.getByTestId('usage-observability')
+  await expect(observabilitySection).toContainText('可观测性')
+  await expect(observabilitySection).toContainText('延迟趋势')
+  await expect(observabilitySection).toContainText('吞吐趋势')
+  await expect(observabilitySection).toContainText('缓存效率')
+  await expect(observabilitySection).toContainText('延迟分布')
+  await expect(observabilitySection).toContainText('请求体积分布')
+  await observabilitySection.screenshot({ path: 'test-results/usage-observability.png', animations: 'disabled' })
   const cost = page.locator('[data-metric="cost"]')
   await expect(cost.locator('.metric-value')).toHaveText('$1.2345')
   await expect(cost).not.toContainText('¥')

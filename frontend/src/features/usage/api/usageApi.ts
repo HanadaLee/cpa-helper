@@ -5,6 +5,7 @@ import type {
   UsageDistributionsResponse,
   UsageFilters,
   UsageOptionsResponse,
+  UsageObservabilityResponse,
   UsageOverviewResponse,
   UsageRankingsResponse,
   UsageRecordDetail,
@@ -91,6 +92,15 @@ export function getUsageOverview(
     ...filtersToParams(filters),
     include_options: includeOptions,
   })
+}
+
+export function getUsageObservability(
+  filters: UsageFilters,
+): Promise<UsageObservabilityResponse> {
+  return apiClient.get<UsageObservabilityResponse>(
+    '/usage/observability',
+    filtersToParams(filters),
+  )
 }
 
 export function getUsageRecords(

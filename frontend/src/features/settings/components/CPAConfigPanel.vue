@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { FileCode2Icon, RefreshCwIcon, Settings2Icon, TriangleAlertIcon } from '@lucide/vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { FileCode2Icon, RefreshCwIcon, SearchIcon, Settings2Icon, TriangleAlertIcon, XIcon } from '@lucide/vue'
 import { parse, parseDocument, stringify } from 'yaml'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -12,21 +12,25 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { getCPAConfig, updateCPAConfig } from '@/features/settings/api/settingsApi'
 import { useI18n } from '@/shared/i18n'
-import { cpaConfigFields, cpaConfigSections } from './cpaConfigFields'
+import { cpaConfigFields, cpaConfigGroups, cpaConfigSections } from './cpaConfigFields'
 import type { CPAConfigFieldDefinition } from './cpaConfigFields'
 import { cpaConfigPath } from './cpaConfigPaths'
+import CPAConfigApiKeyEditor from './CPAConfigApiKeyEditor.vue'
+import CPAConfigListEditor from './CPAConfigListEditor.vue'
+import CPAConfigYamlBlock from './CPAConfigYamlBlock.vue'
 
 type ConfigValue = string | boolean
+const UNSET_SELECT_VALUE = '__cpa_unset__'
 
 const { errorText, t } = useI18n()
 const isLoading = ref(false)
 const isLoaded = ref(false)
 const loadError = ref('')
-const activeSection = ref('server')
+const activeSection = ref('listener')
+const searchQuery = ref('')
 const editorMode = ref<'visual' | 'source'>('visual')
 const sourceContent = ref('')
 const sourceBaseline = ref('')
@@ -39,6 +43,36 @@ const visualDirty = computed(() => cpaConfigFields.some(field => values[field.ke
 const sourceDirty = computed(() => sourceContent.value !== sourceBaseline.value)
 const isDirty = computed(() => visualDirty.value || sourceDirty.value)
 const visibleSections = computed(() => cpaConfigSections.filter(section => !section.v8Only || apiVersion.value === 8))
+const availableSections = computed(() => visibleSections.value.map(section => ({
+  ...section,
+  fields: section.fields.filter(field => apiVersion.value !== 8 || field.key !== 'gemini-cli-endpoint'),
+})))
+const dirtyFieldKeys = computed(() => new Set(
+  cpaConfigFields
+    .filter(field => values[field.key] !== valueBaseline.value[field.key])
+    .map(field => field.key),
+))
+const dirtyFieldCount = computed(() => dirtyFieldKeys.value.size)
+const filteredFields = computed(() => new Map(
+  availableSections.value.map(section => [section.key, section.fields.filter(field => matchesSearch(field))]),
+))
+const filteredSections = computed(() => availableSections.value.filter(section => (filteredFields.value.get(section.key)?.length ?? 0) > 0))
+const currentSection = computed(() => availableSections.value.find(section => section.key === activeSection.value) ?? availableSections.value[0])
+const currentGroup = computed(() => cpaConfigGroups.find(group => group.key === currentSection.value?.group))
+const currentFields = computed(() => {
+  if (!currentSection.value) return []
+  if (!searchQuery.value.trim()) return currentSection.value.fields
+  return filteredFields.value.get(currentSection.value.key) ?? []
+})
+const groupedSections = computed(() => cpaConfigGroups
+  .map(group => ({
+    ...group,
+    sections: availableSections.value.filter(section => section.group === group.key),
+  }))
+  .filter(group => group.sections.length > 0))
+const currentSectionDirtyCount = computed(() => currentSection.value
+  ? sectionDirtyCount(currentSection.value)
+  : 0)
 
 function fieldLabel(field: CPAConfigFieldDefinition): string {
   return t(field.labelZH, field.labelEN)
@@ -51,9 +85,55 @@ function fieldDescription(field: CPAConfigFieldDefinition): string {
   return t(field.descriptionZH, field.descriptionEN)
 }
 
+function matchesSearch(field: CPAConfigFieldDefinition): boolean {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) return true
+  const haystack = [
+    fieldLabel(field),
+    field.key,
+    field.descriptionZH ?? '',
+    field.descriptionEN ?? '',
+    cpaConfigPath(field, apiVersion.value).join('.'),
+  ].join(' ').toLowerCase()
+  return haystack.includes(query)
+}
+
+function matchCount(section: (typeof cpaConfigSections)[number]): number {
+  if (!searchQuery.value.trim()) return 0
+  return filteredFields.value.get(section.key)?.length ?? 0
+}
+
+function sectionDirtyCount(section: { fields: CPAConfigFieldDefinition[] }): number {
+  return section.fields.reduce((count, field) => count + (dirtyFieldKeys.value.has(field.key) ? 1 : 0), 0)
+}
+
+function groupDirtyCount(sections: Array<{ fields: CPAConfigFieldDefinition[] }>): number {
+  return sections.reduce((count, section) => count + sectionDirtyCount(section), 0)
+}
+
+function isFieldDirty(field: CPAConfigFieldDefinition): boolean {
+  return dirtyFieldKeys.value.has(field.key)
+}
+
+function isFieldWide(field: CPAConfigFieldDefinition): boolean {
+  return Boolean(field.wide || field.kind === 'yaml' || field.kind === 'yaml-object' || field.kind === 'string-list' || field.kind === 'integer-list')
+}
+
+function selectSection(key: string) {
+  activeSection.value = key
+}
+
 function scalarValue(field: CPAConfigFieldDefinition): string {
   const value = values[field.key]
   return typeof value === 'string' ? value : ''
+}
+
+function selectValue(field: CPAConfigFieldDefinition): string {
+  const value = scalarValue(field)
+  if (value === '' && field.options?.some(option => option.value === '')) {
+    return UNSET_SELECT_VALUE
+  }
+  return value
 }
 
 function booleanValue(field: CPAConfigFieldDefinition): boolean {
@@ -62,6 +142,10 @@ function booleanValue(field: CPAConfigFieldDefinition): boolean {
 
 function updateScalar(field: CPAConfigFieldDefinition, value: unknown) {
   values[field.key] = typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+}
+
+function updateSelect(field: CPAConfigFieldDefinition, value: unknown) {
+  updateScalar(field, value === UNSET_SELECT_VALUE ? '' : value)
 }
 
 function updateBoolean(field: CPAConfigFieldDefinition, value: boolean) {
@@ -217,6 +301,8 @@ function writeFieldValue(document: ReturnType<typeof parseDocument>, field: CPAC
     case 'select':
       if (field.key === 'disable-image-generation' && (value === 'true' || value === 'false')) {
         document.setIn(path, value === 'true')
+      } else if (value === '' && field.defaultValue === '') {
+        document.deleteIn(path)
       } else {
         document.setIn(path, String(value))
       }
@@ -282,6 +368,20 @@ async function saveSettings() {
 
 defineExpose({ saveSettings, validateSettings, reload: loadConfig })
 
+watch(searchQuery, () => {
+  if (!searchQuery.value.trim()) return
+  const matchTotal = filteredFields.value.get(activeSection.value)?.length ?? 0
+  if (matchTotal === 0 && filteredSections.value.length > 0) {
+    activeSection.value = filteredSections.value[0]!.key
+  }
+})
+
+watch(visibleSections, (sections) => {
+  if (!sections.some(section => section.key === activeSection.value) && sections.length > 0) {
+    activeSection.value = sections[0]!.key
+  }
+})
+
 onMounted(loadConfig)
 </script>
 
@@ -319,76 +419,187 @@ onMounted(loadConfig)
         <AlertDescription>{{ loadError }}</AlertDescription>
       </Alert>
 
-      <Tabs v-else-if="isLoaded" v-model="activeSection" class="cpa-config-tabs">
+      <div v-else-if="isLoaded" class="cpa-config-workspace">
         <div class="cpa-config-toolbar">
-          <TabsList v-if="editorMode === 'visual'" class="cpa-config-tabs-list">
-            <TabsTrigger v-for="section in visibleSections" :key="section.key" :value="section.key">
-              {{ t(section.labelZH, section.labelEN) }}
-            </TabsTrigger>
-          </TabsList>
-          <Select v-model="editorMode">
-            <SelectTrigger class="cpa-config-mode-select" :aria-label="t('配置编辑模式', 'Configuration editor mode')">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              <SelectGroup>
-                <SelectItem value="visual">{{ t('可视化编辑', 'Visual editor') }}</SelectItem>
-                <SelectItem value="source">{{ t('源文件编辑', 'Source editor') }}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <div v-if="editorMode === 'visual'" class="cpa-config-search-field">
+            <SearchIcon aria-hidden="true" />
+            <Input
+              v-model="searchQuery"
+              class="cpa-config-search-input"
+              :placeholder="t('搜索设置项、字段名或说明', 'Search settings, field names, or descriptions')"
+              :aria-label="t('搜索 CPA 设置项', 'Search CPA settings')"
+            />
+            <Button
+              v-if="searchQuery"
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              :aria-label="t('清空搜索', 'Clear search')"
+              @click="searchQuery = ''"
+            >
+              <XIcon />
+            </Button>
+          </div>
+          <div class="cpa-config-toolbar-meta">
+            <Badge v-if="dirtyFieldCount > 0" variant="secondary">
+              {{ t(`${dirtyFieldCount} 项已修改`, `${dirtyFieldCount} changed`) }}
+            </Badge>
+            <Select v-model="editorMode">
+              <SelectTrigger class="cpa-config-mode-select" :aria-label="t('配置编辑模式', 'Configuration editor mode')">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectGroup>
+                  <SelectItem value="visual">{{ t('可视化编辑', 'Visual editor') }}</SelectItem>
+                  <SelectItem value="source">{{ t('源文件编辑', 'Source editor') }}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
-        <template v-if="editorMode === 'visual'">
-          <TabsContent
-            v-for="section in visibleSections"
-            :key="section.key"
-            :value="section.key"
-            class="cpa-config-tab-content"
-          >
-            <div class="cpa-config-section-heading">
-              <h3>{{ t(section.labelZH, section.labelEN) }}</h3>
-              <p>{{ t(section.descriptionZH, section.descriptionEN) }}</p>
+        <div v-if="editorMode === 'visual'" class="cpa-config-editor-layout">
+          <nav class="cpa-config-nav" :aria-label="t('CPA 配置导航', 'CPA configuration navigation')">
+            <div v-for="group in groupedSections" :key="group.key" class="cpa-config-nav-group">
+              <div class="cpa-config-nav-group-heading">
+                <span>{{ t(group.labelZH, group.labelEN) }}</span>
+                <Badge v-if="groupDirtyCount(group.sections) > 0" variant="secondary">
+                  {{ groupDirtyCount(group.sections) }}
+                </Badge>
+              </div>
+              <div class="cpa-config-nav-list">
+                <button
+                  v-for="section in group.sections"
+                  :key="section.key"
+                  type="button"
+                  class="cpa-config-nav-item"
+                  :class="{ 'is-active': currentSection?.key === section.key }"
+                  :aria-current="currentSection?.key === section.key ? 'page' : undefined"
+                  @click="selectSection(section.key)"
+                >
+                  <span class="cpa-config-nav-label">{{ t(section.labelZH, section.labelEN) }}</span>
+                  <span class="cpa-config-nav-meta">
+                    <Badge v-if="searchQuery.trim() && matchCount(section) > 0" variant="outline">
+                      {{ matchCount(section) }}
+                    </Badge>
+                    <span
+                      v-if="sectionDirtyCount(section) > 0"
+                      class="cpa-config-dirty-dot"
+                      :aria-label="t('包含已修改项', 'Contains changes')"
+                    />
+                  </span>
+                </button>
+              </div>
             </div>
-            <FieldGroup class="cpa-config-grid">
-              <template v-for="field in section.fields.filter(item => apiVersion !== 8 || item.key !== 'gemini-cli-endpoint')" :key="field.key">
+          </nav>
+
+          <div class="cpa-config-content">
+            <header class="cpa-config-section-heading">
+              <div class="cpa-config-section-copy">
+                <span v-if="currentGroup" class="cpa-config-breadcrumb">
+                  {{ t(currentGroup.labelZH, currentGroup.labelEN) }}
+                </span>
+                <h3>{{ currentSection ? t(currentSection.labelZH, currentSection.labelEN) : '' }}</h3>
+                <p v-if="currentSection">{{ t(currentSection.descriptionZH, currentSection.descriptionEN) }}</p>
+              </div>
+              <Badge v-if="currentSectionDirtyCount > 0" variant="secondary">
+                {{ t(`${currentSectionDirtyCount} 项已修改`, `${currentSectionDirtyCount} changed`) }}
+              </Badge>
+            </header>
+
+            <div v-if="currentFields.length === 0" class="cpa-config-search-empty">
+              {{ t('当前页面没有匹配的设置项。', 'No matching settings on this page.') }}
+            </div>
+
+            <FieldGroup v-else class="cpa-config-grid">
+              <div
+                v-for="field in currentFields"
+                :id="`cpa-config-field-${field.key}`"
+                :key="field.key"
+                class="cpa-config-field"
+                :class="{ 'cpa-config-wide': isFieldWide(field), 'is-dirty': isFieldDirty(field) }"
+              >
                 <Field
                   v-if="field.kind === 'boolean'"
                   orientation="horizontal"
                   class="cpa-config-switch"
-                  :class="{ 'cpa-config-wide': field.wide }"
                 >
                   <FieldContent>
-                    <FieldTitle>{{ fieldLabel(field) }}</FieldTitle>
+                    <FieldTitle class="cpa-config-field-title">
+                      {{ fieldLabel(field) }}
+                      <span v-if="isFieldDirty(field)" class="cpa-config-dirty-dot" aria-hidden="true" />
+                    </FieldTitle>
                     <FieldDescription v-if="fieldDescription(field)">{{ fieldDescription(field) }}</FieldDescription>
                   </FieldContent>
                   <Switch :model-value="booleanValue(field)" @update:model-value="updateBoolean(field, $event)" />
                 </Field>
 
-                <Field v-else :class="{ 'cpa-config-wide': field.wide }">
-                  <FieldLabel :for="`cpa-config-${field.key}`">{{ fieldLabel(field) }}</FieldLabel>
-                  <Select
-                    v-if="field.kind === 'select'"
+                <div v-else-if="field.key === 'api-keys'" class="cpa-config-custom-field">
+                  <FieldLabel :for="`cpa-config-${field.key}`">
+                    {{ fieldLabel(field) }}
+                    <span v-if="isFieldDirty(field)" class="cpa-config-dirty-dot" aria-hidden="true" />
+                  </FieldLabel>
+                  <CPAConfigApiKeyEditor
+                    :input-id="`cpa-config-${field.key}`"
                     :model-value="scalarValue(field)"
                     @update:model-value="updateScalar(field, $event)"
+                  />
+                  <FieldDescription v-if="fieldDescription(field)">{{ fieldDescription(field) }}</FieldDescription>
+                </div>
+
+                <div
+                  v-else-if="field.kind === 'string-list' || field.kind === 'integer-list'"
+                  class="cpa-config-custom-field"
+                >
+                  <FieldLabel :for="`cpa-config-${field.key}`">
+                    {{ fieldLabel(field) }}
+                    <span v-if="isFieldDirty(field)" class="cpa-config-dirty-dot" aria-hidden="true" />
+                  </FieldLabel>
+                  <CPAConfigListEditor
+                    :input-id="`cpa-config-${field.key}`"
+                    :kind="field.kind === 'integer-list' ? 'integer-list' : 'string-list'"
+                    :model-value="scalarValue(field)"
+                    :placeholder="field.placeholder"
+                    :aria-label="fieldLabel(field)"
+                    @update:model-value="updateScalar(field, $event)"
+                  />
+                  <FieldDescription v-if="fieldDescription(field)">{{ fieldDescription(field) }}</FieldDescription>
+                </div>
+
+                <CPAConfigYamlBlock
+                  v-else-if="field.kind === 'yaml' || field.kind === 'yaml-object'"
+                  :input-id="`cpa-config-${field.key}`"
+                  :label="fieldLabel(field)"
+                  :description="fieldDescription(field)"
+                  :model-value="scalarValue(field)"
+                  :placeholder="field.placeholder"
+                  :dirty="isFieldDirty(field)"
+                  @update:model-value="updateScalar(field, $event)"
+                />
+
+                <Field v-else>
+                  <FieldLabel :for="`cpa-config-${field.key}`">
+                    {{ fieldLabel(field) }}
+                    <span v-if="isFieldDirty(field)" class="cpa-config-dirty-dot" aria-hidden="true" />
+                  </FieldLabel>
+                  <Select
+                    v-if="field.kind === 'select'"
+                    :model-value="selectValue(field)"
+                    @update:model-value="updateSelect(field, $event)"
                   >
                     <SelectTrigger :id="`cpa-config-${field.key}`"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
-                        <SelectItem v-for="option in field.options" :key="option.value" :value="option.value">
+                        <SelectItem
+                          v-for="option in field.options"
+                          :key="option.value"
+                          :value="option.value === '' ? UNSET_SELECT_VALUE : option.value"
+                        >
                           {{ t(option.labelZH, option.labelEN) }}
                         </SelectItem>
                       </SelectGroup>
                     </SelectContent>
                   </Select>
-                  <Textarea
-                    v-else-if="field.kind === 'string-list' || field.kind === 'integer-list' || field.kind === 'yaml' || field.kind === 'yaml-object'"
-                    :id="`cpa-config-${field.key}`"
-                    :model-value="scalarValue(field)"
-                    :class="field.kind === 'yaml' || field.kind === 'yaml-object' ? 'cpa-yaml-fragment' : 'cpa-list-input'"
-                    spellcheck="false"
-                    @update:model-value="updateScalar(field, $event)"
-                  />
                   <Input
                     v-else
                     :id="`cpa-config-${field.key}`"
@@ -400,12 +611,12 @@ onMounted(loadConfig)
                   />
                   <FieldDescription v-if="fieldDescription(field)">{{ fieldDescription(field) }}</FieldDescription>
                 </Field>
-              </template>
+              </div>
             </FieldGroup>
-          </TabsContent>
-        </template>
+          </div>
+        </div>
 
-        <div v-else class="cpa-config-tab-content">
+        <div v-else class="cpa-config-source-wrap">
           <Alert class="mb-4">
             <FileCode2Icon />
             <AlertTitle>{{ t('完整配置源码', 'Complete configuration source') }}</AlertTitle>
@@ -420,7 +631,7 @@ onMounted(loadConfig)
             :aria-label="t('CPA 完整 YAML 配置', 'Complete CPA YAML configuration')"
           />
         </div>
-      </Tabs>
+      </div>
     </CardContent>
   </Card>
 </template>
@@ -431,7 +642,7 @@ onMounted(loadConfig)
   gap: 1rem;
 }
 
-.cpa-config-tabs {
+.cpa-config-workspace {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -440,59 +651,230 @@ onMounted(loadConfig)
 
 .cpa-config-toolbar {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: .75rem;
 }
 
-.cpa-config-tabs-list {
-  width: fit-content;
-  max-width: calc(100% - 11rem);
-  justify-content: flex-start;
-  overflow-x: auto;
-  overflow-y: hidden;
+.cpa-config-search-field {
+  display: flex;
+  flex: 1 1 24rem;
+  max-width: 36rem;
+  min-width: 0;
+  align-items: center;
+  gap: .5rem;
+  padding: 0 .375rem 0 .625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+}
+
+.cpa-config-search-field:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
+}
+
+.cpa-config-search-field > svg {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  color: var(--muted-foreground);
+}
+
+.cpa-config-search-input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+}
+
+.cpa-config-search-input:focus-visible {
+  box-shadow: none;
+}
+
+.cpa-config-toolbar-meta {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  margin-left: auto;
 }
 
 .cpa-config-mode-select {
   width: 10rem;
-  margin-left: auto;
   flex: 0 0 auto;
 }
 
-.cpa-config-tabs-list :deep([data-slot="tabs-trigger"]) {
-  flex: 0 0 auto;
-  padding-inline: .75rem;
+.cpa-config-editor-layout {
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+  min-width: 0;
 }
 
-.cpa-config-tab-content {
+.cpa-config-nav {
+  position: sticky;
+  top: 1rem;
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  padding-right: .75rem;
+  border-right: 1px solid var(--border);
+}
+
+.cpa-config-nav-group {
+  display: grid;
+  gap: .375rem;
+}
+
+.cpa-config-nav-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: 0 .5rem;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.cpa-config-nav-list {
+  display: grid;
+  gap: 2px;
+}
+
+.cpa-config-nav-item {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .48rem .625rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.cpa-config-nav-item:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.cpa-config-nav-item.is-active {
+  border-color: var(--border);
+  background: var(--secondary);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.cpa-config-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cpa-config-nav-meta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.cpa-config-dirty-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: .35rem;
+  border-radius: 999px;
+  background: var(--cpa-warning);
+  vertical-align: middle;
+}
+
+.cpa-config-content {
   min-width: 0;
 }
 
 .cpa-config-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
   margin-bottom: 1rem;
+  padding-bottom: .875rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.cpa-config-section-copy {
+  min-width: 0;
+}
+
+.cpa-config-breadcrumb {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
 }
 
 .cpa-config-section-heading h3 {
-  margin: 0;
+  margin: .18rem 0 0;
   color: var(--foreground);
-  font-size: .9375rem;
-  font-weight: 600;
+  font-size: 1.05rem;
+  font-weight: 700;
 }
 
 .cpa-config-section-heading p {
-  margin: .25rem 0 0;
+  max-width: 74ch;
+  margin: .32rem 0 0;
   color: var(--muted-foreground);
   font-size: .8125rem;
+  line-height: 1.55;
 }
 
 .cpa-config-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
+  align-items: start;
 }
 
 .cpa-config-wide {
   grid-column: 1 / -1;
+}
+
+.cpa-config-field {
+  min-width: 0;
+}
+
+.cpa-config-field.is-dirty .cpa-config-switch {
+  border-color: color-mix(in oklch, var(--cpa-warning) 45%, var(--border));
+  background: color-mix(in oklch, var(--cpa-warning) 5%, var(--cpa-surface-muted));
+}
+
+.cpa-config-field-title {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+.cpa-config-custom-field {
+  display: grid;
+  gap: .4rem;
+  min-width: 0;
 }
 
 .cpa-config-switch {
@@ -503,15 +885,20 @@ onMounted(loadConfig)
   background: var(--cpa-surface-muted);
 }
 
-.cpa-list-input {
-  min-height: 7rem;
-  font-family: var(--font-mono, ui-monospace, monospace);
+.cpa-config-search-empty {
+  display: grid;
+  min-height: 10rem;
+  place-items: center;
+  padding: 1rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  text-align: center;
 }
 
-.cpa-yaml-fragment {
-  min-height: 12rem;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  white-space: pre;
+.cpa-config-source-wrap {
+  min-width: 0;
 }
 
 .cpa-config-source {
@@ -523,15 +910,31 @@ onMounted(loadConfig)
   white-space: pre;
 }
 
+@media (max-width: 960px) {
+  .cpa-config-editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cpa-config-nav {
+    position: static;
+    max-height: 18rem;
+    padding-right: 0;
+    padding-bottom: .75rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cpa-config-toolbar-meta {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .cpa-config-search-field {
+    max-width: none;
+  }
+}
+
 @media (max-width: 800px) {
-  .cpa-config-toolbar {
-    flex-wrap: wrap;
-  }
-
-  .cpa-config-tabs-list {
-    max-width: 100%;
-  }
-
   .cpa-config-grid {
     grid-template-columns: 1fr;
   }

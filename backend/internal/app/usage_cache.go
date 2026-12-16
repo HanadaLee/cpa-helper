@@ -26,6 +26,7 @@ type usageQueryCache struct {
 	userGeneration   uint64
 	options          map[string]usageCacheEntry[map[string]any]
 	optionGeneration uint64
+	observability    map[string]usageCacheEntry[usageObservabilityResponse]
 
 	group singleflight.Group
 }
@@ -137,6 +138,45 @@ func (a *App) cachedUsageOptions(ctx context.Context, key string, loader func(co
 		return nil, err
 	}
 	return value.(map[string]any), nil
+}
+
+func (a *App) cachedUsageObservability(ctx context.Context, key string, loader func(context.Context) (usageObservabilityResponse, error)) (usageObservabilityResponse, error) {
+	now := time.Now()
+	a.usageCache.mu.Lock()
+	entry, ok := a.usageCache.observability[key]
+	if ok && now.Before(entry.expiresAt) {
+		a.usageCache.mu.Unlock()
+		return entry.value, nil
+	}
+	a.usageCache.mu.Unlock()
+
+	groupKey := "observability:" + key
+	value, err, _ := a.usageCache.group.Do(groupKey, func() (any, error) {
+		response, err := loader(ctx)
+		if err != nil {
+			return usageObservabilityResponse{}, err
+		}
+		a.usageCache.mu.Lock()
+		if a.usageCache.observability == nil {
+			a.usageCache.observability = map[string]usageCacheEntry[usageObservabilityResponse]{}
+		}
+		storedAt := time.Now()
+		for cachedKey, cachedEntry := range a.usageCache.observability {
+			if !storedAt.Before(cachedEntry.expiresAt) {
+				delete(a.usageCache.observability, cachedKey)
+			}
+		}
+		a.usageCache.observability[key] = usageCacheEntry[usageObservabilityResponse]{
+			value:     response,
+			expiresAt: storedAt.Add(usageObservabilityCacheTTL),
+		}
+		a.usageCache.mu.Unlock()
+		return response, nil
+	})
+	if err != nil {
+		return usageObservabilityResponse{}, err
+	}
+	return value.(usageObservabilityResponse), nil
 }
 
 func (a *App) invalidateUsagePrices() {

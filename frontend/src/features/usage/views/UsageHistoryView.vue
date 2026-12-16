@@ -28,19 +28,21 @@ import {
   Zap,
 } from '@lucide/vue'
 
-import { getUsageOptions, getUsageOverview } from '@/features/usage/api/usageApi'
+import { getUsageObservability, getUsageOptions, getUsageOverview } from '@/features/usage/api/usageApi'
 import { getCurrentUserQuota } from '@/features/users/api/usersApi'
 import ChartPanel from '@/features/usage/components/ChartPanel.vue'
 import UsageDonutChart from '@/features/usage/components/UsageDonutChart.vue'
 import UsageDashboardSkeleton from '@/features/usage/components/UsageDashboardSkeleton.vue'
+import UsageObservabilitySection from '@/features/usage/components/UsageObservabilitySection.vue'
 import UsageTrendChart from '@/features/usage/components/UsageTrendChart.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import type {
   DistributionItem,
   RankingItem,
+  RealtimeTrafficPoint,
   TrendPoint,
-  UsageDistributionsResponse,
   UsageFilters,
+  UsageObservabilityResponse,
   UsageOptionsResponse,
   UsageOverviewResponse,
   UsageRankingsResponse,
@@ -81,15 +83,6 @@ interface MetricCardConfig {
   icon: Component
   tone: string
   footnote: string
-}
-
-interface DistributionLegendItem {
-  key: string
-  label: string
-  value: number
-  recordsText: string
-  percentText: string
-  colorIndex: number
 }
 
 interface TokenBreakdownItem {
@@ -143,6 +136,10 @@ const todayTrends = ref<TrendPoint[]>([])
 const failedSummary = ref<UsageSummary | null>(null)
 const failedTrends = ref<TrendPoint[]>([])
 const trends = ref<TrendPoint[]>([])
+const realtimeTrends = ref<RealtimeTrafficPoint[]>([])
+const observability = ref<UsageObservabilityResponse | null>(null)
+const observabilityLoading = ref(false)
+const observabilityError = ref<string | null>(null)
 const userRanking = ref<RankingItem[]>([])
 const modelRanking = ref<RankingItem[]>([])
 const primaryRankingSort = ref<RankingSort>('cost')
@@ -152,7 +149,6 @@ const trendSeriesVisibility = reactive<Record<TrendSeriesKey, boolean>>({
   tokens: true,
   failed: true,
 })
-const distributions = ref<UsageDistributionsResponse>({ providers: [], models: [], endpoints: [] })
 const failedEndpointDistribution = ref<DistributionItem[]>([])
 const options = ref<UsageOptionsResponse>({
   users: [],
@@ -171,16 +167,6 @@ function normalizeUsageOptions(nextOptions: UsageOptionsResponse): UsageOptionsR
     models: nextOptions.models ?? [],
     sources: nextOptions.sources ?? [],
     endpoints: nextOptions.endpoints ?? [],
-  }
-}
-
-function normalizeUsageDistributions(
-  nextDistributions: Partial<UsageDistributionsResponse> | undefined,
-): UsageDistributionsResponse {
-  return {
-    providers: nextDistributions?.providers ?? [],
-    models: nextDistributions?.models ?? [],
-    endpoints: nextDistributions?.endpoints ?? [],
   }
 }
 
@@ -623,7 +609,7 @@ async function refresh({ silent = false }: RefreshOptions = {}) {
       ? descriptionRanking(overview).items
       : (overview.user_ranking ?? emptyRanking('user')).items
     modelRanking.value = (overview.model_ranking ?? emptyRanking('model')).items
-    distributions.value = normalizeUsageDistributions(overview.distributions)
+    realtimeTrends.value = overview.realtime_trends ?? []
     todayTrends.value = overview.today_trends ?? []
     failedSummary.value = overview.failed_summary ?? null
     failedTrends.value = overview.failed_trends ?? []
@@ -639,9 +625,31 @@ async function refresh({ silent = false }: RefreshOptions = {}) {
       quotaStatus.value = null
     }
 
+    let observabilityFailed = false
+    if (!silent) {
+      observabilityLoading.value = true
+      observabilityError.value = null
+      const observabilityFilters = usedServerDefaultRange
+        ? { ...filters, start: overview.summary.start, end: overview.summary.end }
+        : filters
+      try {
+        observability.value = await getUsageObservability(observabilityFilters)
+      } catch (error) {
+        observabilityFailed = true
+        observabilityError.value = errorText(
+          error,
+          '加载可观测性数据失败',
+          'Failed to load observability data',
+        )
+      } finally {
+        observabilityLoading.value = false
+      }
+    }
+
     auxiliaryError.value =
       optionsResult.status === 'rejected' ||
-      quotaResult.status === 'rejected'
+      quotaResult.status === 'rejected' ||
+      observabilityFailed
         ? t('部分辅助指标加载失败', 'Some auxiliary metrics failed to load')
         : null
 
@@ -717,19 +725,6 @@ function distributionMarkerStyle(index: number): Record<string, string> {
   return {
     '--distribution-color': `var(${color.token}, ${color.fallback})`,
   }
-}
-
-function distributionLegendItems(items: DistributionItem[]): DistributionLegendItem[] {
-  const totalRecords = items.reduce((sum, item) => sum + item.records, 0)
-
-  return items.map((item, index) => ({
-    key: item.key,
-    label: item.label,
-    value: item.records,
-    recordsText: formatCompact(item.records),
-    percentText: totalRecords > 0 ? `${Math.round((item.records / totalRecords) * 100)}%` : '0%',
-    colorIndex: index,
-  }))
 }
 
 function formatPercent(value: number): string {
@@ -919,6 +914,15 @@ function formatTrendBucket(value: string): string {
   const formatted = formatDateTime(value)
   return formatted === '-' ? value : formatted
 }
+
+function formatRealtimeBucket(value: string): string {
+  const formatted = formatDateTime(value)
+  return formatted === '-' ? value : formatted.slice(5, 16)
+}
+
+const realtimeTrafficEmpty = computed(() =>
+  !realtimeTrends.value.some((item) => item.records > 0),
+)
 
 const trendLegendItems = computed<Array<{ key: TrendSeriesKey; label: string; color: string }>>(() => [
   { key: 'requests', label: t('成功请求', 'Successful requests'), color: 'var(--chart-2)' },
@@ -1115,13 +1119,6 @@ const anomalyStats = computed(() => [
     tone: (summary.value?.unpriced_records ?? 0) > 0 ? 'warning' : 'success',
   }] : []),
 ])
-
-const providerDistributionLegend = computed(() =>
-  distributionLegendItems(distributions.value.providers),
-)
-const endpointDistributionLegend = computed(() =>
-  distributionLegendItems(distributions.value.endpoints),
-)
 
 let autoRefreshTimer: number | undefined
 
@@ -1346,275 +1343,227 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="dashboard-columns">
-          <div class="dashboard-column dashboard-column-left">
-            <section class="panel heatmap-panel area-heatmap">
-              <div class="panel-heading-row dashboard-panel-heading">
-                <h2 class="section-title">{{ t('小时活跃（今日）', 'Hourly activity (today)') }}</h2>
-              </div>
-              <div class="panel-inner compact-panel-inner">
-                <div class="heatmap-groups">
-                  <div class="heatmap-group is-records">
-                    <div class="heatmap-group-heading">
-                      <span>{{ t('请求数', 'Requests') }}</span>
-                      <strong>{{ t(`${formatInteger(todayRecordTotal)} 次`, `${formatInteger(todayRecordTotal)} requests`) }}</strong>
-                    </div>
-                    <div class="hour-heatmap is-records" :aria-label="t('今日请求数小时活跃热力图', 'Today hourly request heatmap')">
-                      <div
-                        v-for="item in hourActivityItems"
-                        :key="`records-${item.hour}`"
-                        class="hour-cell"
-                        :class="{ 'is-empty': item.records === 0 }"
-                        :style="item.recordStyle"
-                        :title="item.recordTitle"
-                      >
-                        <span>{{ item.label }}</span>
-                      </div>
+          <section class="panel heatmap-panel area-heatmap">
+            <div class="panel-heading-row dashboard-panel-heading">
+              <h2 class="section-title">{{ t('小时活跃（今日）', 'Hourly activity (today)') }}</h2>
+            </div>
+            <div class="panel-inner compact-panel-inner">
+              <div class="heatmap-groups">
+                <div class="heatmap-group is-records">
+                  <div class="heatmap-group-heading">
+                    <span>{{ t('请求数', 'Requests') }}</span>
+                    <strong>{{ t(`${formatInteger(todayRecordTotal)} 次`, `${formatInteger(todayRecordTotal)} requests`) }}</strong>
+                  </div>
+                  <div class="hour-heatmap is-records" :aria-label="t('今日请求数小时活跃热力图', 'Today hourly request heatmap')">
+                    <div
+                      v-for="item in hourActivityItems"
+                      :key="`records-${item.hour}`"
+                      class="hour-cell"
+                      :class="{ 'is-empty': item.records === 0 }"
+                      :style="item.recordStyle"
+                      :title="item.recordTitle"
+                    >
+                      <span>{{ item.label }}</span>
                     </div>
                   </div>
-                  <div class="heatmap-group is-tokens">
-                    <div class="heatmap-group-heading">
-                      <span>Token</span>
-                      <strong>{{ formatCompact(todayTokenTotal) }}</strong>
-                    </div>
-                    <div class="hour-heatmap is-tokens" :aria-label="t('今日 Token 小时活跃热力图', 'Today hourly token heatmap')">
-                      <div
-                        v-for="item in hourActivityItems"
-                        :key="`tokens-${item.hour}`"
-                        class="hour-cell"
-                        :class="{ 'is-empty': item.tokens === 0 }"
-                        :style="item.tokenStyle"
-                        :title="item.tokenTitle"
-                      >
-                        <span>{{ item.label }}</span>
-                      </div>
+                </div>
+                <div class="heatmap-group is-tokens">
+                  <div class="heatmap-group-heading">
+                    <span>Token</span>
+                    <strong>{{ formatCompact(todayTokenTotal) }}</strong>
+                  </div>
+                  <div class="hour-heatmap is-tokens" :aria-label="t('今日 Token 小时活跃热力图', 'Today hourly token heatmap')">
+                    <div
+                      v-for="item in hourActivityItems"
+                      :key="`tokens-${item.hour}`"
+                      class="hour-cell"
+                      :class="{ 'is-empty': item.tokens === 0 }"
+                      :style="item.tokenStyle"
+                      :title="item.tokenTitle"
+                    >
+                      <span>{{ item.label }}</span>
                     </div>
                   </div>
                 </div>
               </div>
-            </section>
-
-            <ChartPanel
-              class="distribution-panel area-provider"
-              :title="t('服务商分布', 'Provider distribution')"
-              :empty="distributions.providers.length === 0"
-              :loading="isLoading"
-              :compact-footer="providerDistributionLegend.length <= 1"
-            >
-              <template #chart>
-                <UsageDonutChart
-                  :items="providerDistributionLegend"
-                  :center-value="formatCompact(distributions.providers.reduce((sum, item) => sum + item.records, 0))"
-                  :center-label="t('服务商', 'Providers')"
-                />
-              </template>
-              <ol
-                class="distribution-legend"
-                :class="{ 'is-single': providerDistributionLegend.length === 1 }"
-                :aria-label="t('服务商分布图例', 'Provider distribution legend')"
-              >
-                <li
-                  v-for="item in providerDistributionLegend"
+            </div>
+          </section>
+          <section class="panel anomaly-panel area-anomaly">
+            <div class="panel-heading-row dashboard-panel-heading">
+              <h2 class="section-title">{{ t('异常概览', 'Anomaly overview') }}</h2>
+              <Button v-if="canOpenRecords" size="sm" variant="ghost" @click="goRecords({ failed: true })">
+                {{ t('更多', 'More') }}
+              </Button>
+            </div>
+            <div class="panel-inner compact-panel-inner">
+              <div class="anomaly-stat-grid">
+                <div
+                  v-for="item in anomalyStats"
                   :key="item.key"
-                  class="distribution-legend-item"
+                  class="anomaly-stat"
+                  :class="`is-${item.tone}`"
                 >
-                  <span
-                    class="distribution-marker"
-                    :style="distributionMarkerStyle(item.colorIndex)"
-                    aria-hidden="true"
-                  />
-                  <span class="distribution-label" :title="item.label">{{ item.label }}</span>
-                  <span class="distribution-count">{{ item.recordsText }}</span>
-                  <span class="distribution-percent">{{ item.percentText }}</span>
-                </li>
-              </ol>
-            </ChartPanel>
-          </div>
-
-          <div class="dashboard-column dashboard-column-middle">
-            <section class="panel anomaly-panel area-anomaly">
-              <div class="panel-heading-row dashboard-panel-heading">
-                <h2 class="section-title">{{ t('异常概览', 'Anomaly overview') }}</h2>
-                <Button v-if="canOpenRecords" size="sm" variant="ghost" @click="goRecords({ failed: true })">
-                  {{ t('更多', 'More') }}
-                </Button>
-              </div>
-              <div class="panel-inner compact-panel-inner">
-                <div class="anomaly-stat-grid">
-                  <div
-                    v-for="item in anomalyStats"
-                    :key="item.key"
-                    class="anomaly-stat"
-                    :class="`is-${item.tone}`"
-                  >
-                    <span>{{ item.label }}</span>
-                    <strong>{{ item.value }}</strong>
-                  </div>
-                </div>
-                <div class="top-failed-endpoint">
-                  <span>{{ t('Top 失败接口', 'Top failed endpoint') }}</span>
-                  <strong :title="topFailedEndpoint?.label ?? t('暂无失败接口', 'No failed endpoints')">
-                    {{ topFailedEndpoint?.label ?? t('暂无失败接口', 'No failed endpoints') }}
-                  </strong>
-                </div>
-                <div class="recent-failed-list">
-                  <div v-if="recentFailedRows.length === 0" class="empty-inline">
-                    {{ t('当前范围暂无失败请求', 'No failed requests in the current range') }}
-                  </div>
-                  <component
-                    :is="canOpenRecords ? 'button' : 'div'"
-                    v-for="item in recentFailedRows"
-                    v-else
-                    :key="item.bucket"
-                    class="recent-failed-row"
-                    :class="{ 'is-static': !canOpenRecords }"
-                    :type="canOpenRecords ? 'button' : undefined"
-                    @click="canOpenRecords ? goRecords({ failed: true }) : undefined"
-                  >
-                    <span>{{ formatTrendBucket(item.bucket) }}</span>
-                    <strong>{{ t(`${formatInteger(item.records)} 次`, `${formatInteger(item.records)} requests`) }}</strong>
-                    <em>{{ formatCompact(item.total_tokens) }} Token</em>
-                  </component>
+                  <span>{{ item.label }}</span>
+                  <strong>{{ item.value }}</strong>
                 </div>
               </div>
-            </section>
-
-            <ChartPanel
-              class="distribution-panel area-endpoint"
-              :title="t('接口分布', 'Endpoint distribution')"
-              :empty="distributions.endpoints.length === 0"
-              :loading="isLoading"
-              :compact-footer="endpointDistributionLegend.length <= 1"
-            >
-              <template #chart>
-                <UsageDonutChart
-                  :items="endpointDistributionLegend"
-                  :center-value="formatCompact(distributions.endpoints.reduce((sum, item) => sum + item.records, 0))"
-                  :center-label="t('接口', 'Endpoints')"
-                />
-              </template>
-              <ol
-                class="distribution-legend"
-                :class="{ 'is-single': endpointDistributionLegend.length === 1 }"
-                :aria-label="t('接口分布图例', 'Endpoint distribution legend')"
-              >
-                <li
-                  v-for="item in endpointDistributionLegend"
-                  :key="item.key"
-                  class="distribution-legend-item"
+              <div class="top-failed-endpoint">
+                <span>{{ t('Top 失败接口', 'Top failed endpoint') }}</span>
+                <strong :title="topFailedEndpoint?.label ?? t('暂无失败接口', 'No failed endpoints')">
+                  {{ topFailedEndpoint?.label ?? t('暂无失败接口', 'No failed endpoints') }}
+                </strong>
+              </div>
+              <div class="recent-failed-list">
+                <div v-if="recentFailedRows.length === 0" class="empty-inline">
+                  {{ t('当前范围暂无失败请求', 'No failed requests in the current range') }}
+                </div>
+                <component
+                  :is="canOpenRecords ? 'button' : 'div'"
+                  v-for="item in recentFailedRows"
+                  v-else
+                  :key="item.bucket"
+                  class="recent-failed-row"
+                  :class="{ 'is-static': !canOpenRecords }"
+                  :type="canOpenRecords ? 'button' : undefined"
+                  @click="canOpenRecords ? goRecords({ failed: true }) : undefined"
                 >
-                  <span
-                    class="distribution-marker"
-                    :style="distributionMarkerStyle(item.colorIndex)"
-                    aria-hidden="true"
-                  />
-                  <span class="distribution-label" :title="item.label">{{ item.label }}</span>
-                  <span class="distribution-count">{{ item.recordsText }}</span>
-                  <span class="distribution-percent">{{ item.percentText }}</span>
-                </li>
-              </ol>
-            </ChartPanel>
-          </div>
-
-          <div class="dashboard-column dashboard-column-right">
-            <section class="panel ranking-panel area-primary-ranking">
-              <div class="panel-heading-row dashboard-panel-heading">
-                <h2 class="section-title">{{ rankingTitle }}</h2>
-                <Select :model-value="primaryRankingSort" @update:model-value="handlePrimaryRankingSortChange">
-                  <SelectTrigger class="ranking-sort-select" size="sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="end">
-                    <SelectGroup>
-                      <SelectItem
-                        v-for="option in rankingSortOptions"
-                        :key="option.value"
-                        :value="option.value"
-                      >
-                        {{ option.label }}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                  <span>{{ formatTrendBucket(item.bucket) }}</span>
+                  <strong>{{ t(`${formatInteger(item.records)} 次`, `${formatInteger(item.records)} requests`) }}</strong>
+                  <em>{{ formatCompact(item.total_tokens) }} Token</em>
+                </component>
               </div>
-              <div class="panel-inner compact-panel-inner">
-                <div class="ranking-list">
-                  <div v-if="primaryRankingRows.length === 0" class="empty-inline">{{ t('暂无排行数据', 'No ranking data') }}</div>
-                  <div
-                    v-for="(row, index) in primaryRankingRows"
-                    v-else
-                    :key="row.key"
-                    class="ranking-row"
-                    :style="rankingBarStyle(rankingMetricValue(row, primaryRankingSort), maxPrimaryRankingValue)"
-                  >
-                    <span class="ranking-index">{{ index + 1 }}</span>
-                    <div class="ranking-main">
-                      <div class="ranking-label-line">
-                        <strong :title="row.label">{{ row.label }}</strong>
-                        <span>{{ rankingRequestTokenText(row) }}</span>
-                      </div>
-                      <div class="ranking-track" aria-hidden="true"><span /></div>
+            </div>
+          </section>
+          <section class="panel ranking-panel area-primary-ranking">
+            <div class="panel-heading-row dashboard-panel-heading">
+              <h2 class="section-title">{{ rankingTitle }}</h2>
+              <Select :model-value="primaryRankingSort" @update:model-value="handlePrimaryRankingSortChange">
+                <SelectTrigger class="ranking-sort-select" size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectGroup>
+                    <SelectItem
+                      v-for="option in rankingSortOptions"
+                      :key="option.value"
+                      :value="option.value"
+                    >
+                      {{ option.label }}
+                    </SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="panel-inner compact-panel-inner">
+              <div class="ranking-list">
+                <div v-if="primaryRankingRows.length === 0" class="empty-inline">{{ t('暂无排行数据', 'No ranking data') }}</div>
+                <div
+                  v-for="(row, index) in primaryRankingRows"
+                  v-else
+                  :key="row.key"
+                  class="ranking-row"
+                  :style="rankingBarStyle(rankingMetricValue(row, primaryRankingSort), maxPrimaryRankingValue)"
+                >
+                  <span class="ranking-index">{{ index + 1 }}</span>
+                  <div class="ranking-main">
+                    <div class="ranking-label-line">
+                      <strong :title="row.label">{{ row.label }}</strong>
+                      <span>{{ rankingRequestTokenText(row) }}</span>
                     </div>
-                    <div class="ranking-values">
-                      <MoneyAmount :value="row.estimated_cost_usd" />
-                    </div>
-                    <Button v-if="canOpenRecords" size="xs" variant="ghost" @click="goRecords(rankingFilters(row))">
-                      {{ t('明细', 'Records') }}
-                    </Button>
+                    <div class="ranking-track" aria-hidden="true"><span /></div>
                   </div>
+                  <div class="ranking-values">
+                    <MoneyAmount :value="row.estimated_cost_usd" />
+                  </div>
+                  <Button v-if="canOpenRecords" size="xs" variant="ghost" @click="goRecords(rankingFilters(row))">
+                    {{ t('明细', 'Records') }}
+                  </Button>
                 </div>
               </div>
-            </section>
+            </div>
+          </section>
 
-            <section class="panel ranking-panel area-model-ranking">
-              <div class="panel-heading-row dashboard-panel-heading">
-                <h2 class="section-title">{{ t('模型排行', 'Model ranking') }}</h2>
-                <Select :model-value="modelRankingSort" @update:model-value="handleModelRankingSortChange">
-                  <SelectTrigger class="ranking-sort-select" size="sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="end">
-                    <SelectGroup>
-                      <SelectItem
-                        v-for="option in rankingSortOptions"
-                        :key="option.value"
-                        :value="option.value"
-                      >
-                        {{ option.label }}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div class="panel-inner compact-panel-inner">
-                <div class="ranking-list">
-                  <div v-if="modelRankingRows.length === 0" class="empty-inline">{{ t('暂无模型数据', 'No model data') }}</div>
-                  <div
-                    v-for="(row, index) in modelRankingRows"
-                    v-else
-                    :key="row.key"
-                    class="ranking-row"
-                    :style="rankingBarStyle(rankingMetricValue(row, modelRankingSort), maxModelRankingValue)"
-                  >
-                    <span class="ranking-index">{{ index + 1 }}</span>
-                    <div class="ranking-main">
-                      <div class="ranking-label-line">
-                        <strong :title="row.label">{{ row.label }}</strong>
-                        <span>{{ rankingRequestTokenText(row) }}</span>
-                      </div>
-                      <div class="ranking-track" aria-hidden="true"><span /></div>
+          <section class="panel ranking-panel area-model-ranking">
+            <div class="panel-heading-row dashboard-panel-heading">
+              <h2 class="section-title">{{ t('模型排行', 'Model ranking') }}</h2>
+              <Select :model-value="modelRankingSort" @update:model-value="handleModelRankingSortChange">
+                <SelectTrigger class="ranking-sort-select" size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectGroup>
+                    <SelectItem
+                      v-for="option in rankingSortOptions"
+                      :key="option.value"
+                      :value="option.value"
+                    >
+                      {{ option.label }}
+                    </SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="panel-inner compact-panel-inner">
+              <div class="ranking-list">
+                <div v-if="modelRankingRows.length === 0" class="empty-inline">{{ t('暂无模型数据', 'No model data') }}</div>
+                <div
+                  v-for="(row, index) in modelRankingRows"
+                  v-else
+                  :key="row.key"
+                  class="ranking-row"
+                  :style="rankingBarStyle(rankingMetricValue(row, modelRankingSort), maxModelRankingValue)"
+                >
+                  <span class="ranking-index">{{ index + 1 }}</span>
+                  <div class="ranking-main">
+                    <div class="ranking-label-line">
+                      <strong :title="row.label">{{ row.label }}</strong>
+                      <span>{{ rankingRequestTokenText(row) }}</span>
                     </div>
-                    <div class="ranking-values">
-                      <MoneyAmount :value="row.estimated_cost_usd" />
-                    </div>
-                    <Button v-if="canOpenRecords" size="xs" variant="ghost" @click="goRecords(modelFilters(row))">
-                      {{ t('明细', 'Records') }}
-                    </Button>
+                    <div class="ranking-track" aria-hidden="true"><span /></div>
                   </div>
+                  <div class="ranking-values">
+                    <MoneyAmount :value="row.estimated_cost_usd" />
+                  </div>
+                  <Button v-if="canOpenRecords" size="xs" variant="ghost" @click="goRecords(modelFilters(row))">
+                    {{ t('明细', 'Records') }}
+                  </Button>
                 </div>
               </div>
-            </section>
-          </div>
+            </div>
+          </section>
+
+          <ChartPanel
+            class="usage-trend-panel realtime-traffic-panel area-realtime"
+            :title="t('实时流量（最近 3 小时）', 'Realtime traffic (last 3 hours)')"
+            :empty="realtimeTrafficEmpty"
+            :loading="isLoading"
+          >
+            <template #chart>
+              <UsageTrendChart
+                :data="realtimeTrends"
+                :requests-visible="true"
+                :tokens-visible="false"
+                :failed-visible="true"
+                :requests-label="t('成功请求', 'Successful requests')"
+                :failed-label="t('失败请求', 'Failed requests')"
+                :format-bucket="formatRealtimeBucket"
+              />
+            </template>
+            <template #actions>
+              <div class="realtime-traffic-legend" :aria-label="t('实时流量图例', 'Realtime traffic legend')">
+                <span class="is-requests"><i aria-hidden="true" />{{ t('成功请求', 'Successful requests') }}</span>
+                <span class="is-failed"><i aria-hidden="true" />{{ t('失败请求', 'Failed requests') }}</span>
+              </div>
+            </template>
+          </ChartPanel>
         </div>
+
+        <UsageObservabilitySection
+          :data="observability"
+          :loading="observabilityLoading"
+          :error="observabilityError ?? undefined"
+          @retry="refresh()"
+        />
       </div>
     </template>
   </section>
@@ -1813,15 +1762,11 @@ onBeforeUnmount(() => {
 
 .dashboard-columns {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: start;
+  grid-template-areas:
+    "heatmap anomaly primary"
+    "realtime realtime model";
+  align-items: stretch;
   --dashboard-card-height: 352px;
-}
-
-.dashboard-column {
-  display: grid;
-  align-content: start;
-  gap: 16px;
-  min-width: 0;
 }
 
 .area-trend,
@@ -1830,45 +1775,69 @@ onBeforeUnmount(() => {
 .area-heatmap,
 .area-primary-ranking,
 .area-model-ranking,
-.area-provider,
-.area-endpoint {
+.area-realtime {
   min-width: 0;
 }
 
 .area-heatmap {
+  grid-area: heatmap;
   order: 1;
 }
 
 .area-anomaly {
+  grid-area: anomaly;
   order: 2;
 }
 
 .area-primary-ranking {
+  grid-area: primary;
   order: 3;
 }
 
 .area-model-ranking {
+  grid-area: model;
   order: 4;
 }
 
-.area-provider {
+.area-realtime {
+  grid-area: realtime;
   order: 5;
-}
-
-.area-endpoint {
-  order: 6;
 }
 
 .area-anomaly,
 .area-heatmap,
-.area-provider,
-.area-endpoint {
+.area-primary-ranking,
+.area-model-ranking,
+.area-realtime {
   height: var(--dashboard-card-height);
 }
 
-.area-primary-ranking,
-.area-model-ranking {
-  height: var(--dashboard-card-height);
+.realtime-traffic-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.realtime-traffic-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.realtime-traffic-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.realtime-traffic-legend .is-requests i {
+  background: var(--chart-2);
+}
+
+.realtime-traffic-legend .is-failed i {
+  background: var(--cpa-danger);
 }
 
 .usage-trend-panel.chart-panel {
@@ -2529,6 +2498,10 @@ onBeforeUnmount(() => {
 @media (max-width: 1320px) {
   .dashboard-columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "heatmap anomaly"
+      "primary model"
+      "realtime realtime";
   }
 
   .field-row,
@@ -2545,41 +2518,48 @@ onBeforeUnmount(() => {
   }
 
   .dashboard-top-grid,
-  .dashboard-columns,
-  .dashboard-column {
+  .dashboard-columns {
     display: contents;
   }
 
   .area-trend {
+    grid-area: auto;
     grid-column: auto;
     order: 1;
   }
 
   .area-anomaly {
+    grid-area: auto;
     order: 2;
   }
 
   .area-token {
+    grid-area: auto;
     order: 3;
   }
 
   .area-heatmap {
+    grid-area: auto;
     order: 4;
   }
 
   .area-primary-ranking {
+    grid-area: auto;
     order: 5;
   }
 
   .area-model-ranking {
+    grid-area: auto;
     order: 6;
   }
 
-  .area-provider {
+  .area-realtime {
+    grid-area: auto;
     order: 7;
   }
 
-  .area-endpoint {
+  .observability-section {
+    grid-area: auto;
     order: 8;
   }
 
@@ -2587,8 +2567,7 @@ onBeforeUnmount(() => {
   .area-heatmap,
   .area-primary-ranking,
   .area-model-ranking,
-  .area-provider,
-  .area-endpoint {
+  .area-realtime {
     height: auto;
   }
 

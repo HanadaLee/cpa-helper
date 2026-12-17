@@ -80,6 +80,70 @@ async function expectTruncatedTagBadge(page: Page, name: string) {
   expect(style.scrollLeft).toBe(0)
 }
 
+test('sidebar fits full navigation at review height and scrolls internally without native chrome', async ({ page }) => {
+  await mockAdmin(page)
+  await page.setViewportSize({ width: 1012, height: 821 })
+  await page.goto('/admin/tags')
+
+  const sidebar = page.locator('.app-sidebar')
+  const menu = sidebar.locator('.sider-menu')
+  const navigation = sidebar.locator('[data-navigation="true"]')
+  const header = sidebar.locator('[data-sidebar="header"]')
+  const footer = sidebar.locator('[data-sidebar="footer"]')
+  await expect(navigation).toHaveCount(17)
+  await expect.poll(() => menu.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true)
+  await expect.poll(() => navigation.evaluateAll(elements => elements.every(element => {
+    const bounds = element.getBoundingClientRect()
+    return bounds.top >= 0 && bounds.bottom <= window.innerHeight
+  }))).toBe(true)
+  expect(await navigation.evaluateAll(elements => [...new Set(elements.map(element => `${getComputedStyle(element).fontSize}/${element.getBoundingClientRect().height}`))])).toEqual(['14px/32'])
+  expect(await sidebar.locator('[data-sidebar="group-label"]').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))).toEqual([24, 24, 24, 24, 24])
+  await page.screenshot({ path: 'test-results/sidebar-review-821.png', animations: 'disabled' })
+
+  await page.setViewportSize({ width: 1012, height: 640 })
+  await expect.poll(() => menu.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+  expect(await menu.evaluate(element => {
+    const computed = getComputedStyle(element)
+    return { overflowY: computed.overflowY, scrollbarWidth: computed.scrollbarWidth, overscrollBehaviorY: computed.overscrollBehaviorY, horizontalOverflow: element.scrollWidth - element.clientWidth }
+  })).toEqual({ overflowY: 'auto', scrollbarWidth: 'none', overscrollBehaviorY: 'contain', horizontalOverflow: 0 })
+  expect(await page.evaluate(() => ({ document: document.documentElement.scrollHeight - window.innerHeight, body: document.body.scrollHeight - window.innerHeight }))).toEqual({ document: 0, body: 0 })
+  const pinnedEdges = async () => ({
+    header: await header.evaluate(element => element.getBoundingClientRect().toJSON()),
+    footer: await footer.evaluate(element => element.getBoundingClientRect().toJSON()),
+  })
+  const edgesBefore = await pinnedEdges()
+  const menuBox = await menu.boundingBox()
+  expect(menuBox).not.toBeNull()
+  await page.mouse.move(menuBox!.x + menuBox!.width / 2, menuBox!.y + menuBox!.height / 2)
+  await page.mouse.wheel(0, 180)
+  await expect.poll(() => menu.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  expect(await pinnedEdges()).toEqual(edgesBefore)
+
+  await menu.evaluate(element => { element.scrollTop = 0 })
+  await navigation.first().focus()
+  for (let index = 1; index < 17; index += 1) {
+    await page.keyboard.press('Tab')
+  }
+  await expect(navigation.last()).toBeFocused()
+  await expect(navigation.last()).toBeInViewport()
+  expect(await menu.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  expect(await pinnedEdges()).toEqual(edgesBefore)
+  await page.screenshot({ path: 'test-results/sidebar-review-640.png', animations: 'disabled' })
+
+  await page.getByRole('button', { name: /打开导航|Open navigation/ }).click()
+  await expect(page.locator('div[data-state="collapsed"][data-side="left"]')).toBeVisible()
+  await expect.poll(() => menu.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollHeight > element.clientHeight)).toBe(true)
+  const collapsedBox = await page.locator('[data-slot="sidebar-container"]').boundingBox()
+  const collapsedHeader = await header.boundingBox()
+  const collapsedFooter = await footer.boundingBox()
+  expect(collapsedBox).not.toBeNull()
+  expect(collapsedHeader).not.toBeNull()
+  expect(collapsedFooter).not.toBeNull()
+  expect(collapsedHeader!.y).toBeGreaterThanOrEqual(collapsedBox!.y)
+  expect(collapsedFooter!.y + collapsedFooter!.height).toBeLessThanOrEqual(collapsedBox!.y + collapsedBox!.height + 1)
+  expect(collapsedHeader!.y + collapsedHeader!.height).toBeLessThanOrEqual(collapsedFooter!.y)
+})
+
 test('tag management creates user and resource tags with the new API contract', async ({ page }) => {
   await mockAdmin(page)
   let savedUserTag: Record<string, unknown> | null = null

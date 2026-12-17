@@ -137,10 +137,11 @@ const overview = {
   options: {
     users: [ranking('Alice', 34)],
     api_key_descriptions: [],
-    providers: ['fixture-provider'],
     models: ['fixture-model'],
     sources: [],
     endpoints: ['/v1/responses'],
+    user_tags: [{ id: 7, name: 'VIP' }, { id: 8, name: 'Team' }],
+    resource_tags: [{ id: 12, name: 'Production' }, { id: 13, name: 'Staging' }],
   },
   today_trends: trend,
   failed_summary: { ...summary, total_records: 5, failed_records: 5, success_records: 0 },
@@ -273,7 +274,6 @@ async function mockLayoutApis(page: Page) {
     }
     if (pathname === '/api/account/quota') return route.fulfill({ json: quota })
     if (pathname === '/api/users') return route.fulfill({ json: [user] })
-    if (pathname === '/api/access/user-tags') return route.fulfill({ json: { items: [], sync: { last_success_at: null, last_error: '', updated_at: null } } })
     if (pathname === '/api/api-keys') return route.fulfill({ json: [apiKey] })
     if (pathname === '/api/account/model-request') return route.fulfill({ json: {
       model_request_url: 'https://fixture.example.test',
@@ -355,6 +355,45 @@ test('usage requests cap an end time beyond now and the picker applies the cappe
   await expect.poll(() => requestedEnds.at(-1)).toBe('2026-12-17T14:30:00+08:00')
   await expect(page.locator('[data-slot="date-time-range-end"]')).toHaveText('2026-12-17 14:30')
   await expect(page).not.toHaveURL(/2026-12-20/)
+})
+
+test('usage analytics, billing and request records filter by user and resource tags without a provider filter', async ({ page }) => {
+  await mockLayoutApis(page)
+  const queries = new Map<string, URLSearchParams[]>()
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (!url.pathname.startsWith('/api/usage/')) return
+    queries.set(url.pathname, [...(queries.get(url.pathname) ?? []), url.searchParams])
+  })
+
+  await page.goto('/admin/usage?provider=legacy&user_tag_id=7&resource_tag_id=12')
+  await expect(page.locator('[data-page-title]')).toHaveText('用量分析')
+  await expect(page.getByRole('combobox', { name: '服务商', exact: true })).toHaveCount(0)
+  const userTag = page.getByRole('combobox', { name: '用户标签', exact: true })
+  const resourceTag = page.getByRole('combobox', { name: '资源标签', exact: true })
+  await expect(userTag).toContainText('VIP')
+  await expect(resourceTag).toContainText('Production')
+  await expect.poll(() => {
+    const params = queries.get('/api/usage/overview')?.at(-1)
+    return params ? [params.get('user_tag_id'), params.get('resource_tag_id'), params.get('provider')] : []
+  }).toEqual(['7', '12', null])
+  await expect(page).not.toHaveURL(/provider=/)
+
+  await userTag.click()
+  await page.getByRole('option', { name: '清除筛选', exact: true }).click()
+  await expect(page).not.toHaveURL(/user_tag_id=/)
+  await expect(page).toHaveURL(/resource_tag_id=12/)
+  await expect.poll(() => queries.get('/api/usage/overview')?.at(-1)?.get('user_tag_id')).toBeNull()
+
+  await page.goto('/admin/records?provider=legacy&user_tag_id=7&resource_tag_id=12')
+  await expect(page.locator('[data-page-title]')).toHaveText('请求明细')
+  await expect(page.getByRole('combobox', { name: '服务商', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toContainText('VIP')
+  await expect(page.getByRole('combobox', { name: '资源标签', exact: true })).toContainText('Production')
+  await expect.poll(() => {
+    const params = queries.get('/api/usage/records')?.at(-1)
+    return params ? [params.get('user_tag_id'), params.get('resource_tag_id'), params.get('provider')] : []
+  }).toEqual(['7', '12', null])
 })
 
 test('usage, user and API-key monetary layouts stay readable across sorting and narrow screens', async ({ page }) => {

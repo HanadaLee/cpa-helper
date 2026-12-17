@@ -105,6 +105,11 @@ func requireRepricingUpdate(result sql.Result, err error) error {
 
 func (a *App) repriceUsage(ctx context.Context, admin *AuthUser, filters UsageFilters, revisions []string) (repricingPreview, error) {
 	var empty repricingPreview
+	var err error
+	filters, err = a.resolveUsageTagFilters(ctx, filters)
+	if err != nil {
+		return empty, err
+	}
 	previewOnly := revisions == nil
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: previewOnly})
 	if err != nil {

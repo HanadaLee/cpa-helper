@@ -19,6 +19,10 @@ func (a *App) exportUsageBilling(w http.ResponseWriter, r *http.Request, filters
 	if err != nil {
 		return err
 	}
+	filters, err = a.resolveUsageTagFilters(r.Context(), filters)
+	if err != nil {
+		return err
+	}
 	bill, err := a.buildUsageBilling(r.Context(), filters)
 	if err != nil {
 		return err
@@ -69,11 +73,17 @@ func billingWorkbook(bill usageBillingResponse, filters UsageFilters, english bo
 			}
 		}
 	}
+	if filters.UserTagID != nil {
+		filterLabels = append(filterLabels, text("用户标签", "User tag")+": "+filters.UserTagName)
+	}
+	if filters.ResourceTagID != nil {
+		filterLabels = append(filterLabels, text("资源标签", "Resource tag")+": "+filters.ResourceTagName)
+	}
 	for _, field := range []struct {
 		label string
 		value *string
 	}{
-		{text("服务商", "Provider"), filters.Provider}, {text("模型", "Model"), filters.Model},
+		{text("模型", "Model"), filters.Model},
 		{text("接口", "Endpoint"), filters.Endpoint}, {text("KEY 描述", "Key description"), filters.APIKeyDescription},
 		{text("来源", "Source"), filters.SourceKey}, {text("请求 ID", "Request ID"), filters.RequestID},
 	} {

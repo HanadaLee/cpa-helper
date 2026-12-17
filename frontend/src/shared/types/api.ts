@@ -476,8 +476,9 @@ export interface UsageFilters {
   start?: string | undefined
   end?: string | undefined
   user_id?: number | undefined
+  user_tag_id?: number | undefined
+  resource_tag_id?: number | undefined
   api_key_description?: string | undefined
-  provider?: string | undefined
   model?: string | undefined
   source_key?: string | undefined
   endpoint?: string | undefined
@@ -666,10 +667,16 @@ export interface UsageDistributionsResponse {
 export interface UsageOptionsResponse {
   users: RankingItem[]
   api_key_descriptions: RankingItem[]
-  providers: string[]
   models: string[]
   sources: UsageSourceOption[]
   endpoints: string[]
+  user_tags?: UsageTagOption[]
+  resource_tags?: UsageTagOption[]
+}
+
+export interface UsageTagOption {
+  id: number
+  name: string
 }
 
 export interface UsageSourceOption {

@@ -80,13 +80,13 @@ func TestUsageBillingFixedCostsAndRollups(t *testing.T) {
 				t.Fatalf("user filter: %+v %v", filtered, err)
 			}
 			assertUsageBillingHTTPResponse(t, a, filters, filtered)
-			model, provider, endpoint, failed := "model", "openai", "/v1/responses", true
-			filtered, err = a.buildUsageBilling(ctx, UsageFilters{Start: &start, End: &end, Model: &model, Provider: &provider, Endpoint: &endpoint, Failed: &failed})
+			model, endpoint, failed := "model", "/v1/responses", true
+			filtered, err = a.buildUsageBilling(ctx, UsageFilters{Start: &start, End: &end, Model: &model, Endpoint: &endpoint, Failed: &failed})
 			if err != nil || filtered.Summary.Records != 1 || filtered.Summary.UnpricedRecords != 1 {
 				t.Fatalf("dimension filters: %+v %v", filtered, err)
 			}
-			provider = "missing"
-			empty, err := a.buildUsageBilling(ctx, UsageFilters{Start: &start, End: &end, Provider: &provider})
+			missingModel := "missing"
+			empty, err := a.buildUsageBilling(ctx, UsageFilters{Start: &start, End: &end, Model: &missingModel})
 			if err != nil || empty.Summary.Records != 0 || len(empty.Items) != 3 {
 				t.Fatalf("zero users: %+v %v", empty, err)
 			}

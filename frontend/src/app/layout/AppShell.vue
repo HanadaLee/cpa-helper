@@ -331,8 +331,8 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
       </SidebarHeader>
 
       <SidebarContent class="sider-menu overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto">
-        <SidebarGroup v-for="section in navigationSections" :key="section.label" class="py-1">
-          <SidebarGroupLabel class="h-7 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-7">{{ section.label }}</SidebarGroupLabel>
+        <SidebarGroup v-for="section in navigationSections" :key="section.label" class="px-2 py-px">
+          <SidebarGroupLabel class="h-6 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-6">{{ section.label }}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem v-for="item in section.items" :key="item.key">
@@ -659,7 +659,7 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
 }
 
 .sidebar-brand-header {
-  padding: 12px;
+  padding: 10px 12px;
   overflow: hidden;
 }
 
@@ -689,7 +689,20 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
 }
 
 .sidebar-user-footer {
-  padding: 12px;
+  padding: 10px 12px;
+}
+
+.sider-menu {
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sider-menu::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .user-avatar {

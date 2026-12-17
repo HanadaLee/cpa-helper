@@ -446,7 +446,7 @@ test('request details render actual tier and canonical accounting without confus
       ttfb_ms: 5, ttfa_ms: 10, token_breakdown: { schema_version: 2, quality: 'complete', output: { total_tokens: 20 } } },
     raw_json: {},
   }
-  await page.route('**/api/usage/options*', route => route.fulfill({ json: { users: [], api_key_descriptions: [], providers: [], models: [], sources: [], endpoints: [] } }))
+  await page.route('**/api/usage/options*', route => route.fulfill({ json: { users: [], api_key_descriptions: [], models: [], sources: [], endpoints: [], user_tags: [], resource_tags: [] } }))
   await page.route('**/api/usage/records?*', route => route.fulfill({ json: { items: [record], total: 1, page: 1, page_size: 50, start: '2026-11-13T00:00:00+08:00', end: '2026-11-14T00:00:00+08:00' } }))
   await page.route('**/api/usage/records/1*', route => route.fulfill({ json: record }))
   await page.goto('/admin/records')

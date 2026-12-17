@@ -47,6 +47,7 @@ type usageSummaryResponse struct {
 	End              string   `json:"end"`
 	TotalRecords     int      `json:"total_records"`
 	TotalTokens      int      `json:"total_tokens"`
+	EstimatedCostUSD float64  `json:"estimated_cost_usd"`
 	AverageTTFTMS    *float64 `json:"average_ttft_ms"`
 	ZeroTokenRecords int      `json:"zero_token_records"`
 }
@@ -67,8 +68,16 @@ type usageOptionsTestResponse struct {
 		Key string `json:"key"`
 	} `json:"api_key_descriptions"`
 	Providers []string `json:"providers"`
-	Models    []string `json:"models"`
-	Sources   []struct {
+	UserTags  []struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	} `json:"user_tags"`
+	ResourceTags []struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	} `json:"resource_tags"`
+	Models  []string `json:"models"`
+	Sources []struct {
 		Key   string `json:"key"`
 		Label string `json:"label"`
 	} `json:"sources"`
@@ -447,7 +456,9 @@ func TestUsageOptionsRespectDateRange(t *testing.T) {
 	const optionsPath = "/api/usage/options?scope=admin&start=2026-05-16T00:00:00&end=2026-05-17T00:00:00"
 	options := usageOptionsTestResponse{}
 	requestJSON(t, handler, http.MethodGet, optionsPath, nil, cookies, &options)
-	assertStringSlice(t, options.Providers, []string{"openai"})
+	if options.Providers != nil {
+		t.Fatalf("removed provider filter options returned: %#v", options.Providers)
+	}
 	assertStringSlice(t, options.Models, []string{"gpt-5.5"})
 	if len(options.Sources) != 1 || options.Sources[0].Label != "code10001" || options.Sources[0].Key != sourceKeyForTest("code10001") {
 		t.Fatalf("source options = %#v, want only code10001", options.Sources)
@@ -463,7 +474,9 @@ func TestUsageOptionsRespectDateRange(t *testing.T) {
 	const overviewPath = "/api/usage/overview?scope=admin&start=2026-05-16T00:00:00&end=2026-05-17T00:00:00"
 	overview := usageOverviewOptionsResponse{}
 	requestJSON(t, handler, http.MethodGet, overviewPath, nil, cookies, &overview)
-	assertStringSlice(t, overview.Options.Providers, []string{"openai"})
+	if overview.Options.Providers != nil {
+		t.Fatalf("removed provider filter options returned: %#v", overview.Options.Providers)
+	}
 	assertStringSlice(t, overview.Options.Models, []string{"gpt-5.5"})
 	if len(overview.Options.Sources) != 1 || overview.Options.Sources[0].Label != "code10001" || overview.Options.Sources[0].Key != sourceKeyForTest("code10001") {
 		t.Fatalf("overview source options = %#v, want only code10001", overview.Options.Sources)

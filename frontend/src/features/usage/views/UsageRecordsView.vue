@@ -7,8 +7,8 @@ import {
   Cpu,
   Database,
   KeyRound,
+  Network,
   Route,
-  Server,
   UserRound,
 } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
@@ -110,10 +110,11 @@ const pageSize = ref(50)
 const options = ref<UsageOptionsResponse>({
   users: [],
   api_key_descriptions: [],
-  providers: [],
   models: [],
   sources: [],
   endpoints: [],
+  user_tags: [],
+  resource_tags: [],
 })
 
 function initialRange(): [number, number] | null {
@@ -176,9 +177,10 @@ const activeQuickRange = ref<QuickRangeKey | null>(
 )
 const filterForm = reactive({
   user_id: numberFromQuery(route.query.user_id),
+  user_tag_id: numberFromQuery(route.query.user_tag_id),
+  resource_tag_id: numberFromQuery(route.query.resource_tag_id),
   api_key_description:
     typeof route.query.api_key_description === 'string' ? route.query.api_key_description : null,
-  provider: typeof route.query.provider === 'string' ? route.query.provider : null,
   model: typeof route.query.model === 'string' ? route.query.model : null,
   source_key: typeof route.query.source_key === 'string' ? route.query.source_key : null,
   endpoint: typeof route.query.endpoint === 'string' ? route.query.endpoint : null,
@@ -224,7 +226,6 @@ function emptyRankingItem(
 function fallbackOptionsFromRecords(items: UsageRecordListItem[]): UsageOptionsResponse {
   const users = new Map<number, RankingItem>()
   const apiKeyDescriptions = new Map<string, RankingItem>()
-  const providers = new Set<string>()
   const models = new Set<string>()
   const endpoints = new Set<string>()
 
@@ -242,9 +243,6 @@ function fallbackOptionsFromRecords(items: UsageRecordListItem[]): UsageOptionsR
         emptyRankingItem(description, description, { api_key_description: description }),
       )
     }
-    if (item.provider) {
-      providers.add(item.provider)
-    }
     if (item.model) {
       models.add(item.model)
     }
@@ -256,10 +254,11 @@ function fallbackOptionsFromRecords(items: UsageRecordListItem[]): UsageOptionsR
   return {
     users: [...users.values()],
     api_key_descriptions: [...apiKeyDescriptions.values()],
-    providers: [...providers].sort(),
     models: [...models].sort(),
     sources: [],
     endpoints: [...endpoints].sort(),
+    user_tags: [],
+    resource_tags: [],
   }
 }
 
@@ -273,10 +272,11 @@ function normalizeUsageOptions(
     api_key_descriptions: nextOptions?.api_key_descriptions?.length
       ? nextOptions.api_key_descriptions
       : fallback.api_key_descriptions,
-    providers: nextOptions?.providers?.length ? nextOptions.providers : fallback.providers,
     models: nextOptions?.models?.length ? nextOptions.models : fallback.models,
     sources: nextOptions?.sources ?? fallback.sources,
     endpoints: nextOptions?.endpoints?.length ? nextOptions.endpoints : fallback.endpoints,
+    user_tags: nextOptions?.user_tags ?? fallback.user_tags,
+    resource_tags: nextOptions?.resource_tags ?? fallback.resource_tags,
   }
 }
 
@@ -288,10 +288,11 @@ const selectOptions = computed(() => ({
     label: apiKeyFilterLabel(item),
     value: item.key,
   })),
-  providers: options.value.providers.map((item) => ({ label: item, value: item })),
   models: options.value.models.map((item) => ({ label: item, value: item })),
   sources: options.value.sources.map((item) => ({ label: item.label, value: item.key })),
   endpoints: options.value.endpoints.map((item) => ({ label: item, value: item })),
+  userTags: (options.value.user_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
+  resourceTags: (options.value.resource_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
 }))
 
 const isAccountScope = computed(() => props.scope === 'account')
@@ -321,16 +322,6 @@ function quickRangeFromQuery(): QuickRangeKey | null {
 
 const filterComboboxes = computed<UsageFilterCombobox[]>(() => {
   const items: UsageFilterCombobox[] = [
-    {
-      key: 'provider',
-      icon: Server,
-      value: filterForm.provider,
-      options: selectOptions.value.providers,
-      placeholder: t('服务商', 'Provider'),
-      searchPlaceholder: t('搜索服务商', 'Search providers'),
-      emptyText: t('没有匹配的服务商', 'No matching providers'),
-      onChange: handleProviderChange,
-    },
     {
       key: 'model',
       icon: Cpu,
@@ -375,6 +366,28 @@ const filterComboboxes = computed<UsageFilterCombobox[]>(() => {
       emptyText: t('没有匹配的来源', 'No matching sources'),
       onChange: handleSourceChange,
     })
+    items.push(
+      {
+        key: 'user-tag',
+        icon: UserRound,
+        value: filterForm.user_tag_id,
+        options: selectOptions.value.userTags,
+        placeholder: t('用户标签', 'User tag'),
+        searchPlaceholder: t('搜索用户标签', 'Search user tags'),
+        emptyText: t('没有匹配的用户标签', 'No matching user tags'),
+        onChange: handleUserTagChange,
+      },
+      {
+        key: 'resource-tag',
+        icon: Network,
+        value: filterForm.resource_tag_id,
+        options: selectOptions.value.resourceTags,
+        placeholder: t('资源标签', 'Resource tag'),
+        searchPlaceholder: t('搜索资源标签', 'Search resource tags'),
+        emptyText: t('没有匹配的资源标签', 'No matching resource tags'),
+        onChange: handleResourceTagChange,
+      },
+    )
   }
 
   items.push({
@@ -431,8 +444,9 @@ function buildFilters(): UsageFilters {
     start,
     end,
     user_id: isAccountScope.value ? undefined : (filterForm.user_id ?? undefined),
+    user_tag_id: isAccountScope.value ? undefined : (filterForm.user_tag_id ?? undefined),
+    resource_tag_id: isAccountScope.value ? undefined : (filterForm.resource_tag_id ?? undefined),
     api_key_description: isAccountScope.value ? (filterForm.api_key_description ?? undefined) : undefined,
-    provider: filterForm.provider ?? undefined,
     model: filterForm.model ?? undefined,
     source_key: isAccountScope.value ? undefined : (filterForm.source_key ?? undefined),
     endpoint: filterForm.endpoint ?? undefined,
@@ -522,8 +536,13 @@ function handleUserChange(value: unknown) {
   refreshAfterFilterChange()
 }
 
-function handleProviderChange(value: unknown) {
-  filterForm.provider = normalizeSelectValue(value)
+function handleUserTagChange(value: unknown) {
+  filterForm.user_tag_id = typeof value === 'number' ? value : null
+  refreshAfterFilterChange()
+}
+
+function handleResourceTagChange(value: unknown) {
+  filterForm.resource_tag_id = typeof value === 'number' ? value : null
   refreshAfterFilterChange()
 }
 
@@ -1147,7 +1166,7 @@ onBeforeUnmount(() => {
 
 .field-row {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(184px, 1.2fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(184px, 1.2fr);
   gap: 10px;
   align-items: stretch;
   width: 100%;
@@ -1155,7 +1174,7 @@ onBeforeUnmount(() => {
 }
 
 .field-row.is-account-scope {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(184px, 1.2fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(184px, 1.2fr);
 }
 
 .range-picker {

@@ -50,6 +50,7 @@ type resourceGroupUpstreamInventory struct {
 	Assignable   bool   `json:"assignable"`
 	keyMap       map[string]any
 	proxyURL     string
+	authIndex    string
 }
 
 func cpaCallerScope(apiKey string) string {
@@ -96,6 +97,10 @@ func inventoryResourceGroupsUpstreams(groups map[string][]map[string]any) ([]*re
 			for keyIndex, key := range keys {
 				apiKey := strings.TrimSpace(keeperString(key["api-key"]))
 				credentialID := strings.ToLower(strings.TrimSpace(keeperString(key["credential-id"])))
+				authIndex := normalizeUpstreamUsageAuthIndex(firstUpstreamString(key, "auth-index", "auth_index", "authIndex"))
+				if authIndex == "" {
+					authIndex = normalizeUpstreamUsageAuthIndex(firstUpstreamString(group, "auth-index", "auth_index", "authIndex"))
+				}
 				baseURL := strings.TrimSpace(keeperString(key["base-url"]))
 				if baseURL == "" {
 					baseURL = strings.TrimSpace(groupBaseURL)
@@ -120,6 +125,7 @@ func inventoryResourceGroupsUpstreams(groups map[string][]map[string]any) ([]*re
 					Assignable:   apiKey != "",
 					keyMap:       key,
 					proxyURL:     proxyURL,
+					authIndex:    authIndex,
 				}
 				switch {
 				case credentialID != "":

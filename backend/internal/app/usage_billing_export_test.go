@@ -69,7 +69,7 @@ func TestUsageBillingExportMatchesDashboard(t *testing.T) {
 		rate                  *exchangeRate
 	}{
 		{"all", "zh", "", quote},
-		{"filtered", "en", fmt.Sprintf("&user_id=%d&provider=openai&model=test-model&endpoint=%%2Fv1%%2Fresponses&failed=false", selected), quote},
+		{"filtered", "en", fmt.Sprintf("&user_id=%d&provider=ignored&model=test-model&endpoint=%%2Fv1%%2Fresponses&failed=false", selected), quote},
 		{"zero-cost", "zh", "&failed=true", quote},
 		{"no-rate", "zh", "", nil},
 	} {

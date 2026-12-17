@@ -27,7 +27,9 @@ async function mockAPI(page: Page, admin = true, language = 'zh', currency?: 'US
       brand_name_zh: 'AI Gateway', brand_name_en: 'AI Gateway', brand_subtitle_zh: '边缘 AI 平台', brand_subtitle_en: 'Edge AI Platform',
     } })
     if (url.pathname === '/api/usage/options') return route.fulfill({ json: {
-      users: [], api_key_descriptions: [], providers: ['openai'], models: ['gpt-model'], sources: [], endpoints: ['/v1/responses'],
+      users: [], api_key_descriptions: [], models: ['gpt-model'], sources: [], endpoints: ['/v1/responses'],
+      user_tags: [{ id: 7, name: 'VIP' }, { id: 8, name: 'Team' }],
+      resource_tags: [{ id: 12, name: 'Production' }, { id: 13, name: 'Staging' }],
     } })
     if (url.pathname === '/api/usage/billing') {
       const selected = url.searchParams.get('user_id')
@@ -63,7 +65,7 @@ test('historical settlement pins billing filters and only confirms explicitly se
       { username: 'user-1', model: 'test-image', records: 1, cost_usd: 1, deducted_usd: 1, revision: 'group-2' },
     ] } })
   })
-  await page.goto('/admin/billing?user_id=1&provider=openai&quick_range=last7d')
+  await page.goto('/admin/billing?user_id=1&provider=legacy&user_tag_id=7&resource_tag_id=12&quick_range=last7d')
   await page.getByRole('button', { name: '补计费用' }).click()
   const dialog = page.getByRole('dialog', { name: '补计费用' })
   const save = dialog.getByRole('button', { name: '确认补计' })
@@ -82,7 +84,9 @@ test('historical settlement pins billing filters and only confirms explicitly se
   expect(writes).toEqual([{ revisions: ['group-1'] }, { revisions: ['group-2'] }])
   expect(new Set(queries).size).toBe(1)
   const params = new URLSearchParams(queries[0])
-  expect([params.get('user_id'), params.get('provider'), params.get('scope')]).toEqual(['1', 'openai', 'admin'])
+  expect([
+    params.get('user_id'), params.get('user_tag_id'), params.get('resource_tag_id'), params.get('provider'), params.get('scope'),
+  ]).toEqual(['1', '7', '12', null, 'admin'])
   expect(Date.parse(params.get('end')!) - Date.parse(params.get('start')!)).toBe(7 * 86_400_000)
 })
 
@@ -95,6 +99,9 @@ test('billing shows all users with pagination, zero costs, filters, ranges and d
   await expect(page.getByText('存在未定价用量', { exact: true })).toBeVisible()
   await expect(page.getByText(/中行折算价/)).toHaveCount(0)
   await expect(page.getByText('$3,969.0000', { exact: true })).toBeVisible()
+  await expect(page.getByText('54 / 55', { exact: true })).toBeVisible()
+  await expect(page.getByText('用户费用', { exact: true })).toHaveCount(0)
+  await expect(page.getByText(/有用量用户/)).toHaveCount(0)
   await expect(page.locator('[data-billing-row]').first().getByRole('cell', { name: '$100.0000', exact: true })).toBeVisible()
   await page.getByTestId('currency-toggle').click()
   await expect(page.getByText('¥28,775.2500', { exact: true })).toBeVisible()
@@ -116,6 +123,20 @@ test('billing shows all users with pagination, zero costs, filters, ranges and d
   await page.getByRole('combobox', { name: '用户昵称', exact: true }).click()
   await page.getByRole('option', { name: '清除筛选', exact: true }).click()
   await expect(page.locator('[data-billing-row]')).toHaveCount(50)
+  await expect(page.getByRole('combobox', { name: '服务商', exact: true })).toHaveCount(0)
+  await page.getByRole('combobox', { name: '用户标签', exact: true }).click()
+  await page.getByRole('option', { name: 'VIP', exact: true }).click()
+  await expect(page).toHaveURL(/user_tag_id=7/)
+  const taggedBillingRequest = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname === '/api/usage/billing' && url.searchParams.get('user_tag_id') === '7' && url.searchParams.get('resource_tag_id') === '12'
+  })
+  await page.getByRole('combobox', { name: '资源标签', exact: true }).click()
+  await page.getByRole('option', { name: 'Production', exact: true }).click()
+  await expect(page).toHaveURL(/resource_tag_id=12/)
+  const taggedBillingParams = new URL((await taggedBillingRequest).url()).searchParams
+  expect([taggedBillingParams.get('user_tag_id'), taggedBillingParams.get('resource_tag_id'), taggedBillingParams.get('provider')])
+    .toEqual(['7', '12', null])
   for (const [name, key] of [['昨日', 'yesterday'], ['近 24 小时', 'last24h'], ['近 3 日', 'last3d'], ['近 7 日', 'last7d'], ['近 30 日', 'last30d'], ['今日', 'today']]) {
     const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/usage/billing')
     await page.getByRole('tab', { name, exact: true }).click()
@@ -249,9 +270,12 @@ test('billing is responsive and regular users cannot navigate to it', async ({ p
   await mockAPI(page)
   await page.goto('/admin/billing')
   const billingTable = page.locator('.billing-table')
+  expect(await billingTable.evaluate(element => element.closest('[data-slot="card"]') === null)).toBe(true)
   await expect(billingTable).toHaveCSS('border-top-width', '0px')
   await expect(billingTable).toHaveCSS('border-top-left-radius', '0px')
   await expect(billingTable).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  expect(await billingTable.evaluate(element => getComputedStyle(element).boxShadow)).toBe('none')
+  await expect(billingTable.locator('[data-slot="table-container"]')).toHaveCSS('border-top-width', '0px')
   const billingFooter = billingTable.locator('[data-slot="table-pagination-footer"]')
   await expect(billingFooter).toHaveCSS('border-left-width', '0px')
   await expect(billingFooter).toHaveCSS('border-bottom-left-radius', '0px')

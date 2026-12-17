@@ -415,7 +415,7 @@ test('request test uses the selected configured endpoint and usage analytics omi
   expect(testPayload?.base_url).toBe('https://backup.example.test/v1')
 
   await page.goto('/admin/usage')
-  await expect(page.locator('.field-row .filter-combobox')).toHaveCount(4)
+  await expect(page.locator('.field-row .filter-combobox')).toHaveCount(5)
   await expect(page.locator('.field-row')).not.toContainText(/KEY 描述|Key description/)
   await page.goto('/account/usage')
   await expect(page.locator('.field-row')).toContainText(/KEY 描述|Key description/)
@@ -924,7 +924,7 @@ test('all migrated routes render and core controls remain interactive', async ({
     })
   })
   await page.goto('/admin/records')
-  await expect(page.locator('.field-row .filter-combobox')).toHaveCount(5)
+  await expect(page.locator('.field-row .filter-combobox')).toHaveCount(6)
   await expect(page.locator('.field-row')).not.toContainText(/KEY 描述|Key description/)
   const quickRangeTabs = page.locator('.quick-ranges[data-slot="tabs"]')
   await expect(quickRangeTabs.getByRole('tablist')).toHaveAccessibleName(/快捷时间范围|Quick time ranges/)

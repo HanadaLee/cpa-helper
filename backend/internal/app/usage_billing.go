@@ -68,6 +68,10 @@ func (a *App) buildUsageBilling(ctx context.Context, filters UsageFilters) (usag
 	if err != nil {
 		return usageBillingResponse{}, err
 	}
+	filters, err = a.resolveUsageTagFilters(ctx, filters)
+	if err != nil {
+		return usageBillingResponse{}, err
+	}
 	response := usageBillingResponse{
 		Start: usageAPITime(*filters.Start), End: usageAPITime(*filters.End),
 		Items: []usageBillingItem{}, Users: []usageBillingUser{},
@@ -84,20 +88,29 @@ func (a *App) buildUsageBilling(ctx context.Context, filters UsageFilters) (usag
 		usageBillingTotals
 	}
 	groups := map[string]*billingGroup{}
+	tagMembers := map[string]bool{}
+	for _, username := range filters.tagUsernames {
+		tagMembers[username] = true
+	}
+	matchedUser := filters.UserID == nil
 	for username, info := range users {
 		id := info.ID
 		user := usageBillingUser{UserID: &id, Username: username, Label: info.Name}
 		response.Users = append(response.Users, user)
-		if filters.UserID == nil || *filters.UserID == id {
+		if filters.UserID != nil && *filters.UserID != id {
+			continue
+		}
+		matchedUser = true
+		if filters.UserID != nil {
+			name := username
+			filters.UsageUsername = &name
+		}
+		if filters.UserTagID == nil || tagMembers[username] {
 			groups[username] = &billingGroup{usageBillingUser: user}
-			if filters.UserID != nil {
-				name := username
-				filters.UsageUsername = &name
-			}
 		}
 	}
 	// A missing user must not silently remove the scope and expose all users.
-	if filters.UserID != nil && len(groups) == 0 {
+	if !matchedUser {
 		return response, notFoundError("用户不存在")
 	}
 	err = a.walkAggregateUsageEntries(ctx, filters, func(entry usageAggregateEntry) {

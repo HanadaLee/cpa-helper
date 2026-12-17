@@ -21,8 +21,8 @@ import {
   Cpu,
   Gauge,
   KeyRound,
+  Network,
   Route,
-  Server,
   Timer,
   UserRound,
   Zap,
@@ -154,20 +154,22 @@ const failedEndpointDistribution = ref<DistributionItem[]>([])
 const options = ref<UsageOptionsResponse>({
   users: [],
   api_key_descriptions: [],
-  providers: [],
   models: [],
   sources: [],
   endpoints: [],
+  user_tags: [],
+  resource_tags: [],
 })
 
 function normalizeUsageOptions(nextOptions: UsageOptionsResponse): UsageOptionsResponse {
   return {
     users: nextOptions.users ?? [],
     api_key_descriptions: nextOptions.api_key_descriptions ?? [],
-    providers: nextOptions.providers ?? [],
     models: nextOptions.models ?? [],
     sources: nextOptions.sources ?? [],
     endpoints: nextOptions.endpoints ?? [],
+    user_tags: nextOptions.user_tags ?? [],
+    resource_tags: nextOptions.resource_tags ?? [],
   }
 }
 
@@ -318,9 +320,10 @@ const activeQuickRange = ref<QuickRangeKey | null>(
 )
 const filterForm = reactive({
   user_id: numberFromQuery(route.query.user_id),
+  user_tag_id: numberFromQuery(route.query.user_tag_id),
+  resource_tag_id: numberFromQuery(route.query.resource_tag_id),
   api_key_description:
     typeof route.query.api_key_description === 'string' ? route.query.api_key_description : null,
-  provider: typeof route.query.provider === 'string' ? route.query.provider : null,
   model: typeof route.query.model === 'string' ? route.query.model : null,
   endpoint: typeof route.query.endpoint === 'string' ? route.query.endpoint : null,
   failed: failedFromQuery(),
@@ -343,12 +346,14 @@ const selectOptions = computed(() => ({
     label: apiKeyFilterLabel(item),
     value: item.key,
   })),
-  providers: options.value.providers.map((item) => ({ label: item, value: item })),
   models: options.value.models.map((item) => ({ label: item, value: item })),
   endpoints: options.value.endpoints.map((item) => ({ label: item, value: item })),
+  userTags: (options.value.user_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
+  resourceTags: (options.value.resource_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
 }))
 
 const isAccountScope = computed(() => props.scope === 'account')
+const isAdminScope = computed(() => props.scope === 'admin')
 const canOpenRecords = computed(() => props.scope !== 'shared')
 const pageTitle = computed(() =>
   isAccountScope.value ? t('我的用量', 'My usage') : t('用量分析', 'Usage analytics'),
@@ -359,16 +364,6 @@ const rankingTitle = computed(() =>
 
 const filterComboboxes = computed<UsageFilterCombobox[]>(() => {
   const items: UsageFilterCombobox[] = [
-    {
-      key: 'provider',
-      icon: Server,
-      value: filterForm.provider,
-      options: selectOptions.value.providers,
-      placeholder: t('服务商', 'Provider'),
-      searchPlaceholder: t('搜索服务商', 'Search providers'),
-      emptyText: t('没有匹配的服务商', 'No matching providers'),
-      onChange: handleProviderChange,
-    },
     {
       key: 'model',
       icon: Cpu,
@@ -413,6 +408,31 @@ const filterComboboxes = computed<UsageFilterCombobox[]>(() => {
       emptyText: t('没有匹配的用户', 'No matching users'),
       onChange: handleUserChange,
     })
+  }
+
+  if (isAdminScope.value) {
+    items.push(
+      {
+        key: 'user-tag',
+        icon: UserRound,
+        value: filterForm.user_tag_id,
+        options: selectOptions.value.userTags,
+        placeholder: t('用户标签', 'User tag'),
+        searchPlaceholder: t('搜索用户标签', 'Search user tags'),
+        emptyText: t('没有匹配的用户标签', 'No matching user tags'),
+        onChange: handleUserTagChange,
+      },
+      {
+        key: 'resource-tag',
+        icon: Network,
+        value: filterForm.resource_tag_id,
+        options: selectOptions.value.resourceTags,
+        placeholder: t('资源标签', 'Resource tag'),
+        searchPlaceholder: t('搜索资源标签', 'Search resource tags'),
+        emptyText: t('没有匹配的资源标签', 'No matching resource tags'),
+        onChange: handleResourceTagChange,
+      },
+    )
   }
 
   return items
@@ -466,8 +486,9 @@ function buildFilters(): UsageFilters {
     start: dateRange.value ? formatLocalDateTimeParam(dateRange.value[0]) : undefined,
     end: dateRange.value ? formatLocalDateTimeParam(dateRange.value[1]) : undefined,
     user_id: isAccountScope.value ? undefined : (filterForm.user_id ?? undefined),
+    user_tag_id: isAdminScope.value ? (filterForm.user_tag_id ?? undefined) : undefined,
+    resource_tag_id: isAdminScope.value ? (filterForm.resource_tag_id ?? undefined) : undefined,
     api_key_description: isAccountScope.value ? (filterForm.api_key_description ?? undefined) : undefined,
-    provider: filterForm.provider ?? undefined,
     model: filterForm.model ?? undefined,
     endpoint: filterForm.endpoint ?? undefined,
     failed,
@@ -529,8 +550,13 @@ function handleUserChange(value: unknown) {
   refreshAfterFilterChange()
 }
 
-function handleProviderChange(value: unknown) {
-  filterForm.provider = normalizeSelectValue(value)
+function handleUserTagChange(value: unknown) {
+  filterForm.user_tag_id = typeof value === 'number' ? value : null
+  refreshAfterFilterChange()
+}
+
+function handleResourceTagChange(value: unknown) {
+  filterForm.resource_tag_id = typeof value === 'number' ? value : null
   refreshAfterFilterChange()
 }
 
@@ -709,11 +735,8 @@ function rankingFilters(row: RankingItem): UsageFilters {
 }
 
 function modelFilters(row: RankingItem): UsageFilters {
-  const [provider, model] = row.key.split('::')
   const filters: UsageFilters = {}
-  if (provider) {
-    filters.provider = provider
-  }
+  const [, model] = row.key.split('::')
   if (model) {
     filters.model = model
   }
@@ -1631,11 +1654,15 @@ onBeforeUnmount(() => {
 
 .field-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(184px, 1.2fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(184px, 1.2fr);
   gap: 8px;
   align-items: stretch;
   width: 100%;
   min-width: 0;
+}
+
+.field-row.is-account-scope {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(184px, 1.2fr);
 }
 
 .range-picker {

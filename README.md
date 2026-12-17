@@ -44,7 +44,7 @@ For clarity, model requests initiated by an Agent are still sent directly from t
 
 - **Usage analytics and cost estimation**: Track requests, tokens, success rate, latency, model distribution and estimated cost from global, per-user and current-account views.
 - **Upstream usage**: Administrators can review requests, failures, token usage, trends and model costs for each configured upstream within the detail retention period. Costs exclude the user quota multiplier. The dashboard combines hourly summaries updated every minute with new requests and partial hours. Ambiguous requests are not assigned to multiple upstreams.
-- **Request record tracing**: Admins can filter global request events by time, user, API key description, provider, model, endpoint and failure state; regular users inspect only their own account records.
+- **Request record tracing**: Admins can filter global request events by time, user, user tag, resource tag, API key description, model, endpoint and failure state; regular users inspect only their own account records.
 - **User and permission management**: Provide administrator and regular-user views; admins can create or disable regular accounts and manage nicknames, login accounts, passwords and roles.
 - **User balances and automatic key pause**: Users are unlimited by default; admins can configure monthly balance and lifetime balance, usage is priced in USD with current model prices, monthly balance is consumed first, and exhausted users only have their CPA API keys paused.
 - **API key lifecycle management**: Each user can independently create, edit, copy and delete their own API keys and synchronize them to CPA, with usage counted per user and per-key request guidance plus live request testing.
@@ -81,7 +81,7 @@ Admins can inspect global request volume, tokens, cost, trends and distributions
 
 **Request records**
 
-Admins can filter global request events, while regular users can inspect records scoped to their own account, with drawer-based detail views.
+Administrators can filter the Usage Dashboard, Cost Accounting and Request Records by user tag and resource tag; selecting both intersects their matches. Regular users can inspect records scoped to their own account, with drawer-based detail views.
 
 ![Request records](pictures/请求明细.png)
 

@@ -345,7 +345,7 @@ func (a *App) walkAggregateUsageEntries(ctx context.Context, filters UsageFilter
 		}
 	}()
 
-	if filters.RequestID != nil {
+	if filters.RequestID != nil || filters.resourceTagRaw {
 		if err := walkRawAggregateUsageEntries(ctx, tx, filters, "", nil, visit); err != nil {
 			return err
 		}
@@ -536,13 +536,32 @@ func usageRollupWhere(filters UsageFilters) (string, []any) {
 	}
 	appendValue("usage_username", filters.UsageUsername)
 	appendValue("api_key_description", filters.APIKeyDescription)
-	appendValue("provider", filters.Provider)
 	appendValue("model", filters.Model)
 	appendValue("source_key", filters.SourceKey)
 	appendValue("endpoint", filters.Endpoint)
 	if filters.Failed != nil {
 		clauses = append(clauses, "failed = ?")
 		args = append(args, *filters.Failed)
+	}
+	if filters.UserTagID != nil {
+		if len(filters.tagUsernames) == 0 {
+			clauses = append(clauses, "1 = 0")
+		} else {
+			clauses = append(clauses, "usage_username IN ("+usagePlaceholders(len(filters.tagUsernames))+")")
+			for _, username := range filters.tagUsernames {
+				args = append(args, username)
+			}
+		}
+	}
+	if filters.ResourceTagID != nil && !filters.resourceTagRaw {
+		if len(filters.tagSourceKeys) == 0 {
+			clauses = append(clauses, "1 = 0")
+		} else {
+			clauses = append(clauses, "source_key IN ("+usagePlaceholders(len(filters.tagSourceKeys))+")")
+			for _, key := range filters.tagSourceKeys {
+				args = append(args, key)
+			}
+		}
 	}
 	return "WHERE " + strings.Join(clauses, " AND "), args
 }

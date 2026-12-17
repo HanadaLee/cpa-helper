@@ -25,12 +25,22 @@ type UsageFilters struct {
 	UserID            *int
 	UsageUsername     *string
 	APIKeyDescription *string
-	Provider          *string
 	Model             *string
 	SourceKey         *string
 	Endpoint          *string
 	Failed            *bool
 	RequestID         *string
+	UserTagID         *int
+	ResourceTagID     *int
+	UserTagName       string
+	ResourceTagName   string
+
+	tagFilterResolved bool
+	tagUsernames      []string
+	tagSourceKeys     []string
+	tagAuthIndexes    []string
+	tagSourceValues   []string
+	resourceTagRaw    bool
 }
 
 type UsageRecord struct {
@@ -211,11 +221,24 @@ func parseUsageFilters(r *http.Request) (UsageFilters, error) {
 		filters.UserID = &id
 	}
 	filters.APIKeyDescription = stringPtrFromQuery(query.Get("api_key_description"))
-	filters.Provider = stringPtrFromQuery(query.Get("provider"))
 	filters.Model = stringPtrFromQuery(query.Get("model"))
 	filters.SourceKey = stringPtrFromQuery(query.Get("source_key"))
 	filters.Endpoint = stringPtrFromQuery(query.Get("endpoint"))
 	filters.RequestID = stringPtrFromQuery(query.Get("request_id"))
+	for _, field := range []struct {
+		name   string
+		target **int
+	}{{"user_tag_id", &filters.UserTagID}, {"resource_tag_id", &filters.ResourceTagID}} {
+		value := strings.TrimSpace(query.Get(field.name))
+		if value == "" {
+			continue
+		}
+		id, err := strconv.Atoi(value)
+		if err != nil || id < 1 {
+			return filters, validationError(field.name + " 参数无效")
+		}
+		*field.target = &id
+	}
 	if value := strings.TrimSpace(query.Get("failed")); value != "" {
 		parsed, err := strconv.ParseBool(value)
 		if err != nil {
@@ -296,6 +319,7 @@ func (a *App) scopedFilters(ctx context.Context, filters UsageFilters, scope usa
 		filters.UsageUsername = &scope.Username
 		filters.UserID = &scope.UserID
 		filters.SourceKey = nil
+		clearUsageTagFilters(&filters)
 		return filters, nil
 	}
 	if filters.UserID != nil && filters.UsageUsername == nil {
@@ -305,7 +329,7 @@ func (a *App) scopedFilters(ctx context.Context, filters UsageFilters, scope usa
 		}
 		filters.UsageUsername = &user.Username
 	}
-	return filters, nil
+	return a.resolveUsageTagFilters(ctx, filters)
 }
 
 func (a *App) usageSummary(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
@@ -542,9 +566,20 @@ func (a *App) usageOptionsResponse(ctx context.Context, user *AuthUser, filters 
 		return nil, err
 	}
 	cacheKey := fmt.Sprintf("admin=%t|user=%d|username=%s|start=%v|end=%v", scope.IsAdmin, scope.UserID, scope.Username, dbTimePtr(scoped.Start), dbTimePtr(scoped.End))
-	return a.cachedUsageOptions(ctx, cacheKey, func(ctx context.Context) (map[string]any, error) {
+	cached, err := a.cachedUsageOptions(ctx, cacheKey, func(ctx context.Context) (map[string]any, error) {
 		return a.loadUsageOptionsResponse(ctx, scope, scoped)
 	})
+	if err != nil {
+		return nil, err
+	}
+	response := make(map[string]any, len(cached)+2)
+	for key, value := range cached {
+		response[key] = value
+	}
+	if err := a.attachUsageTagOptions(ctx, scope, response); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 func (a *App) loadUsageOptionsResponse(ctx context.Context, scope usageAccessScope, scoped UsageFilters) (map[string]any, error) {
@@ -710,10 +745,6 @@ func (a *App) loadUsageOptionsResponse(ctx context.Context, scope usageAccessSco
 			}
 		}
 	}
-	providers, err := distinctStrings("provider")
-	if err != nil {
-		return nil, err
-	}
 	models, err := distinctStrings("model")
 	if err != nil {
 		return nil, err
@@ -741,7 +772,6 @@ func (a *App) loadUsageOptionsResponse(ctx context.Context, scope usageAccessSco
 	return map[string]any{
 		"users":                users,
 		"api_key_descriptions": descriptionItems,
-		"providers":            providers,
 		"models":               models,
 		"sources":              sources,
 		"endpoints":            endpoints,
@@ -813,10 +843,6 @@ func usageWhere(filters UsageFilters) (string, []any) {
 		clauses = append(clauses, "api_key_description = ?")
 		args = append(args, *filters.APIKeyDescription)
 	}
-	if filters.Provider != nil {
-		clauses = append(clauses, "provider = ?")
-		args = append(args, *filters.Provider)
-	}
 	if filters.Model != nil {
 		clauses = append(clauses, "model = ?")
 		args = append(args, *filters.Model)
@@ -837,6 +863,7 @@ func usageWhere(filters UsageFilters) (string, []any) {
 		clauses = append(clauses, "LOWER(request_id) LIKE LOWER(?)")
 		args = append(args, "%"+*filters.RequestID+"%")
 	}
+	clauses, args = appendUsageTagWhere(clauses, args, filters)
 	return "WHERE " + strings.Join(clauses, " AND "), args
 }
 

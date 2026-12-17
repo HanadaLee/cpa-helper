@@ -145,7 +145,7 @@ async function save() {
 function remove(tag: AccessUserTag) {
   confirm.warning({
     title: t(`删除标签「${tag.name}」`, `Delete tag ${tag.name}`),
-    content: t('如果有授权策略引用此标签，请先解除关联。', 'If an authorization policy references this tag, remove the association first.'),
+    content: t('系统会自动解除关联，并删除不再包含用户标签的策略。不会删除用户账号。', 'The tag will be unlinked automatically. Policies left without user tags will be deleted. User accounts will be kept.'),
     positiveText: t('删除', 'Delete'),
     onPositiveClick: async () => {
       try {

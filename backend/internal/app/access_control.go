@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"cpa-helper/backend/internal/platform/database"
 )
 
 // User tags, resource tags and authorization policies are independent.
@@ -510,24 +513,56 @@ func (a *App) saveUserTag(w http.ResponseWriter, r *http.Request, id int64, payl
 	return notFoundError("用户标签不存在")
 }
 
-func (a *App) deleteUserTag(w http.ResponseWriter, r *http.Request, id int64) error {
+func (a *App) deleteAccessTag(w http.ResponseWriter, r *http.Request, id int64, user bool) error {
 	a.resourceGroupMu.Lock()
 	defer a.resourceGroupMu.Unlock()
-	var references int
-	if err := a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM authorization_policy_user_tags WHERE user_tag_id = ?`, id).Scan(&references); err != nil {
-		return err
-	}
-	if references > 0 {
-		return conflictError("用户标签仍被授权策略引用，请先调整或删除相关策略")
-	}
-	result, err := a.db.ExecContext(r.Context(), `DELETE FROM user_tags WHERE id = ?`, id)
+	ctx := r.Context()
+	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if n, _ := result.RowsAffected(); n == 0 {
-		return notFoundError("用户标签不存在")
+	defer tx.Rollback()
+	// Only these fixed identifiers vary between the two sides of a policy.
+	tags, links, column, missing := "user_tags", "authorization_policy_user_tags", "user_tag_id", "用户标签不存在"
+	if !user {
+		tags, links, column, missing = "resource_tags", "authorization_policy_resource_tags", "resource_tag_id", "资源标签不存在"
 	}
-	meta, _ := a.syncResourceGroupsLocked(r.Context())
+	// An empty selector is not a wildcard. Drop only policies losing their
+	// last tag on this side; their links on both sides cascade automatically.
+	affected := `SELECT policy_id FROM ` + links + ` WHERE ` + column + ` = ?`
+	if _, err := tx.ExecContext(ctx, `DELETE FROM authorization_policies WHERE id IN (`+affected+`)
+		AND NOT EXISTS (SELECT 1 FROM `+links+` WHERE policy_id = authorization_policies.id AND `+column+` <> ?)`, id, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE authorization_policies SET updated_at = ? WHERE id IN (`+affected+`)`, dbTime(time.Now()), id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM `+links+` WHERE `+column+` = ?`, id); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM `+tags+` WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return notFoundError(missing)
+	}
+	if !user {
+		if err := unlinkPendingResourceTag(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
+	defer cancel()
+	meta, err := a.syncResourceGroupsLocked(syncCtx)
+	if err != nil {
+		meta.LastError = err.Error()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"sync": meta})
 	return nil
 }
@@ -606,29 +641,9 @@ func (a *App) saveResourceTag(w http.ResponseWriter, r *http.Request, id int64, 
 	return notFoundError("资源标签不存在")
 }
 
-func (a *App) deleteResourceTag(w http.ResponseWriter, r *http.Request, id int64) error {
+func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, id int64, payload accessPolicyPayload) error {
 	a.resourceGroupMu.Lock()
 	defer a.resourceGroupMu.Unlock()
-	var references int
-	if err := a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM authorization_policy_resource_tags WHERE resource_tag_id = ?`, id).Scan(&references); err != nil {
-		return err
-	}
-	if references > 0 {
-		return conflictError("资源标签仍被授权策略引用，请先调整或删除相关策略")
-	}
-	result, err := a.db.ExecContext(r.Context(), `DELETE FROM resource_tags WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := result.RowsAffected(); n == 0 {
-		return notFoundError("资源标签不存在")
-	}
-	meta, _ := a.syncResourceGroupsLocked(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"sync": meta})
-	return nil
-}
-
-func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, id int64, payload accessPolicyPayload) error {
 	if err := a.validatePolicyPayload(r.Context(), &payload); err != nil {
 		return err
 	}
@@ -640,8 +655,6 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, id int64, paylo
 	if enabled {
 		flag = 1
 	}
-	a.resourceGroupMu.Lock()
-	defer a.resourceGroupMu.Unlock()
 	now := dbTime(time.Now())
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -721,6 +734,8 @@ func (a *App) deletePolicy(w http.ResponseWriter, r *http.Request, id int64) err
 }
 
 func (a *App) replaceUserTags(ctx context.Context, userID int, tagIDs []int) error {
+	a.resourceGroupMu.Lock()
+	defer a.resourceGroupMu.Unlock()
 	normalized, err := a.validateExistingAccessIDs(ctx, "user_tags", tagIDs)
 	if err != nil {
 		return err
@@ -921,10 +936,7 @@ func (a *App) handleAccessTagPath(w http.ResponseWriter, r *http.Request, parts 
 		}
 		return a.saveResourceTag(w, r, id, payload)
 	case http.MethodDelete:
-		if user {
-			return a.deleteUserTag(w, r, id)
-		}
-		return a.deleteResourceTag(w, r, id)
+		return a.deleteAccessTag(w, r, id, user)
 	default:
 		return methodNotAllowed()
 	}
@@ -1020,6 +1032,12 @@ func (a *App) validateResourceTagIDs(ctx context.Context, ids []int) ([]int, err
 }
 
 func (a *App) addAuthFilesToResourceTags(ctx context.Context, tagIDs []int, authFiles []string) (resourceGroupSyncMeta, error) {
+	a.resourceGroupMu.Lock()
+	defer a.resourceGroupMu.Unlock()
+	return a.addAuthFilesToResourceTagsLocked(ctx, tagIDs, authFiles)
+}
+
+func (a *App) addAuthFilesToResourceTagsLocked(ctx context.Context, tagIDs []int, authFiles []string) (resourceGroupSyncMeta, error) {
 	normalized, err := a.validateResourceTagIDs(ctx, tagIDs)
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
@@ -1033,8 +1051,6 @@ func (a *App) addAuthFilesToResourceTags(ctx context.Context, tagIDs []int, auth
 	if len(normalized) == 0 || len(files) == 0 {
 		return a.resourceGroupSyncMeta(ctx)
 	}
-	a.resourceGroupMu.Lock()
-	defer a.resourceGroupMu.Unlock()
 	for _, tagID := range normalized {
 		for _, file := range files {
 			if _, err := a.db.ExecContext(ctx, `INSERT INTO resource_tag_auth_files(tag_id, auth_file) VALUES (?, ?) ON CONFLICT DO NOTHING`, tagID, file); err != nil {
@@ -1045,7 +1061,49 @@ func (a *App) addAuthFilesToResourceTags(ctx context.Context, tagIDs []int, auth
 	return a.syncResourceGroupsLocked(ctx)
 }
 
+// Pending OAuth selections are JSON rather than foreign keys. Update them in
+// the same transaction as the policy links, without touching the OAuth flow.
+func unlinkPendingResourceTag(ctx context.Context, tx *database.Tx, id int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT state, resource_tag_ids FROM authorization_oauth_pending`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	changes := make(map[string][]int64)
+	for rows.Next() {
+		var state, raw string
+		if err := rows.Scan(&state, &raw); err != nil {
+			return err
+		}
+		var ids []int64
+		if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+			return err
+		}
+		remaining := slices.DeleteFunc(ids, func(tagID int64) bool { return tagID == id })
+		if len(remaining) != len(ids) {
+			changes[state] = remaining
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for state, ids := range changes {
+		if len(ids) == 0 {
+			_, err = tx.ExecContext(ctx, `DELETE FROM authorization_oauth_pending WHERE state = ?`, state)
+		} else {
+			raw, _ := json.Marshal(ids)
+			_, err = tx.ExecContext(ctx, `UPDATE authorization_oauth_pending SET resource_tag_ids = ? WHERE state = ?`, string(raw), state)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *App) storeResourceTagOAuthPending(ctx context.Context, state string, tagIDs []int, knownFiles []string) error {
+	a.resourceGroupMu.Lock()
+	defer a.resourceGroupMu.Unlock()
 	normalized, err := a.validateResourceTagIDs(ctx, tagIDs)
 	if err != nil {
 		return err
@@ -1065,6 +1123,8 @@ func (a *App) discardResourceTagOAuthPending(ctx context.Context, state string) 
 }
 
 func (a *App) completeResourceTagOAuthPending(ctx context.Context, state, authID string) error {
+	a.resourceGroupMu.Lock()
+	defer a.resourceGroupMu.Unlock()
 	var raw, knownRaw string
 	err := a.db.QueryRowContext(ctx, `SELECT resource_tag_ids, known_files FROM authorization_oauth_pending WHERE state = ?`, state).Scan(&raw, &knownRaw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1100,7 +1160,7 @@ func (a *App) completeResourceTagOAuthPending(ctx context.Context, state, authID
 		}
 	}
 	if len(names) > 0 {
-		meta, err := a.addAuthFilesToResourceTags(ctx, tagIDs, names)
+		meta, err := a.addAuthFilesToResourceTagsLocked(ctx, tagIDs, names)
 		if err != nil {
 			return err
 		}

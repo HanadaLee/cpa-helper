@@ -104,6 +104,10 @@ test('tag management creates user and resource tags with the new API contract', 
 
   await page.goto('/admin/tags')
   await expect(page.locator('[data-page-title]')).toContainText('标签管理')
+  const sidebar = page.locator('[data-slot="sidebar-container"]')
+  await expect(sidebar.locator('[data-sidebar="content"] [data-sidebar="separator"]')).toHaveCount(0)
+  const border = await page.locator('.app-header').evaluate(element => getComputedStyle(element).borderBottomColor)
+  await expect(sidebar).toHaveCSS('border-right-color', border)
   for (const section of ['洞察', '访问控制', '网关资源', '系统', '我的网关']) {
     await expect(page.locator('.app-sidebar').getByText(section, { exact: true })).toBeVisible()
   }
@@ -121,7 +125,7 @@ test('tag management creates user and resource tags with the new API contract', 
   await page.screenshot({ path: 'test-results/tag-review-desktop.png', animations: 'disabled' })
   await page.getByRole('button', { name: '删除 VIP' }).click()
   const deleteConfirmation = page.getByRole('alertdialog')
-  await expect(deleteConfirmation).toContainText('如果有授权策略引用此标签，请先解除关联')
+  await expect(deleteConfirmation).toContainText('自动解除关联，并删除不再包含用户标签的策略')
   await deleteConfirmation.getByRole('button', { name: '取消', exact: true }).click()
 
   await page.getByRole('button', { name: '新增用户标签' }).click()
@@ -140,7 +144,7 @@ test('tag management creates user and resource tags with the new API contract', 
   await expectTruncatedTagBadge(page, longResourceTagName)
   await page.getByRole('button', { name: '删除 Production' }).click()
   const resourceDeleteConfirmation = page.getByRole('alertdialog')
-  await expect(resourceDeleteConfirmation).toContainText('如果有授权策略引用此标签，请先解除关联')
+  await expect(resourceDeleteConfirmation).toContainText('自动解除关联，并删除不再包含资源标签的策略')
   await expect(resourceDeleteConfirmation).toContainText('仅由此标签限定访问的资源可能恢复为共享')
   await resourceDeleteConfirmation.getByRole('button', { name: '取消', exact: true }).click()
   await page.getByRole('button', { name: '新增资源标签' }).click()
@@ -169,6 +173,34 @@ test('tag management creates user and resource tags with the new API contract', 
   await mobileEdit.click()
   await expect(page.getByRole('dialog')).toContainText('编辑用户标签')
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
+})
+
+test('confirming a tag deletion only sends DELETE for that tag and refreshes its list', async ({ page }) => {
+  await mockAdmin(page)
+  const mutations: string[] = []
+  await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'GET') {
+      mutations.push(`${request.method()} ${path}`)
+      return route.fulfill({ json: { sync: emptySync } })
+    }
+    if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
+    if (path === '/api/access/users') return route.fulfill({ json: { items: users, tags: userTags, sync: emptySync } })
+    const tags = path === '/api/access/user-tags' ? userTags : resourceTags
+    const items = tags.filter(tag => !mutations.includes(`DELETE ${path}/${tag.id}`))
+    return route.fulfill({ json: { items, sync: emptySync } })
+  })
+  await page.goto('/admin/tags')
+  for (const [tab, name] of [['用户标签', 'VIP'], ['资源标签', 'Production']]) {
+    await page.getByRole('tab', { name: tab }).click()
+    const remove = page.getByRole('button', { name: `删除 ${name}`, exact: true })
+    await remove.click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '删除', exact: true }).click()
+    await expect(remove).toHaveCount(0)
+    await expect(page.locator('tbody tr').first()).toBeVisible()
+  }
+  expect(mutations).toEqual(['DELETE /api/access/user-tags/7', 'DELETE /api/access/resource-tags/12'])
 })
 
 test('authorization policies support allow, deny, enabled and direct toggling', async ({ page }) => {

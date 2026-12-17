@@ -50,6 +50,7 @@ func TestPostgresAccessControlParity(t *testing.T) {
 		run  func(*testing.T)
 	}{
 		{"allow-deny-intersection", TestAccessTagsAllowDenyAndIntersectionRules},
+		{"delete-referenced-tags", TestAccessDeleteReferencedTags},
 		{"upload-oauth", TestAccessUploadAndOAuthUseResourceTags},
 		{"manual-deny-disable", TestAccessDenyOverridesManualAndDisableRevokes},
 		{"legacy-reject", TestAccessRejectsLegacyGroupPayloadsAndEmptyPolicies},

@@ -1195,16 +1195,10 @@ test('available models shows the regular, peak, long-context and FAST rate tiers
 
 async function expectSidebarDividers(sidebar: Locator) {
   await expect(sidebar).toHaveCSS('border-right-width', '1px')
-  const dividers = sidebar.locator('[data-sidebar="content"] [data-sidebar="separator"]')
-  await expect(dividers).toHaveCount(4)
+  await expect(sidebar.locator('[data-sidebar="content"] [data-sidebar="separator"]')).toHaveCount(0)
   const edge = await sidebar.evaluate(element => getComputedStyle(element).borderRightColor)
-  expect(edge).not.toMatch(/^(?:rgb\(0, 0, 0\)|rgba\(0, 0, 0, 0\)|oklch\(0 )/)
-  await expect(dividers.first()).toHaveCSS('background-color', edge)
-  await expect(dividers.first()).toHaveCSS('height', '1px')
-  await expect.poll(() => dividers.first().evaluate(element => {
-    const parent = element.parentElement!
-    return element.clientWidth > 0 && element.clientWidth < parent.clientWidth && parent.scrollWidth === parent.clientWidth
-  })).toBe(true)
+  await expect(sidebar.page().locator('.app-header')).toHaveCSS('border-bottom-color', edge)
+  await expect(sidebar.locator('[data-sidebar="separator"]')).toHaveCSS('background-color', edge)
   return edge
 }
 

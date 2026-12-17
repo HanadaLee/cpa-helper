@@ -95,6 +95,8 @@ Admins can manage users, roles and user tags, and review daily usage, daily and 
 
 Under Access Control, manage user tags separately from resource tags. Resource tags identify upstreams and credentials. Authorization policies connect the two types of tags and apply to all API keys belonging to the same user. Enabled allow rules combine, and matching deny rules take precedence. Tagged resources grant no policy-based access without a matching allow rule. Untagged resources follow CPA's own access configuration.
 
+Deleting a tag removes its associations without deleting users, upstreams, or credentials. Policies that lose their last user tag or resource tag are deleted. Other policies keep their remaining tags.
+
 **Model Management**
 
 Compare CPA models against the local catalog, set missing prices and preview unpriced requests for settlement.

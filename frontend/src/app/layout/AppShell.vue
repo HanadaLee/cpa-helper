@@ -331,27 +331,24 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
       </SidebarHeader>
 
       <SidebarContent class="sider-menu overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto">
-        <template v-for="(section, index) in navigationSections" :key="section.label">
-          <SidebarSeparator v-if="index" />
-          <SidebarGroup class="py-1">
-            <SidebarGroupLabel class="h-7 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-7">{{ section.label }}</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <SidebarMenuItem v-for="item in section.items" :key="item.key">
-                  <SidebarMenuButton
-                    data-navigation="true"
-                    :is-active="selectedKey === item.key"
-                    :tooltip="item.label"
-                    @click="handleMenuUpdate(item.key)"
-                  >
-                    <component :is="item.icon" />
-                    <span>{{ item.label }}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </template>
+        <SidebarGroup v-for="section in navigationSections" :key="section.label" class="py-1">
+          <SidebarGroupLabel class="h-7 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-7">{{ section.label }}</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem v-for="item in section.items" :key="item.key">
+                <SidebarMenuButton
+                  data-navigation="true"
+                  :is-active="selectedKey === item.key"
+                  :tooltip="item.label"
+                  @click="handleMenuUpdate(item.key)"
+                >
+                  <component :is="item.icon" />
+                  <span>{{ item.label }}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
       </SidebarContent>
 
       <SidebarSeparator />

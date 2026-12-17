@@ -248,7 +248,7 @@ async function save() {
 function remove(tag: AccessResourceTag) {
   confirm.warning({
     title: t(`删除标签「${tag.name}」`, `Delete tag ${tag.name}`),
-    content: t('如果有授权策略引用此标签，请先解除关联。删除后，仅由此标签限定访问的资源可能恢复为共享。', 'If an authorization policy references this tag, remove the association first. After deletion, resources restricted only by this tag may become shared.'),
+    content: t('系统会自动解除关联，并删除不再包含资源标签的策略。仅由此标签限定访问的资源可能恢复为共享。', 'The tag will be unlinked automatically. Policies left without resource tags will be deleted. Resources restricted only by this tag may become shared.'),
     positiveText: t('删除', 'Delete'),
     onPositiveClick: async () => {
       try {

@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -549,6 +550,74 @@ func TestAccessTagsAllowDenyAndIntersectionRules(t *testing.T) {
 	_ = bobScope
 }
 
+func TestAccessDeleteReferencedTags(t *testing.T) {
+	core := newRGFakeCore()
+	h, cookies := cpaManagementTestClient(t, core)
+	scope := rgCallerScope(rgCreateKey(t, h, cookies, "admin").APIKey)
+	create := func(kind string, payload map[string]any) int {
+		t.Helper()
+		var response map[string]any
+		requestJSON(t, h, http.MethodPost, "/api/access/"+kind, payload, cookies, &response)
+		return accessTagID(t, response)
+	}
+	a := create("user-tags", map[string]any{"name": "A", "user_ids": []int{1}})
+	b := create("user-tags", map[string]any{"name": "B", "user_ids": []int{1}})
+	x := create("resource-tags", map[string]any{"name": "X", "auth_files": []string{"fixture.json"}})
+	y := create("resource-tags", map[string]any{"name": "Y", "auth_files": []string{"other.json"}})
+	policy := func(name, effect string, enabled bool, users, resources []int) int {
+		return create("policies", map[string]any{"name": name, "effect": effect, "enabled": enabled, "user_tag_ids": users, "resource_tag_ids": resources})
+	}
+	keep := policy("Keep", "allow", true, []int{a, b}, []int{x, y})
+	policy("Deny A", "deny", true, []int{a}, []int{y})
+	policy("Disabled X", "allow", false, []int{b}, []int{x})
+	rgRequireRefs(t, core, "auth-files", "other.json")
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", a), nil, cookies, nil)
+	rgRequireRefs(t, core, "auth-files", "other.json", scope)
+	rgRequireRefs(t, core, "auth-files", "fixture.json", scope)
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/resource-tags/%d", x), nil, cookies, nil)
+	rgRequireAbsent(t, core, "auth-files", "fixture.json")
+	rgRequireRefs(t, core, "auth-files", "other.json", scope)
+	var response struct {
+		Items []struct {
+			ID           int   `json:"id"`
+			UserTags     []int `json:"user_tag_ids"`
+			ResourceTags []int `json:"resource_tag_ids"`
+		} `json:"items"`
+	}
+	requestJSON(t, h, http.MethodGet, "/api/access/policies", nil, cookies, &response)
+	if len(response.Items) != 1 || response.Items[0].ID != keep || !slices.Equal(response.Items[0].UserTags, []int{b}) || !slices.Equal(response.Items[0].ResourceTags, []int{y}) {
+		t.Fatalf("surviving policies = %+v", response.Items)
+	}
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", b), nil, cookies, nil)
+	rgRequireRefs(t, core, "auth-files", "other.json")
+	requestJSON(t, h, http.MethodGet, "/api/access/policies", nil, cookies, &response)
+	if len(response.Items) != 0 {
+		t.Fatalf("orphan policies = %+v", response.Items)
+	}
+	requestJSONExpectStatus(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", b), nil, cookies, http.StatusNotFound)
+
+	// A temporary Core outage must not undo the local deletion or hide the sync failure.
+	core.mu.Lock()
+	core.failAllowlistPut = true
+	core.mu.Unlock()
+	var deleted struct {
+		Sync struct {
+			LastError string `json:"last_error"`
+		} `json:"sync"`
+	}
+	path := fmt.Sprintf("/api/access/resource-tags/%d", y)
+	requestJSON(t, h, http.MethodDelete, path, nil, cookies, &deleted)
+	if deleted.Sync.LastError == "" {
+		t.Fatal("missing Core sync failure after deletion")
+	}
+	requestJSONExpectStatus(t, h, http.MethodDelete, path, nil, cookies, http.StatusNotFound)
+	core.mu.Lock()
+	core.failAllowlistPut = false
+	core.mu.Unlock()
+	requestJSON(t, h, http.MethodPost, "/api/access/sync", nil, cookies, nil)
+	rgRequireAbsent(t, core, "auth-files", "other.json")
+}
+
 func TestAccessUploadAndOAuthUseResourceTags(t *testing.T) {
 	core := newRGFakeCore()
 	h, adminCookies := cpaManagementTestClient(t, core)
@@ -583,7 +652,10 @@ func TestAccessUploadAndOAuthUseResourceTags(t *testing.T) {
 		URL   string `json:"url"`
 		State string `json:"state"`
 	}
-	requestJSON(t, h, http.MethodPost, "/api/codex-keeper/oauth/start", map[string]any{"provider": "codex", "tag_ids": []int{accessTagID(t, resourceTag)}}, adminCookies, &oauthStart)
+	var temporary map[string]any
+	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Temporary"}, adminCookies, &temporary)
+	requestJSON(t, h, http.MethodPost, "/api/codex-keeper/oauth/start", map[string]any{"provider": "codex", "tag_ids": []int{accessTagID(t, temporary), accessTagID(t, resourceTag)}}, adminCookies, &oauthStart)
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/resource-tags/%d", accessTagID(t, temporary)), nil, adminCookies, nil)
 	var oauthStatus struct {
 		Status       string `json:"status"`
 		AuthID       string `json:"auth_id"`
@@ -680,8 +752,8 @@ func TestAccessRejectsLegacyGroupPayloadsAndEmptyPolicies(t *testing.T) {
 	if uploadRecorder.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("legacy upload group_ids status = %d: %s", uploadRecorder.Code, uploadRecorder.Body.String())
 	}
-	requestJSONExpectStatus(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", accessTagID(t, userTag)), nil, adminCookies, http.StatusConflict)
-	requestJSONExpectStatus(t, h, http.MethodDelete, fmt.Sprintf("/api/access/resource-tags/%d", accessTagID(t, resourceTag)), nil, adminCookies, http.StatusConflict)
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/resource-tags/%d", accessTagID(t, resourceTag)), nil, adminCookies, nil)
+	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", accessTagID(t, userTag)), nil, adminCookies, nil)
 }
 
 func rgAttachUpstreamTag(t *testing.T, h http.Handler, adminCookies []*http.Cookie, userID int, upstreamKey string) (int, string) {

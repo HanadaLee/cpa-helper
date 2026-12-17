@@ -228,6 +228,7 @@ type keeperAccountResponse struct {
 	Weight                 *int                            `json:"weight"`
 	RequestRetry           *int                            `json:"request_retry"`
 	Disabled               bool                            `json:"disabled"`
+	DisabledSource         string                          `json:"disabled_source,omitempty"`
 	Unavailable            bool                            `json:"unavailable"`
 	RuntimeOnly            bool                            `json:"runtime_only"`
 	Status                 *string                         `json:"status"`
@@ -1336,6 +1337,7 @@ func (a *App) keeperAccountResponses(accounts []keeperAccount, windowUsages map[
 			Weight:                 account.Weight,
 			RequestRetry:           account.RequestRetry,
 			Disabled:               account.Disabled,
+			DisabledSource:         keeperAccountDisabledSource(account),
 			Unavailable:            account.Unavailable,
 			RuntimeOnly:            account.RuntimeOnly,
 			Status:                 account.Status,
@@ -1370,6 +1372,29 @@ func (a *App) keeperAccountResponses(accounts []keeperAccount, windowUsages map[
 		})
 	}
 	return responses
+}
+
+func keeperAccountDisabledSource(account keeperAccount) string {
+	if !account.Disabled {
+		return ""
+	}
+	if account.CooldownUntil != nil {
+		return "cooldown"
+	}
+	if isKeeperBadCredentialDisableAction(account.LatestAction) {
+		return "automatic"
+	}
+	return "manual"
+}
+
+func keeperDisabledActionAfterInspection(state *keeperAuthState, wasDisabled bool, automaticAction string) *string {
+	if !wasDisabled {
+		return &automaticAction
+	}
+	if state != nil && state.Disabled && !isKeeperBadCredentialDisableAction(state.LatestAction) {
+		return nil
+	}
+	return &automaticAction
 }
 
 func keeperResetCreditsForAccount(a *App, account keeperAccount) *keeperResetCreditsResponse {
@@ -2589,6 +2614,7 @@ func (a *App) processKeeperAuth(ctx context.Context, cfg AppConfig, authInfo map
 	result.AuthIndex = keeperRemoteAuthIndex(merged)
 	result.Priority = keeperIntPtr(merged["priority"])
 	disabled := keeperBool(merged["disabled"])
+	wasDisabled := disabled
 	result.Disabled = &disabled
 	result.AccountType = accountTypeFromKeeperDetail(merged, nil)
 	var state *keeperAuthState
@@ -2627,7 +2653,11 @@ func (a *App) processKeeperAuth(ctx context.Context, cfg AppConfig, authInfo map
 		}
 		result.Result = "status_disabled"
 		result.LastError = &message
-		result.LatestAction = &action
+		if cfg.CodexKeeper.DryRun {
+			result.LatestAction = &action
+		} else {
+			result.LatestAction = keeperDisabledActionAfterInspection(state, wasDisabled, action)
+		}
 		_ = a.upsertKeeperState(ctx, result)
 		logFn(name + ": " + action)
 		return result
@@ -2670,7 +2700,11 @@ func (a *App) processKeeperAuth(ctx context.Context, cfg AppConfig, authInfo map
 		}
 		result.Result = "status_disabled"
 		result.LastError = &message
-		result.LatestAction = &action
+		if cfg.CodexKeeper.DryRun {
+			result.LatestAction = &action
+		} else {
+			result.LatestAction = keeperDisabledActionAfterInspection(state, wasDisabled, action)
+		}
 		_ = a.upsertKeeperState(ctx, result)
 		logFn(name + ": " + action)
 		return result
@@ -4853,16 +4887,23 @@ func (a *App) setKeeperAccountDisabled(ctx context.Context, authName string, dis
 		lastHealthy = now
 	}
 	_, err = a.db.ExecContext(ctx, `
-		UPDATE codex_keeper_auth_states
-		SET disabled = ?, restore_priority = NULL, latest_action = NULL, last_error = NULL,
-		    last_status_code = NULL, primary_used_percent = CASE WHEN ? <> 0 THEN NULL ELSE primary_used_percent END,
-		    secondary_used_percent = CASE WHEN ? <> 0 THEN NULL ELSE secondary_used_percent END,
-		    primary_reset_at = CASE WHEN ? <> 0 THEN NULL ELSE primary_reset_at END,
-		    secondary_reset_at = CASE WHEN ? <> 0 THEN NULL ELSE secondary_reset_at END,
-		    quota_threshold = CASE WHEN ? <> 0 THEN NULL ELSE quota_threshold END,
-		    last_checked_at = ?, last_healthy_at = COALESCE(?, last_healthy_at), updated_at = ?
-		WHERE auth_name = ?
-	`, disabled, disabled, disabled, disabled, disabled, disabled, checkedAt, lastHealthy, now, authName)
+		INSERT INTO codex_keeper_auth_states (auth_name, disabled, last_checked_at, last_healthy_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(auth_name) DO UPDATE SET
+			disabled = excluded.disabled,
+			restore_priority = NULL,
+			latest_action = NULL,
+			last_error = NULL,
+			last_status_code = NULL,
+			primary_used_percent = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.primary_used_percent END,
+			secondary_used_percent = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.secondary_used_percent END,
+			primary_reset_at = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.primary_reset_at END,
+			secondary_reset_at = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.secondary_reset_at END,
+			quota_threshold = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.quota_threshold END,
+			last_checked_at = excluded.last_checked_at,
+			last_healthy_at = COALESCE(excluded.last_healthy_at, codex_keeper_auth_states.last_healthy_at),
+			updated_at = excluded.updated_at
+	`, authName, disabled, checkedAt, lastHealthy, now, now)
 	if err != nil {
 		return err
 	}

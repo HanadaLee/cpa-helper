@@ -623,6 +623,7 @@ test('all migrated routes render and core controls remain interactive', async ({
             email: 'disabled@example.com',
             account_type: 'oauth',
             disabled: true,
+            disabled_source: 'manual',
             unavailable: true,
             runtime_only: false,
             priority: -1,
@@ -707,9 +708,15 @@ test('all migrated routes render and core controls remain interactive', async ({
   const overloadedCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'overloaded-test.json' })
   await expect(overloadedCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/上游繁忙|Upstream busy/])
   const signInCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'signin-test.json' })
-  await expect(signInCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/需要重新登录|Sign-in required/])
+  await expect(signInCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([
+    /需要重新登录|Sign-in required/,
+    '401',
+  ])
   const disabledCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'disabled-test.json' })
-  await expect(disabledCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([/已禁用|Disabled/])
+  await expect(disabledCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([
+    /手动禁用|Manually disabled/,
+    '401',
+  ])
   const unavailableCredentialRow = credentialTable.locator('tbody tr').filter({ hasText: 'unavailable-test.json' })
   await expect(unavailableCredentialRow.locator('.account-table-meta .account-table-chip')).toHaveText([
     /暂不可用|Unavailable/,

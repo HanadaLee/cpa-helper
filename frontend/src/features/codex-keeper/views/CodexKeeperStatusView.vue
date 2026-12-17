@@ -624,8 +624,8 @@ const selectedAccounts = computed(() => {
 const selectedDisabledAccounts = computed(() =>
   selectedAccounts.value.filter((account) => account.disabled),
 )
-const selectedEnabledAccounts = computed(() =>
-  selectedAccounts.value.filter((account) => !account.disabled),
+const selectedDisableAccounts = computed(() =>
+  selectedAccounts.value.filter((account) => !account.disabled || isAccountCooling(account)),
 )
 const selectedAccountCount = computed(() => selectedAccountNames.value.length)
 const canBulkDelete = computed(() =>
@@ -638,7 +638,7 @@ const canBulkEnable = computed(
   () => selectedDisabledAccounts.value.length > 0 && !isBulkOperationRunning.value,
 )
 const canBulkDisable = computed(
-  () => selectedEnabledAccounts.value.length > 0 && !isBulkOperationRunning.value,
+  () => selectedDisableAccounts.value.length > 0 && !isBulkOperationRunning.value,
 )
 const bulkDeletePreviewNames = computed(() => selectedAccountNames.value.slice(0, 5))
 const bulkDeletePreviewOverflow = computed(() =>
@@ -1360,6 +1360,25 @@ function accountPrimaryStatusTag(account: CodexKeeperAccount): AccountStatusTag 
     }
   }
   if (status === 'disabled') {
+    if (account.disabled_source === 'automatic') {
+      return {
+        key: 'disabled_automatic',
+        label: t('自动禁用', 'Auto-disabled'),
+        tone: 'is-warning',
+        description: t(
+          '由巡检或自动规则禁用，不参与调度',
+          'Disabled by inspection or automatic rules and excluded from scheduling',
+        ),
+      }
+    }
+    if (account.disabled_source === 'manual') {
+      return {
+        key: 'disabled_manual',
+        label: t('手动禁用', 'Manually disabled'),
+        tone: 'is-warning',
+        description: t('已手动禁用，不参与调度', 'Manually disabled and excluded from scheduling'),
+      }
+    }
     return {
       key: 'disabled',
       label: t('已禁用', 'Disabled'),
@@ -1419,6 +1438,18 @@ function accountPrimaryStatusTag(account: CodexKeeperAccount): AccountStatusTag 
   return null
 }
 
+function unauthorizedStatusTag(account: CodexKeeperAccount): AccountStatusTag | null {
+  if (account.last_status_code !== 401) {
+    return null
+  }
+  return {
+    key: 'status_401',
+    label: '401',
+    tone: 'is-danger',
+    description: t('最近请求返回 HTTP 401', 'Latest request returned HTTP 401'),
+  }
+}
+
 function siwcStatusTag(account: CodexKeeperAccount): AccountStatusTag | null {
   if (!account.use_siwc || account.disabled || isAccountCooling(account)) {
     return null
@@ -1436,7 +1467,7 @@ function siwcStatusTag(account: CodexKeeperAccount): AccountStatusTag | null {
 }
 
 function accountStatusTags(account: CodexKeeperAccount): AccountStatusTag[] {
-  return [accountPrimaryStatusTag(account), siwcStatusTag(account)].filter(
+  return [accountPrimaryStatusTag(account), unauthorizedStatusTag(account), siwcStatusTag(account)].filter(
     (tag): tag is AccountStatusTag => tag !== null,
   )
 }
@@ -2311,7 +2342,7 @@ async function submitBulkDelete() {
 }
 
 async function toggleSelectedAccounts(action: 'enable' | 'disable') {
-  const targets = action === 'enable' ? selectedDisabledAccounts.value : selectedEnabledAccounts.value
+  const targets = action === 'enable' ? selectedDisabledAccounts.value : selectedDisableAccounts.value
   if (targets.length === 0 || isBulkOperationRunning.value) {
     return
   }
@@ -2362,7 +2393,7 @@ async function toggleSelectedAccounts(action: 'enable' | 'disable') {
 function confirmToggleSelectedAccounts(action: 'enable' | 'disable') {
   const count = action === 'enable'
     ? selectedDisabledAccounts.value.length
-    : selectedEnabledAccounts.value.length
+    : selectedDisableAccounts.value.length
   if (count === 0) {
     return
   }
@@ -2378,7 +2409,7 @@ function confirmToggleSelectedAccounts(action: 'enable' | 'disable') {
   }
   openAccountConfirm(
     t('批量禁用凭证', 'Bulk Disable Credentials'),
-    t(`确认禁用已选的 ${count} 份正常凭证？`, `Disable the ${count} selected enabled credentials?`),
+    t(`确认禁用已选的 ${count} 份凭证？`, `Disable the ${count} selected credentials?`),
     t('确认禁用', 'Confirm Disable'),
     'warning',
     () => toggleSelectedAccounts('disable'),
@@ -3340,9 +3371,13 @@ onBeforeUnmount(() => {
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator v-if="isCredentialMutable(row)" />
                         <DropdownMenuGroup v-if="isCredentialMutable(row)">
-                          <DropdownMenuItem :disabled="isRowActing(row) || isBulkOperationRunning" @select="row.disabled ? confirmEnableAccount(row) : confirmDisableAccount(row)">
-                            <ShieldCheck v-if="row.disabled" /><PauseCircle v-else />
-                            <span>{{ row.disabled ? (isAccountCooling(row) ? t('取消冷却', 'Cancel cooldown') : t('启用', 'Enable')) : t('禁用', 'Disable') }}</span>
+                          <DropdownMenuItem v-if="row.disabled" :disabled="isRowActing(row) || isBulkOperationRunning" @select="confirmEnableAccount(row)">
+                            <ShieldCheck />
+                            <span>{{ isAccountCooling(row) ? t('取消冷却', 'Cancel cooldown') : t('启用', 'Enable') }}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem v-if="!row.disabled || isAccountCooling(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="confirmDisableAccount(row)">
+                            <PauseCircle />
+                            <span>{{ t('禁用', 'Disable') }}</span>
                           </DropdownMenuItem>
                           <DropdownMenuItem v-if="isCodexCredential(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="refreshAccount(row)"><RefreshCw /><span>{{ t('巡检', 'Inspect') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="row.v8_supported" :disabled="isRowActing(row)" @select="runCoreCredentialAction(row, 'core-refresh')"><RefreshCw /><span>{{ t('Core 刷新令牌', 'Refresh token in Core') }}</span></DropdownMenuItem>
@@ -3616,10 +3651,10 @@ onBeforeUnmount(() => {
               @click="confirmEnableAccount(selectedAccount)"
             >
               <Spinner v-if="isActionLoading(selectedAccount, 'toggle')" data-icon="inline-start" />
-              {{ t('启用', 'Enable') }}
+              {{ isAccountCooling(selectedAccount) ? t('取消冷却', 'Cancel cooldown') : t('启用', 'Enable') }}
             </Button>
             <Button
-              v-else
+              v-if="!selectedAccount.disabled || isAccountCooling(selectedAccount)"
               size="sm"
               variant="outline"
               :disabled="isRowActing(selectedAccount) || isBulkOperationRunning"

@@ -2353,6 +2353,84 @@ func assertKeeperStillDisabled(t *testing.T, app *App, name string) {
 	}
 }
 
+func TestKeeperAccountResponsesDeriveDisabledSource(t *testing.T) {
+	cooldownUntil := time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC)
+	automaticAction := stringPtr("禁用凭证：401 Unauthorized")
+	manualAction := stringPtr("手动禁用")
+	cases := []struct {
+		name       string
+		account    keeperAccount
+		wantSource string
+	}{
+		{
+			name:    "enabled",
+			account: keeperAccount{Name: "enabled.json", Disabled: false},
+		},
+		{
+			name: "cooling",
+			account: keeperAccount{
+				Name:          "cooling.json",
+				Disabled:      true,
+				LatestAction:  automaticAction,
+				CooldownUntil: timePtrValue(cooldownUntil),
+			},
+			wantSource: "cooldown",
+		},
+		{
+			name: "automatic",
+			account: keeperAccount{
+				Name:         "automatic.json",
+				Disabled:     true,
+				LatestAction: automaticAction,
+			},
+			wantSource: "automatic",
+		},
+		{
+			name: "manual",
+			account: keeperAccount{
+				Name:         "manual.json",
+				Disabled:     true,
+				LatestAction: manualAction,
+			},
+			wantSource: "manual",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			responses := (&App{}).keeperAccountResponses([]keeperAccount{tc.account}, nil)
+			if len(responses) != 1 {
+				t.Fatalf("responses length = %d, want 1", len(responses))
+			}
+			if responses[0].Disabled != tc.account.Disabled {
+				t.Fatalf("disabled = %t, want %t", responses[0].Disabled, tc.account.Disabled)
+			}
+			if responses[0].DisabledSource != tc.wantSource {
+				t.Fatalf("disabled_source = %q, want %q", responses[0].DisabledSource, tc.wantSource)
+			}
+
+			payload, err := json.Marshal(responses[0])
+			if err != nil {
+				t.Fatalf("marshal response: %v", err)
+			}
+			var object map[string]json.RawMessage
+			if err := json.Unmarshal(payload, &object); err != nil {
+				t.Fatalf("unmarshal response: %v", err)
+			}
+			raw, exists := object["disabled_source"]
+			if tc.wantSource == "" {
+				if exists {
+					t.Fatalf("enabled response unexpectedly contains disabled_source: %s", raw)
+				}
+				return
+			}
+			var got string
+			if !exists || json.Unmarshal(raw, &got) != nil || got != tc.wantSource {
+				t.Fatalf("JSON disabled_source = %s, want %q", raw, tc.wantSource)
+			}
+		})
+	}
+}
+
 func stringPtr(value string) *string {
 	return &value
 }

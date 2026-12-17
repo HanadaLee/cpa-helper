@@ -25,7 +25,7 @@ async function mockCore(
     if (path === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (path === '/api/codex-keeper/accounts') return route.fulfill({ json: { items: accounts, priority_rules: [], degraded: false, window_usage_status: windowStatus } })
     if (path === '/api/codex-keeper/status') return route.fulfill({ json: { running: false, running_modes: [], daemon_running: false, state: 'idle', detail: '', mode: null, stats: {}, logs: [] } })
-    if (/\/accounts\/fixture.json\/(core-refresh|core-verify|siwc-bind)$/.test(path)) {
+    if (/\/accounts\/[^/]+\/(core-refresh|core-verify|siwc-bind|enable|disable)$/.test(path)) {
       actions.push(path.split('/').at(-1)!)
       return route.fulfill({ json: path.endsWith('siwc-bind') ? { url: 'https://auth.example.invalid/authorize', state: 'fixture-state' } : { ok: true } })
     }
@@ -56,8 +56,8 @@ test('header currency symbol matches adjacent icons and routine verification sta
   await expect(page.locator('[data-slot="table-body"] .account-table-meta .account-table-chip.is-type')).toHaveCount(0)
 })
 
-test('credential status tags collapse to one primary state with optional SIWC warning', async ({ page }) => {
-  await mockCore(page, undefined, [
+test('credential status tags distinguish primary states while keeping 401 and SIWC independent', async ({ page }) => {
+  const { actions } = await mockCore(page, undefined, [
     {
       ...account,
       name: 'normal.json',
@@ -122,6 +122,7 @@ test('credential status tags collapse to one primary state with optional SIWC wa
       name: 'disabled.json',
       email: 'disabled@example.invalid',
       disabled: true,
+      disabled_source: 'manual',
       requires_sign_in: true,
       priority: -1,
       unavailable: true,
@@ -131,6 +132,19 @@ test('credential status tags collapse to one primary state with optional SIWC wa
       status_message: 'unauthorized',
       use_siwc: true,
       siwc_status: 'invalid',
+      cooldown_until: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    },
+    {
+      ...account,
+      name: 'automatic.json',
+      email: 'automatic@example.invalid',
+      disabled: true,
+      disabled_source: 'automatic',
+      requires_sign_in: true,
+      priority: -1,
+      status: 'error',
+      last_status_code: 401,
+      status_message: 'unauthorized',
     },
     {
       ...account,
@@ -138,6 +152,7 @@ test('credential status tags collapse to one primary state with optional SIWC wa
       email: 'cooling@example.invalid',
       requires_sign_in: false,
       disabled: true,
+      disabled_source: 'cooldown',
       unavailable: true,
       status: 'error',
       cooldown_until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
@@ -152,11 +167,12 @@ test('credential status tags collapse to one primary state with optional SIWC wa
   const tags = (name: string) => row(name).locator('.account-table-meta .account-table-chip')
 
   await expect(row('normal.json').locator('.account-table-meta')).toHaveCount(0)
-  await expect(tags('signin.json')).toHaveText(['需要重新登录'])
+  await expect(tags('signin.json')).toHaveText(['需要重新登录', '401'])
   await expect(tags('quota.json')).toHaveText(['配额受限'])
   await expect(tags('busy.json')).toHaveText(['上游繁忙'])
   await expect(tags('unavailable.json')).toHaveText(['暂不可用', 'SIWC 异常'])
-  await expect(tags('disabled.json')).toHaveText(['已禁用'])
+  await expect(tags('disabled.json')).toHaveText(['手动禁用', '401'])
+  await expect(tags('automatic.json')).toHaveText(['自动禁用', '401'])
   await expect(tags('cooling.json')).toHaveText(['冷却中'])
   await expect(page.locator('body')).not.toContainText('启用中')
   await expect(page.locator('body')).not.toContainText('额度耗尽')
@@ -164,13 +180,46 @@ test('credential status tags collapse to one primary state with optional SIWC wa
   await expect(page.locator('body')).not.toContainText('401报错')
   await expect(page.locator('body')).not.toContainText('续期已验证')
 
+  const coolingRow = row('cooling.json')
+  const coolingActions = coolingRow.getByRole('button', { name: '打开 cooling@example.invalid 的操作菜单', exact: true })
+  await coolingActions.click()
+  const actionMenu = page.getByRole('menu')
+  await expect(actionMenu.getByRole('menuitem', { name: '详情', exact: true })).toBeVisible()
+  await actionMenu.getByRole('menuitem', { name: '详情', exact: true }).click()
+  const coolingDetail = page.locator('[data-slot="sheet-content"]')
+  await expect(coolingDetail.getByRole('button', { name: '取消冷却', exact: true })).toBeVisible()
+  await expect(coolingDetail.getByRole('button', { name: '禁用', exact: true })).toBeVisible()
+  await coolingDetail.getByRole('button', { name: '返回', exact: true }).click()
+  await expect(coolingDetail).toBeHidden()
+
+  await coolingActions.click()
+  await expect(actionMenu.getByRole('menuitem', { name: '取消冷却', exact: true })).toBeVisible()
+  await expect(actionMenu.getByRole('menuitem', { name: '禁用', exact: true })).toBeVisible()
+  await actionMenu.getByRole('menuitem', { name: '禁用', exact: true }).click()
+  const disableDialog = page.getByRole('dialog', { name: '禁用凭证', exact: true })
+  await expect(disableDialog).toContainText('cooling.json')
+  await disableDialog.getByRole('button', { name: '确认禁用', exact: true }).click()
+  await expect.poll(() => actions).toEqual(['disable'])
+  await expect(coolingDetail).toBeVisible()
+  await coolingDetail.getByRole('button', { name: '返回', exact: true }).click()
+  await expect(coolingDetail).toBeHidden()
+
+  await coolingRow.getByRole('checkbox', { name: '选择 cooling@example.invalid', exact: true }).click()
+  const bulkDisableButton = page.locator('.account-section-actions').getByRole('button', { name: '禁用', exact: true })
+  await expect(bulkDisableButton).toBeEnabled()
+  await bulkDisableButton.click()
+  const bulkDisableDialog = page.getByRole('dialog', { name: '批量禁用凭证', exact: true })
+  await expect(bulkDisableDialog).toContainText('确认禁用已选的 1 份凭证？')
+  await bulkDisableDialog.getByRole('button', { name: '确认禁用', exact: true }).click()
+  await expect.poll(() => actions).toEqual(['disable', 'disable'])
+
   const coolingCard = page.locator('.account-metrics .metric-action').filter({ hasText: '冷却中' })
   await expect(coolingCard).toContainText('1')
   await coolingCard.click()
   await expect(credentialTable.locator('tbody tr')).toHaveCount(1)
   await expect(credentialTable.locator('tbody tr')).toContainText('cooling.json')
   await coolingCard.click()
-  await expect(credentialTable.locator('tbody tr')).toHaveCount(7)
+  await expect(credentialTable.locator('tbody tr')).toHaveCount(8)
 
   const signInCard = page.locator('.account-metrics .metric-action').filter({ hasText: '需要重新登录' })
   await expect(signInCard).toContainText('1')

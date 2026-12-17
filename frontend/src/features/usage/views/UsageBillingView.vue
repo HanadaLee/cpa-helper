@@ -271,43 +271,47 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
     </Alert>
     <UsageRepricingDialog v-if="repricingFilters" :filters="repricingFilters" @close="repricingFilters = null" @saved="refresh()" />
 
-    <div class="billing-table min-w-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{{ t('用户', 'User') }}</TableHead>
-            <TableHead class="text-right">{{ t('请求数', 'Requests') }}</TableHead>
-            <TableHead class="text-right">{{ t('总 Token', 'Total tokens') }}</TableHead>
-            <TableHead class="text-right">{{ t('费用', 'Cost') }}</TableHead>
-            <TableHead class="w-44">{{ t('费用占比', 'Cost share') }}</TableHead>
-            <TableHead v-if="response && response.summary.unpriced_records > 0" class="text-right">{{ t('未定价', 'Unpriced') }}</TableHead>
-            <TableHead class="w-16"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <template v-if="!response && loading">
-            <TableRow v-for="index in 6" :key="index"><TableCell v-for="cell in 6" :key="cell"><Skeleton class="h-6 w-full" /></TableCell></TableRow>
-          </template>
-          <TableRow v-for="item in rows" :key="item.username" data-billing-row>
-            <TableCell>
-              <div class="flex flex-col gap-1">
-                <span>{{ item.label || t('未绑定用户', 'Unattributed user') }}</span>
-                <span v-if="item.label && item.label !== item.username" class="text-xs text-muted-foreground">{{ item.username }}</span>
-                <Badge v-if="item.user_id === null" variant="outline">{{ t('未绑定', 'Unlinked') }}</Badge>
-              </div>
-            </TableCell>
-            <TableCell class="text-right tabular-nums">{{ formatInteger(item.records) }}</TableCell>
-            <TableCell class="text-right tabular-nums" :title="formatInteger(item.total_tokens)">{{ formatCompact(item.total_tokens) }}</TableCell>
-            <TableCell class="text-right tabular-nums">{{ formatUsd(item.cost_usd) }}</TableCell>
-            <TableCell><div class="flex min-w-28 items-center gap-2"><Progress :model-value="costShare(item)" :aria-label="t('费用占比', 'Cost share')" /><span class="text-xs tabular-nums">{{ costShare(item).toFixed(1) }}%</span></div></TableCell>
-            <TableCell v-if="response && response.summary.unpriced_records > 0" class="text-right tabular-nums">{{ formatInteger(item.unpriced_records) }}</TableCell>
-            <TableCell class="text-right"><Button v-if="item.user_id !== null" variant="ghost" size="sm" @click="openRecords(item)">{{ t('明细', 'Records') }}</Button></TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
-      <Empty v-if="!loading && response && !rows.length"><EmptyHeader><EmptyTitle>{{ t('没有匹配的用户', 'No matching users') }}</EmptyTitle></EmptyHeader></Empty>
-      <TablePaginationFooter v-if="response" v-model:page="page" :page-size="pageSize" :total="response.items.length" @update:page-size="changePageSize" />
-    </div>
+    <Card class="min-w-0">
+      <CardContent class="min-w-0">
+        <div class="billing-table overflow-hidden">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{{ t('用户', 'User') }}</TableHead>
+                <TableHead class="text-right">{{ t('请求数', 'Requests') }}</TableHead>
+                <TableHead class="text-right">{{ t('总 Token', 'Total tokens') }}</TableHead>
+                <TableHead class="text-right">{{ t('费用', 'Cost') }}</TableHead>
+                <TableHead class="w-44">{{ t('费用占比', 'Cost share') }}</TableHead>
+                <TableHead v-if="response && response.summary.unpriced_records > 0" class="text-right">{{ t('未定价', 'Unpriced') }}</TableHead>
+                <TableHead class="w-16"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <template v-if="!response && loading">
+                <TableRow v-for="index in 6" :key="index"><TableCell v-for="cell in 6" :key="cell"><Skeleton class="h-6 w-full" /></TableCell></TableRow>
+              </template>
+              <TableRow v-for="item in rows" :key="item.username" data-billing-row>
+                <TableCell>
+                  <div class="flex flex-col gap-1">
+                    <span>{{ item.label || t('未绑定用户', 'Unattributed user') }}</span>
+                    <span v-if="item.label && item.label !== item.username" class="text-xs text-muted-foreground">{{ item.username }}</span>
+                    <Badge v-if="item.user_id === null" variant="outline">{{ t('未绑定', 'Unlinked') }}</Badge>
+                  </div>
+                </TableCell>
+                <TableCell class="text-right tabular-nums">{{ formatInteger(item.records) }}</TableCell>
+                <TableCell class="text-right tabular-nums" :title="formatInteger(item.total_tokens)">{{ formatCompact(item.total_tokens) }}</TableCell>
+                <TableCell class="text-right tabular-nums">{{ formatUsd(item.cost_usd) }}</TableCell>
+                <TableCell><div class="flex min-w-28 items-center gap-2"><Progress :model-value="costShare(item)" :aria-label="t('费用占比', 'Cost share')" /><span class="text-xs tabular-nums">{{ costShare(item).toFixed(1) }}%</span></div></TableCell>
+                <TableCell v-if="response && response.summary.unpriced_records > 0" class="text-right tabular-nums">{{ formatInteger(item.unpriced_records) }}</TableCell>
+                <TableCell class="text-right"><Button v-if="item.user_id !== null" variant="ghost" size="sm" @click="openRecords(item)">{{ t('明细', 'Records') }}</Button></TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+          <Empty v-if="!loading && response && !rows.length"><EmptyHeader><EmptyTitle>{{ t('没有匹配的用户', 'No matching users') }}</EmptyTitle></EmptyHeader></Empty>
+          <TablePaginationFooter v-if="response" v-model:page="page" :page-size="pageSize" :total="response.items.length" @update:page-size="changePageSize" />
+        </div>
+      </CardContent>
+    </Card>
   </section>
 </template>
 
@@ -316,10 +320,8 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
 .billing-time-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(460px, 520px); gap: 10px; align-items: center; }
 .billing-filter-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .billing-time-row > *, .billing-filter-row > * { min-width: 0; }
-.billing-table { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.billing-table :deep([data-slot="table-container"]) { max-height: 52vh; overflow: auto; border: 0; border-radius: 0; background: transparent; }
-.billing-table :deep([data-slot="table-header"]) { position: sticky; top: 0; z-index: 1; background: var(--background); }
-.billing-table :deep([data-slot="table-pagination-footer"]) { border: 0; border-radius: 0; background: transparent; }
+.billing-table :deep([data-slot="table-container"]) { max-height: 52vh; overflow: auto; }
+.billing-table :deep([data-slot="table-header"]) { position: sticky; top: 0; z-index: 1; background: var(--card); }
 @media (max-width: 1200px) { .billing-time-row { grid-template-columns: minmax(0, 1fr); } .billing-filter-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .billing-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

@@ -355,6 +355,7 @@ export interface CodexKeeperAccount {
   weight: number | null
   request_retry: number | null
   disabled: boolean
+  disabled_source?: 'cooldown' | 'automatic' | 'manual' | ''
   unavailable: boolean
   runtime_only: boolean
   status: string | null

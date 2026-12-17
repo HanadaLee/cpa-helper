@@ -272,6 +272,185 @@ func TestKeeperCooldownManualActionClearsHelperState(t *testing.T) {
 	}
 }
 
+func TestKeeperCooldownManualDisableClearsCooldownAndDerivesManualSource(t *testing.T) {
+	app := newQuotaTestApp(t)
+	cpa := newKeeperCooldownMockCPA(t, map[string]any{
+		"name":       "codex-a.json",
+		"auth_index": "idx-a",
+		"type":       "codex",
+	})
+	configureKeeperTestCPA(t, app, cpa.server.URL, func(cfg *AppConfig) {
+		cfg.CodexKeeper.DryRun = false
+	})
+	ctx := context.Background()
+	if _, _, err := app.syncKeeperAccountList(ctx); err != nil {
+		t.Fatalf("sync keeper account list: %v", err)
+	}
+	if err := app.processKeeperCooldownEvent(ctx, keeperCooldownEvent{
+		AuthIndex:  "idx-a",
+		StatusCode: 503,
+		Rule:       KeeperCooldownRule{StatusCode: 503, Keywords: []string{"maintenance"}, DurationMinutes: 30, Description: "服务不可用"},
+		Keyword:    "maintenance",
+	}); err != nil {
+		t.Fatalf("process cooldown: %v", err)
+	}
+
+	if err := app.setKeeperAccountDisabled(ctx, "codex-a.json", true); err != nil {
+		t.Fatalf("manual disable: %v", err)
+	}
+	if !cpa.isDisabled("codex-a.json") {
+		t.Fatal("manual disable re-enabled credential")
+	}
+	if row, err := app.getKeeperCooldown(ctx, "codex-a.json"); err != nil || row != nil {
+		t.Fatalf("manual disable left cooldown row = %#v, err=%v", row, err)
+	}
+	state, err := app.getKeeperState(ctx, "codex-a.json")
+	if err != nil {
+		t.Fatalf("get keeper state: %v", err)
+	}
+	if !state.Disabled || state.LatestAction != nil {
+		t.Fatalf("persisted state after manual disable = %#v, want disabled without helper action", state)
+	}
+
+	cfg, err := app.loadConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, degraded, err := app.listKeeperCredentials(ctx, cfg)
+	if err != nil || degraded || len(accounts) != 1 {
+		t.Fatalf("listKeeperCredentials = (%d, %t, %v), want one non-degraded account", len(accounts), degraded, err)
+	}
+	response := app.keeperAccountResponses(accounts, nil)
+	if len(response) != 1 {
+		t.Fatalf("account responses length = %d, want 1", len(response))
+	}
+	if !response[0].Disabled || response[0].DisabledSource != "manual" || response[0].CooldownUntil != nil {
+		t.Fatalf("response after manual disable = %#v, want disabled manual without cooldown", response[0])
+	}
+}
+
+func TestKeeperManualDisableSurvivesInspectionAsManualSource(t *testing.T) {
+	app := newQuotaTestApp(t)
+	const authName = "manual-bad.json"
+	var mu sync.Mutex
+	remoteDisabled := false
+	statusPatchCalls := 0
+	usageCalls := 0
+	detail := map[string]any{
+		"name":         authName,
+		"type":         "codex",
+		"email":        "manual-bad@example.invalid",
+		"account_type": "free",
+		"access_token": "bad-token",
+		"auth_index":   "manual-bad-index",
+		"priority":     4,
+		"disabled":     false,
+	}
+	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v0/management/auth-files":
+			mu.Lock()
+			disabled := remoteDisabled
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"files": []map[string]any{{"name": authName, "type": "codex", "auth_index": "manual-bad-index", "disabled": disabled}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v0/management/auth-files/download":
+			if r.URL.Query().Get("name") != authName {
+				http.NotFound(w, r)
+				return
+			}
+			mu.Lock()
+			copied := make(map[string]any, len(detail))
+			for key, value := range detail {
+				copied[key] = value
+			}
+			copied["disabled"] = remoteDisabled
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(copied)
+		case r.Method == http.MethodPost && r.URL.Path == "/v0/management/api-call":
+			mu.Lock()
+			usageCalls++
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status_code": http.StatusUnauthorized,
+				"body": map[string]any{
+					"error":  map[string]any{"message": "unauthorized", "code": "token_invalidated"},
+					"status": http.StatusUnauthorized,
+				},
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/v0/management/auth-files/status":
+			var payload struct {
+				Name     string `json:"name"`
+				Disabled bool   `json:"disabled"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			statusPatchCalls++
+			remoteDisabled = payload.Disabled
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		case r.Method == http.MethodPatch && r.URL.Path == "/v0/management/auth-files/fields":
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpa.Close()
+
+	configureKeeperTestCPA(t, app, cpa.URL, func(cfg *AppConfig) {
+		cfg.CodexKeeper.DryRun = false
+	})
+	ctx := context.Background()
+	if err := app.setKeeperAccountDisabled(ctx, authName, true); err != nil {
+		t.Fatalf("manual disable without existing state: %v", err)
+	}
+	state, err := app.getKeeperState(ctx, authName)
+	if err != nil {
+		t.Fatalf("get keeper state after manual disable: %v", err)
+	}
+	if !state.Disabled || state.LatestAction != nil {
+		t.Fatalf("state after manual disable = %#v, want disabled without automatic action", state)
+	}
+
+	cfg, err := app.loadConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := app.processKeeperAuth(ctx, cfg, map[string]any{"name": authName, "type": "codex"}, func(string) {}, true)
+	if result.LastStatusCode == nil || *result.LastStatusCode != http.StatusUnauthorized {
+		t.Fatalf("inspection last_status_code = %v, want 401", result.LastStatusCode)
+	}
+	if result.LatestAction != nil {
+		t.Fatalf("manual-disabled inspection latest_action = %q, want nil", *result.LatestAction)
+	}
+	state, err = app.getKeeperState(ctx, authName)
+	if err != nil {
+		t.Fatalf("get keeper state after inspection: %v", err)
+	}
+	if !state.Disabled || state.LatestAction != nil || state.LastStatusCode == nil || *state.LastStatusCode != http.StatusUnauthorized {
+		t.Fatalf("state after inspection = %#v, want manual-disabled with 401 diagnosis", state)
+	}
+
+	accounts, degraded, err := app.listKeeperCredentials(ctx, cfg)
+	if err != nil || degraded || len(accounts) != 1 {
+		t.Fatalf("listKeeperCredentials = (%d, %t, %v), want one non-degraded account", len(accounts), degraded, err)
+	}
+	response := app.keeperAccountResponses(accounts, nil)
+	if len(response) != 1 || !response[0].Disabled || response[0].DisabledSource != "manual" {
+		t.Fatalf("response after inspection = %#v, want manual disabled source", response)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if statusPatchCalls != 1 || usageCalls != 1 {
+		t.Fatalf("remote calls = status %d / usage %d, want 1 / 1", statusPatchCalls, usageCalls)
+	}
+}
+
 func TestKeeperCooldownStateSurvivesRestart(t *testing.T) {
 	t.Setenv("CPA_HELPER_DATA_DIR", t.TempDir())
 	cpa := newKeeperCooldownMockCPA(t, map[string]any{

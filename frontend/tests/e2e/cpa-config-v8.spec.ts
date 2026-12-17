@@ -544,6 +544,210 @@ test('OpenAI-compatible routing weights are per key and preserve sibling policie
   ])
 })
 
+test('upstream editor and resource tag management share regular tags bidirectionally', async ({ page }) => {
+  await mockConfig(page)
+  const sync = { last_success_at: null, last_error: '', updated_at: null }
+  const reference = (key: string) => ({ credential_id: key, fingerprint: key === 'legacy-a' ? 'fp-legacy' : `fp-${key}`, key })
+  let resourceTags = [
+    { id: 12, name: 'Production', description: 'Production resources', created_at: '', updated_at: '', upstreams: [reference('legacy-a')], auth_files: ['fixture.json'], system_key: '', is_system: false },
+    { id: 13, name: 'Staging', description: 'Staging resources', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: '', is_system: false },
+    { id: 0, name: '所有凭证', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: 'all_credentials', is_system: true },
+    { id: -1, name: '负 ID 内置标签', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: '', is_system: false },
+    { id: 21, name: 'System key 标签', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: 'future_system', is_system: false },
+    { id: 22, name: 'Future system 标签', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: '', is_system: true },
+  ]
+  const accessResources = {
+    upstreams: [{
+      section: 'codex-api-key', family: 'codex', group_index: 0, key_index: 0, group_name: 'team',
+      credential_id: 'legacy-a', key: 'legacy-a', fingerprint: 'fp-legacy',
+      base_url: 'https://upstream.example/v1', key_hint: 'synt••••-key', assignable: true,
+    }],
+    credentials: [], core_error: '', sync,
+  }
+  const tagWrites: Array<{ id: number; payload: { upstreams: string[]; auth_files: string[] } }> = []
+  const events: string[] = []
+  await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/access/resource-tags' && request.method() === 'GET') {
+      return route.fulfill({ json: { items: resourceTags, sync } })
+    }
+    if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
+    if (path === '/api/access/user-tags') return route.fulfill({ json: { items: [], sync } })
+    if (path.startsWith('/api/access/resource-tags/') && request.method() === 'PUT') {
+      const id = Number(path.split('/').at(-1))
+      const payload = request.postDataJSON() as { name: string; description: string; upstreams: string[]; auth_files: string[] }
+      tagWrites.push({ id, payload: { upstreams: payload.upstreams, auth_files: payload.auth_files } })
+      events.push(`tag:${id}`)
+      resourceTags = resourceTags.map((tag) => tag.id === id
+        ? { ...tag, ...payload, upstreams: payload.upstreams.map(reference), auth_files: [...payload.auth_files] }
+        : tag)
+      return route.fulfill({ json: { item: resourceTags.find((tag) => tag.id === id), sync } })
+    }
+    return route.fulfill({ json: {} })
+  })
+
+  let revision = upstreamUsageRevision
+  let upstreamItems = [{
+    'api-key': 'synthetic-key', 'base-url': 'https://upstream.example/v1', 'credential-id': 'legacy-a',
+    priority: 3, _cpa_v8: { group: 0, key: 0 },
+  }]
+  const upstreamWrites: Array<{ items: typeof upstreamItems }> = []
+  await page.route('**/api/upstreams', route => route.fulfill({
+    json: { sections: { 'codex-api-key': upstreamItems }, api_version: 8, revision },
+  }))
+  await page.route('**/api/upstreams/codex-api-key', route => {
+    const payload = route.request().postDataJSON() as { items: typeof upstreamItems }
+    upstreamWrites.push(payload)
+    upstreamItems = payload.items
+    revision = `"${'b'.repeat(64)}"`
+    events.push('upstream')
+    return route.fulfill({ json: { status: 'updated' } })
+  })
+  await page.route('**/api/upstreams/usage**', route => route.fulfill({
+    json: { revision, start: '', end: '', partial: false, sections: {} },
+  }))
+
+  await page.goto('/admin/upstreams')
+  const row = page.locator('.upstream-workbench tbody tr').filter({ hasText: '配置 #1' })
+  await expect(row).toContainText('Production')
+  await page.getByRole('button', { name: '打开 配置 #1 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+  const editor = page.locator('[data-slot="sheet-content"]')
+  const picker = editor.getByTestId('upstream-resource-tags')
+  await expect(picker).toBeVisible()
+  await expect(picker).not.toContainText('所有凭证')
+  await expect(picker).not.toContainText('负 ID 内置标签')
+  await expect(picker).not.toContainText('System key 标签')
+  await expect(picker).not.toContainText('Future system 标签')
+  const production = picker.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox')
+  const staging = picker.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox')
+  await expect(production).toBeChecked()
+  await expect(staging).not.toBeChecked()
+  await production.click()
+  await staging.click()
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editor).toBeHidden()
+
+  await expect.poll(() => tagWrites.length).toBe(2)
+  expect(upstreamWrites).toHaveLength(1)
+  expect(events).toEqual(['upstream', 'tag:12', 'tag:13'])
+  expect(tagWrites).toEqual([
+    { id: 12, payload: { upstreams: [], auth_files: ['fixture.json'] } },
+    { id: 13, payload: { upstreams: ['legacy-a'], auth_files: [] } },
+  ])
+  await expect(row).toContainText('Staging')
+  await expect(row).not.toContainText('Production')
+
+  await page.goto('/admin/tags')
+  await page.getByRole('tab', { name: '资源标签', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Production', exact: true }).click()
+  const productionDialog = page.getByRole('dialog')
+  const productionUpstream = productionDialog.locator('[data-access-panel="upstreams"] label').first().getByRole('checkbox')
+  await expect(productionUpstream).not.toBeChecked()
+  await productionUpstream.click()
+  await productionDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(productionDialog).toBeHidden()
+  await expect.poll(() => tagWrites.length).toBe(3)
+
+  await page.goto('/admin/upstreams')
+  await page.getByRole('button', { name: '打开 配置 #1 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+  const reopened = page.locator('[data-slot="sheet-content"]').getByTestId('upstream-resource-tags')
+  await expect(reopened.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox')).toBeChecked()
+  await expect(reopened.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox')).toBeChecked()
+})
+
+test('OpenAI-compatible editor maps regular resource tags per credential id', async ({ page }) => {
+  await mockConfig(page)
+  const sync = { last_success_at: null, last_error: '', updated_at: null }
+  const reference = (key: string) => ({ credential_id: key, fingerprint: `fp-${key}`, key })
+  let resourceTags = [
+    { id: 13, name: 'Staging', description: '', created_at: '', updated_at: '', upstreams: [reference('team-2')], auth_files: [], system_key: '', is_system: false },
+    { id: 12, name: 'Production', description: '', created_at: '', updated_at: '', upstreams: [reference('team-1')], auth_files: [], system_key: '', is_system: false },
+    { id: 0, name: '所有凭证', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: 'all_credentials', is_system: true },
+  ]
+  const accessResources = {
+    upstreams: [
+      { section: 'openai-compatibility', family: 'openai-compatibility', group_index: 0, key_index: 0, group_name: 'relay', credential_id: 'team-1', key: 'team-1', fingerprint: 'fp-team-1', base_url: 'https://relay.invalid/v1', key_hint: 'firs••••', assignable: true },
+      { section: 'openai-compatibility', family: 'openai-compatibility', group_index: 0, key_index: 1, group_name: 'relay', credential_id: 'team-2', key: 'team-2', fingerprint: 'fp-team-2', base_url: 'https://relay.invalid/v1', key_hint: 'seco••••', assignable: true },
+    ],
+    credentials: [], core_error: '', sync,
+  }
+  const tagWrites: Array<{ id: number; upstreams: string[] }> = []
+  const events: string[] = []
+  await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/access/resource-tags' && request.method() === 'GET') return route.fulfill({ json: { items: resourceTags, sync } })
+    if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
+    if (path.startsWith('/api/access/resource-tags/') && request.method() === 'PUT') {
+      const id = Number(path.split('/').at(-1))
+      const payload = request.postDataJSON() as { name: string; description: string; upstreams: string[]; auth_files: string[] }
+      tagWrites.push({ id, upstreams: payload.upstreams })
+      events.push(`tag:${id}`)
+      resourceTags = resourceTags.map((tag) => tag.id === id
+        ? { ...tag, ...payload, upstreams: payload.upstreams.map(reference) }
+        : tag)
+      return route.fulfill({ json: { item: resourceTags.find((tag) => tag.id === id), sync } })
+    }
+    return route.fulfill({ json: {} })
+  })
+
+  let revision = upstreamUsageRevision
+  let group = {
+    name: 'relay', 'base-url': 'https://relay.invalid/v1', _cpa_v8: { group: 0, key: -1 },
+    'api-key-entries': [
+      { 'api-key': 'first', 'credential-id': 'team-1' },
+      { 'api-key': 'second', 'credential-id': 'team-2' },
+    ],
+  }
+  const upstreamWrites: Array<{ items: typeof group[] }> = []
+  await page.route('**/api/upstreams', route => route.fulfill({
+    json: { sections: { 'openai-compatibility': [group] }, api_version: 8, revision },
+  }))
+  await page.route('**/api/upstreams/openai-compatibility', route => {
+    const payload = route.request().postDataJSON() as { items: typeof group[] }
+    upstreamWrites.push(payload)
+    group = payload.items[0]!
+    revision = `"${'b'.repeat(64)}"`
+    events.push('upstream')
+    return route.fulfill({ json: { status: 'updated' } })
+  })
+  await page.route('**/api/upstreams/usage**', route => route.fulfill({
+    json: { revision, start: '', end: '', partial: false, sections: {} },
+  }))
+
+  await page.goto('/admin/upstreams')
+  await page.getByRole('button', { name: '打开 relay 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+  const editor = page.locator('[data-slot="sheet-content"]')
+  const firstPicker = editor.getByTestId('upstream-entry-resource-tags-0')
+  const secondPicker = editor.getByTestId('upstream-entry-resource-tags-1')
+  await expect(firstPicker.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox')).toBeChecked()
+  await expect(firstPicker.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox')).not.toBeChecked()
+  await expect(secondPicker.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox')).not.toBeChecked()
+  await expect(secondPicker.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox')).toBeChecked()
+  await expect(firstPicker).not.toContainText('所有凭证')
+  await firstPicker.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox').click()
+  await firstPicker.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox').click()
+  await editor.locator('#upstream-key-0').fill('rotated-first')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editor).toBeHidden()
+
+  await expect.poll(() => tagWrites.length).toBe(2)
+  expect(upstreamWrites).toHaveLength(1)
+  expect(upstreamWrites[0]!.items[0]['api-key-entries']).toEqual([
+    { 'api-key': 'rotated-first', 'credential-id': 'team-1' },
+    { 'api-key': 'second', 'credential-id': 'team-2' },
+  ])
+  expect(events).toEqual(['upstream', 'tag:12', 'tag:13'])
+  expect(tagWrites).toEqual([
+    { id: 12, upstreams: [] },
+    { id: 13, upstreams: ['team-1', 'team-2'] },
+  ])
+})
+
 for (const language of ['zh', 'en']) {
   test(`upstream management shows one combined table and asks for type on create (${language})`, async ({ page }) => {
     await mockConfig(page, 8, false, undefined, language)

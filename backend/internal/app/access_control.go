@@ -16,8 +16,8 @@ import (
 )
 
 // User tags, resource tags and authorization policies are independent.
-// Tagged resources are restricted to users reached by enabled policies;
-// untagged resources remain shared. Generated allowlist rules never replace
+// All credentials and upstream API keys are denied by default; only enabled
+// allow policies grant access. Generated allowlist rules never replace
 // administrator-maintained CPA allowlist entries.
 type accessUserTag struct {
 	ID          int64
@@ -26,6 +26,8 @@ type accessUserTag struct {
 	CreatedAt   string
 	UpdatedAt   string
 	UserIDs     []int
+	SystemKey   string
+	IsSystem    bool
 }
 type accessResourceTag struct {
 	ID          int64
@@ -35,6 +37,8 @@ type accessResourceTag struct {
 	UpdatedAt   string
 	Upstreams   []resourceGroupUpstreamRecord
 	AuthFiles   []string
+	SystemKey   string
+	IsSystem    bool
 }
 type accessPolicy struct {
 	ID             int64
@@ -52,6 +56,7 @@ type accessState struct {
 	ResourceTags []accessResourceTag
 	Policies     []accessPolicy
 	RefsByUser   map[int][]string
+	AllUserIDs   []int
 }
 type accessUserTagResponse struct {
 	ID          int64  `json:"id"`
@@ -60,6 +65,8 @@ type accessUserTagResponse struct {
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
 	UserIDs     []int  `json:"user_ids"`
+	SystemKey   string `json:"system_key"`
+	IsSystem    bool   `json:"is_system"`
 }
 type accessResourceTagResponse struct {
 	ID          int64                      `json:"id"`
@@ -69,6 +76,8 @@ type accessResourceTagResponse struct {
 	UpdatedAt   string                     `json:"updated_at"`
 	Upstreams   []resourceGroupUpstreamRef `json:"upstreams"`
 	AuthFiles   []string                   `json:"auth_files"`
+	SystemKey   string                     `json:"system_key"`
+	IsSystem    bool                       `json:"is_system"`
 }
 type accessPolicyResponse struct {
 	ID             int64  `json:"id"`
@@ -114,7 +123,7 @@ func accessUserTagResponseFromRecord(record accessUserTag) accessUserTagResponse
 	if userIDs == nil {
 		userIDs = []int{}
 	}
-	return accessUserTagResponse{ID: record.ID, Name: record.Name, Description: record.Description, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, UserIDs: userIDs}
+	return accessUserTagResponse{ID: record.ID, Name: record.Name, Description: record.Description, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, UserIDs: userIDs, SystemKey: record.SystemKey, IsSystem: record.IsSystem}
 }
 func accessResourceTagResponseFromRecord(record accessResourceTag) accessResourceTagResponse {
 	upstreams := make([]resourceGroupUpstreamRef, 0, len(record.Upstreams))
@@ -129,7 +138,7 @@ func accessResourceTagResponseFromRecord(record accessResourceTag) accessResourc
 	if authFiles == nil {
 		authFiles = []string{}
 	}
-	return accessResourceTagResponse{ID: record.ID, Name: record.Name, Description: record.Description, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, Upstreams: upstreams, AuthFiles: authFiles}
+	return accessResourceTagResponse{ID: record.ID, Name: record.Name, Description: record.Description, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, Upstreams: upstreams, AuthFiles: authFiles, SystemKey: record.SystemKey, IsSystem: record.IsSystem}
 }
 func accessPolicyResponseFromRecord(record accessPolicy) accessPolicyResponse {
 	userTagIDs := append([]int(nil), record.UserTagIDs...)
@@ -144,7 +153,10 @@ func accessPolicyResponseFromRecord(record accessPolicy) accessPolicyResponse {
 }
 
 func (a *App) loadAccessState(ctx context.Context) (accessState, error) {
-	state := accessState{UserTags: []accessUserTag{}, ResourceTags: []accessResourceTag{}, Policies: []accessPolicy{}, RefsByUser: map[int][]string{}}
+	if err := a.ensureAccessControlBootstrap(ctx); err != nil {
+		return accessState{}, err
+	}
+	state := accessState{UserTags: []accessUserTag{}, ResourceTags: []accessResourceTag{}, Policies: []accessPolicy{}, RefsByUser: map[int][]string{}, AllUserIDs: []int{}}
 	rows, err := a.db.QueryContext(ctx, `SELECT id, name, description, CAST(created_at AS TEXT), CAST(updated_at AS TEXT) FROM user_tags ORDER BY lower(name), id`)
 	if err != nil {
 		return state, err
@@ -208,6 +220,10 @@ func (a *App) loadAccessState(ctx context.Context) (accessState, error) {
 		return state, err
 	}
 	rows.Close()
+	for index := range state.ResourceTags {
+		decorateAccessResourceTag(&state.ResourceTags[index])
+	}
+	orderAccessResourceTags(state.ResourceTags)
 	for i := range state.ResourceTags {
 		resourceTags[state.ResourceTags[i].ID] = &state.ResourceTags[i]
 	}
@@ -337,6 +353,24 @@ func (a *App) loadAccessState(ctx context.Context) (accessState, error) {
 	for userID, refs := range state.RefsByUser {
 		state.RefsByUser[userID] = normalizeResourceGroupRefs(refs)
 	}
+	rows, err = a.db.QueryContext(ctx, `SELECT id FROM users ORDER BY id`)
+	if err != nil {
+		return state, err
+	}
+	for rows.Next() {
+		var userID int
+		if err := rows.Scan(&userID); err != nil {
+			rows.Close()
+			return state, err
+		}
+		state.AllUserIDs = append(state.AllUserIDs, userID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return state, err
+	}
+	rows.Close()
+	populateAccessSystemUserMemberships(&state)
 	return state, nil
 }
 
@@ -439,11 +473,11 @@ func (a *App) validatePolicyPayload(ctx context.Context, payload *accessPolicyPa
 	if len(payload.UserTagIDs) == 0 || len(payload.ResourceTagIDs) == 0 {
 		return validationError("授权策略必须至少选择一个用户标签和一个资源标签")
 	}
-	u, err := a.validateExistingAccessIDs(ctx, "user_tags", payload.UserTagIDs)
+	u, err := a.validateExistingPolicyTagIDs(ctx, "user_tags", payload.UserTagIDs)
 	if err != nil {
 		return err
 	}
-	r, err := a.validateExistingAccessIDs(ctx, "resource_tags", payload.ResourceTagIDs)
+	r, err := a.validateExistingPolicyTagIDs(ctx, "resource_tags", payload.ResourceTagIDs)
 	if err != nil {
 		return err
 	}
@@ -453,6 +487,9 @@ func (a *App) validatePolicyPayload(ctx context.Context, payload *accessPolicyPa
 }
 
 func (a *App) saveUserTag(w http.ResponseWriter, r *http.Request, id int64, payload accessUserTagPayload) error {
+	if isSystemAccessUserTagID(id) {
+		return validationError("内置标签不可编辑")
+	}
 	if err := a.validateUserTagPayload(r.Context(), &payload); err != nil {
 		return err
 	}
@@ -514,6 +551,9 @@ func (a *App) saveUserTag(w http.ResponseWriter, r *http.Request, id int64, payl
 }
 
 func (a *App) deleteAccessTag(w http.ResponseWriter, r *http.Request, id int64, user bool) error {
+	if (user && isSystemAccessUserTagID(id)) || (!user && isSystemAccessResourceTagID(id)) {
+		return validationError("内置标签不可删除")
+	}
 	a.resourceGroupMu.Lock()
 	defer a.resourceGroupMu.Unlock()
 	ctx := r.Context()
@@ -568,6 +608,9 @@ func (a *App) deleteAccessTag(w http.ResponseWriter, r *http.Request, id int64, 
 }
 
 func (a *App) saveResourceTag(w http.ResponseWriter, r *http.Request, id int64, payload accessResourceTagPayload) error {
+	if isSystemAccessResourceTagID(id) {
+		return validationError("内置标签不可编辑")
+	}
 	a.resourceGroupMu.Lock()
 	defer a.resourceGroupMu.Unlock()
 	cfg, err := a.loadConfig(r.Context())
@@ -949,6 +992,9 @@ func (a *App) handleAccessUsers(w http.ResponseWriter, r *http.Request) error {
 	}
 	tagsByUser := map[int][]int{}
 	for _, tag := range state.UserTags {
+		if tag.IsSystem {
+			continue
+		}
 		for _, userID := range tag.UserIDs {
 			tagsByUser[userID] = append(tagsByUser[userID], int(tag.ID))
 		}
@@ -1128,7 +1174,8 @@ func (a *App) completeResourceTagOAuthPending(ctx context.Context, state, authID
 	var raw, knownRaw string
 	err := a.db.QueryRowContext(ctx, `SELECT resource_tag_ids, known_files FROM authorization_oauth_pending WHERE state = ?`, state).Scan(&raw, &knownRaw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		_, err := a.syncResourceGroupsLockedWithTimeout(ctx, 12*time.Second)
+		return err
 	}
 	if err != nil {
 		return err
@@ -1169,6 +1216,10 @@ func (a *App) completeResourceTagOAuthPending(ctx context.Context, state, authID
 		}
 	}
 	a.discardResourceTagOAuthPending(ctx, state)
+	if len(names) == 0 {
+		_, err = a.syncResourceGroupsLockedWithTimeout(ctx, 12*time.Second)
+		return err
+	}
 	return nil
 }
 
@@ -1204,96 +1255,27 @@ func (a *App) listAccessUserTags(ctx context.Context) (map[int][]resourceGroupRe
 }
 
 // accessAllowedRefs evaluates allow policies as a union and deny policies with
-// precedence. A deny policy applies when any of its resource tags intersects
-// the resource's tags, and blocks users reached through any of its user tags.
+// precedence. resourceTagIDs already includes the two computed system resource
+// tags, so policies can match all resources or only ungrouped resources.
 func accessAllowedRefs(state accessState, resourceTagIDs []int) []string {
-	wanted := map[int]bool{}
-	for _, id := range resourceTagIDs {
-		wanted[int(id)] = true
+	allowTags := accessSelectedUserTagSet(state.Policies, "allow", resourceTagIDs)
+	denyTags := accessSelectedUserTagSet(state.Policies, "deny", resourceTagIDs)
+	allowed := accessRefsForSelectedUserTags(state, allowTags)
+	denied := accessRefsForSelectedUserTags(state, denyTags)
+	deniedSet := make(map[string]bool, len(denied))
+	for _, ref := range denied {
+		deniedSet[ref] = true
 	}
-	allowTags := map[int]bool{}
-	denyTags := map[int]bool{}
-	for _, policy := range state.Policies {
-		if !policy.Enabled {
-			continue
-		}
-		matches := false
-		for _, tagID := range policy.ResourceTagIDs {
-			if wanted[tagID] {
-				matches = true
-				break
-			}
-		}
-		if !matches {
-			continue
-		}
-		target := allowTags
-		if policy.Effect == "deny" {
-			target = denyTags
-		}
-		for _, tagID := range policy.UserTagIDs {
-			target[tagID] = true
+	visible := make([]string, 0, len(allowed))
+	for _, ref := range allowed {
+		if !deniedSet[ref] {
+			visible = append(visible, ref)
 		}
 	}
-	users := map[int]bool{}
-	denied := map[int]bool{}
-	for _, tag := range state.UserTags {
-		if allowTags[int(tag.ID)] {
-			for _, userID := range tag.UserIDs {
-				users[userID] = true
-			}
-		}
-		if denyTags[int(tag.ID)] {
-			for _, userID := range tag.UserIDs {
-				denied[userID] = true
-			}
-		}
-	}
-	for userID := range denied {
-		delete(users, userID)
-	}
-	refs := []string{}
-	for userID := range users {
-		refs = append(refs, state.RefsByUser[userID]...)
-	}
-	return normalizeResourceGroupRefs(refs)
+	return normalizeResourceGroupRefs(visible)
 }
 
 func accessDeniedRefs(state accessState, resourceTagIDs []int) []string {
-	wanted := map[int]bool{}
-	for _, id := range resourceTagIDs {
-		wanted[int(id)] = true
-	}
-	deniedTags := map[int]bool{}
-	for _, policy := range state.Policies {
-		if !policy.Enabled || policy.Effect != "deny" {
-			continue
-		}
-		matches := false
-		for _, tagID := range policy.ResourceTagIDs {
-			if wanted[tagID] {
-				matches = true
-				break
-			}
-		}
-		if !matches {
-			continue
-		}
-		for _, tagID := range policy.UserTagIDs {
-			deniedTags[tagID] = true
-		}
-	}
-	users := map[int]bool{}
-	for _, tag := range state.UserTags {
-		if deniedTags[int(tag.ID)] {
-			for _, userID := range tag.UserIDs {
-				users[userID] = true
-			}
-		}
-	}
-	refs := []string{}
-	for userID := range users {
-		refs = append(refs, state.RefsByUser[userID]...)
-	}
-	return normalizeResourceGroupRefs(refs)
+	deniedTags := accessSelectedUserTagSet(state.Policies, "deny", resourceTagIDs)
+	return accessRefsForSelectedUserTags(state, deniedTags)
 }

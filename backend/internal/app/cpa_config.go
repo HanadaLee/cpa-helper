@@ -91,6 +91,7 @@ func (a *App) handleCPAConfig(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		a.notifyResourceGroupsChanged(r.Context())
 		content, err := a.loadCPAConfigYAML(r, cfg, timeout)
 		if err != nil {
 			return err

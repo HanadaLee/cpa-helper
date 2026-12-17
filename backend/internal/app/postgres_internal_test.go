@@ -140,6 +140,7 @@ func TestPostgresApplicationParity(t *testing.T) {
 		{"oidc-security", TestOIDCRejectsInvalidIdentityAndState},
 		{"oidc-settings", TestOIDCSettingsPolicyAndSecretHandling},
 		{"resource-groups-db", TestResourceGroupDatabaseParity},
+		{"access-system-tags", TestAccessSystemTagBootstrapUpgradeFallbackIsIdempotent},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -592,6 +592,8 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 			if _, syncErr := a.syncResourceGroupsLocked(r.Context()); syncErr != nil {
 				log.Printf("resource group sync after upstream delete failed: %v", syncErr)
 			}
+		} else {
+			a.notifyResourceGroupsChanged(r.Context())
 		}
 		a.rememberProxies(r.Context(), items)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
@@ -613,6 +615,7 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 		return err
 	}
 	a.rememberProxies(r.Context(), items)
+	a.notifyResourceGroupsChanged(r.Context())
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 	return nil
 }

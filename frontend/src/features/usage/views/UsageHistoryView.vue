@@ -11,14 +11,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Spinner } from '@/components/ui/spinner'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Toggle } from '@/components/ui/toggle'
 import {
   CircleCheck,
   CircleDollarSign,
   ClipboardList,
   Cpu,
+  Database,
   Gauge,
   KeyRound,
   Network,
@@ -31,10 +30,12 @@ import {
 import { getUsageObservability, getUsageOptions, getUsageOverview } from '@/features/usage/api/usageApi'
 import { getCurrentUserQuota } from '@/features/users/api/usersApi'
 import ChartPanel from '@/features/usage/components/ChartPanel.vue'
+import UsageFilterBar from '@/features/usage/components/UsageFilterBar.vue'
 import UsageDonutChart from '@/features/usage/components/UsageDonutChart.vue'
 import UsageDashboardSkeleton from '@/features/usage/components/UsageDashboardSkeleton.vue'
 import UsageObservabilitySection from '@/features/usage/components/UsageObservabilitySection.vue'
 import UsageTrendChart from '@/features/usage/components/UsageTrendChart.vue'
+import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import type {
   DistributionItem,
@@ -60,8 +61,6 @@ import {
   formatUsd,
 } from '@/shared/utils/format'
 import { useI18n } from '@/shared/i18n'
-import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
-import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 
 type FailedFilter = 'all' | 'success' | 'failed'
 type QuickRangeKey = 'today' | 'yesterday' | 'last24h' | 'last3d' | 'last7d' | 'last30d'
@@ -325,6 +324,7 @@ const filterForm = reactive({
   api_key_description:
     typeof route.query.api_key_description === 'string' ? route.query.api_key_description : null,
   model: typeof route.query.model === 'string' ? route.query.model : null,
+  source_key: typeof route.query.source_key === 'string' ? route.query.source_key : null,
   endpoint: typeof route.query.endpoint === 'string' ? route.query.endpoint : null,
   failed: failedFromQuery(),
 })
@@ -347,6 +347,7 @@ const selectOptions = computed(() => ({
     value: item.key,
   })),
   models: options.value.models.map((item) => ({ label: item, value: item })),
+  sources: options.value.sources.map((item) => ({ label: item.label, value: item.key })),
   endpoints: options.value.endpoints.map((item) => ({ label: item, value: item })),
   userTags: (options.value.user_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
   resourceTags: (options.value.resource_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
@@ -362,81 +363,81 @@ const rankingTitle = computed(() =>
   isAccountScope.value ? t('KEY 排行', 'Key ranking') : t('用户排行', 'User ranking'),
 )
 
-const filterComboboxes = computed<UsageFilterCombobox[]>(() => {
-  const items: UsageFilterCombobox[] = [
-    {
-      key: 'model',
-      icon: Cpu,
-      value: filterForm.model,
-      options: selectOptions.value.models,
-      placeholder: t('模型', 'Model'),
-      searchPlaceholder: t('搜索模型', 'Search models'),
-      emptyText: t('没有匹配的模型', 'No matching models'),
-      onChange: handleModelChange,
-    },
-    {
-      key: 'endpoint',
-      icon: Route,
-      value: filterForm.endpoint,
-      options: selectOptions.value.endpoints,
-      placeholder: t('接口', 'Endpoint'),
-      searchPlaceholder: t('搜索接口', 'Search endpoints'),
-      emptyText: t('没有匹配的接口', 'No matching endpoints'),
-      onChange: handleEndpointChange,
-    },
-  ]
-
-  if (isAccountScope.value) {
-    items.unshift({
-      key: 'api-key',
-      icon: KeyRound,
-      value: filterForm.api_key_description,
-      options: selectOptions.value.apiKeyDescriptions,
-      placeholder: t('KEY 描述', 'Key description'),
-      searchPlaceholder: t('搜索 KEY 描述', 'Search key descriptions'),
-      emptyText: t('没有匹配的 KEY 描述', 'No matching key descriptions'),
-      onChange: handleApiKeyChange,
-    })
-  } else {
-    items.unshift({
-      key: 'user',
-      icon: UserRound,
-      value: filterForm.user_id,
-      options: selectOptions.value.users,
-      placeholder: t('用户昵称', 'User nickname'),
-      searchPlaceholder: t('搜索用户', 'Search users'),
-      emptyText: t('没有匹配的用户', 'No matching users'),
-      onChange: handleUserChange,
-    })
-  }
-
-  if (isAdminScope.value) {
-    items.push(
-      {
-        key: 'user-tag',
-        icon: UserRound,
-        value: filterForm.user_tag_id,
-        options: selectOptions.value.userTags,
-        placeholder: t('用户标签', 'User tag'),
-        searchPlaceholder: t('搜索用户标签', 'Search user tags'),
-        emptyText: t('没有匹配的用户标签', 'No matching user tags'),
-        onChange: handleUserTagChange,
-      },
-      {
-        key: 'resource-tag',
-        icon: Network,
-        value: filterForm.resource_tag_id,
-        options: selectOptions.value.resourceTags,
-        placeholder: t('资源标签', 'Resource tag'),
-        searchPlaceholder: t('搜索资源标签', 'Search resource tags'),
-        emptyText: t('没有匹配的资源标签', 'No matching resource tags'),
-        onChange: handleResourceTagChange,
-      },
-    )
-  }
-
-  return items
-})
+const filterControls = computed<Partial<Record<UsageFilterKey, UsageFilterControl>>>(() => ({
+  api_key_description: {
+    icon: KeyRound,
+    value: filterForm.api_key_description,
+    options: selectOptions.value.apiKeyDescriptions,
+    placeholder: t('KEY 描述', 'Key description'),
+    searchPlaceholder: t('搜索 KEY 描述', 'Search key descriptions'),
+    emptyText: t('没有匹配的 KEY 描述', 'No matching key descriptions'),
+    onChange: handleApiKeyChange,
+  },
+  user_id: {
+    icon: UserRound,
+    value: filterForm.user_id,
+    options: selectOptions.value.users,
+    placeholder: t('用户昵称', 'User nickname'),
+    searchPlaceholder: t('搜索用户昵称', 'Search user nicknames'),
+    emptyText: t('没有匹配的用户', 'No matching users'),
+    onChange: handleUserChange,
+  },
+  model: {
+    icon: Cpu,
+    value: filterForm.model,
+    options: selectOptions.value.models,
+    placeholder: t('模型', 'Model'),
+    searchPlaceholder: t('搜索模型', 'Search models'),
+    emptyText: t('没有匹配的模型', 'No matching models'),
+    onChange: handleModelChange,
+  },
+  source_key: {
+    icon: Database,
+    value: filterForm.source_key,
+    options: selectOptions.value.sources,
+    placeholder: t('来源', 'Source'),
+    searchPlaceholder: t('搜索来源', 'Search sources'),
+    emptyText: t('没有匹配的来源', 'No matching sources'),
+    onChange: handleSourceChange,
+  },
+  user_tag_id: {
+    icon: UserRound,
+    value: filterForm.user_tag_id,
+    options: selectOptions.value.userTags,
+    placeholder: t('用户标签', 'User tag'),
+    searchPlaceholder: t('搜索用户标签', 'Search user tags'),
+    emptyText: t('没有匹配的用户标签', 'No matching user tags'),
+    onChange: handleUserTagChange,
+  },
+  resource_tag_id: {
+    icon: Network,
+    value: filterForm.resource_tag_id,
+    options: selectOptions.value.resourceTags,
+    placeholder: t('资源标签', 'Resource tag'),
+    searchPlaceholder: t('搜索资源标签', 'Search resource tags'),
+    emptyText: t('没有匹配的资源标签', 'No matching resource tags'),
+    onChange: handleResourceTagChange,
+  },
+  endpoint: {
+    icon: Route,
+    value: filterForm.endpoint,
+    options: selectOptions.value.endpoints,
+    placeholder: t('接口', 'Endpoint'),
+    searchPlaceholder: t('搜索接口', 'Search endpoints'),
+    emptyText: t('没有匹配的接口', 'No matching endpoints'),
+    onChange: handleEndpointChange,
+  },
+  failed: {
+    icon: CircleCheck,
+    value: filterForm.failed === 'all' ? null : filterForm.failed,
+    options: failedFilterOptions.value,
+    placeholder: t('结果', 'Result'),
+    searchPlaceholder: '',
+    emptyText: '',
+    searchable: false,
+    onChange: handleFailedChange,
+  },
+}))
 
 const rankingSortOptions = computed(() => [
   { label: t('按 Token', 'By tokens'), value: 'tokens' },
@@ -490,6 +491,7 @@ function buildFilters(): UsageFilters {
     resource_tag_id: isAdminScope.value ? (filterForm.resource_tag_id ?? undefined) : undefined,
     api_key_description: isAccountScope.value ? (filterForm.api_key_description ?? undefined) : undefined,
     model: filterForm.model ?? undefined,
+    source_key: isAdminScope.value ? (filterForm.source_key ?? undefined) : undefined,
     endpoint: filterForm.endpoint ?? undefined,
     failed,
   }
@@ -562,6 +564,11 @@ function handleResourceTagChange(value: unknown) {
 
 function handleModelChange(value: unknown) {
   filterForm.model = normalizeSelectValue(value)
+  refreshAfterFilterChange()
+}
+
+function handleSourceChange(value: unknown) {
+  filterForm.source_key = normalizeSelectValue(value)
   refreshAfterFilterChange()
 }
 
@@ -828,22 +835,6 @@ function quotaValueText(quota: UserQuotaStatus | null): string {
   }
   const total = quota.available_usd
   return t(`可用余额 ${formatUsd(total)}`, `Available balance ${formatUsd(total)}`)
-}
-
-interface UsageFilterOption {
-  label: string
-  value: string | number
-}
-
-interface UsageFilterCombobox {
-  key: string
-  icon: Component
-  value: string | number | null
-  options: UsageFilterOption[]
-  placeholder: string
-  searchPlaceholder: string
-  emptyText: string
-  onChange: (value: unknown) => void
 }
 
 function quotaStatusTitle(quota: UserQuotaStatus | null): string {
@@ -1210,63 +1201,18 @@ onBeforeUnmount(() => {
         </Button>
       </div>
       <div class="panel-inner filter-toolbar">
-        <div class="time-row">
-          <Tabs
-            class="quick-ranges"
-            :model-value="activeQuickRange ?? undefined"
-            @update:model-value="handleQuickRangeChange"
-          >
-            <TabsList
-              class="quick-range-options grid h-8 w-full grid-cols-6"
-              :aria-label="t('快捷时间范围', 'Quick time ranges')"
-            >
-              <TabsTrigger
-                v-for="option in quickRangeOptions"
-                :key="option.key"
-                :value="option.key"
-                class="min-w-0 justify-center px-2 text-center"
-                :aria-label="option.label"
-              >
-                {{ option.label }}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <DateTimeRangePicker
-            :model-value="dateRange"
-            class="range-picker"
-            clearable
-            @update:model-value="handleCustomRangeChange"
-          />
-        </div>
-        <div class="field-row" :class="{ 'is-account-scope': isAccountScope }">
-          <FilterCombobox
-            v-for="filter in filterComboboxes"
-            :key="filter.key"
-            class="filter-combobox"
-            :model-value="filter.value"
-            :options="filter.options"
-            :placeholder="filter.placeholder"
-            :search-placeholder="filter.searchPlaceholder"
-            :empty-text="filter.emptyText"
-            :icon="filter.icon"
-            @update:model-value="filter.onChange"
-          />
-          <div class="status-actions">
-            <FilterCombobox
-              class="status-filter"
-              :model-value="filterForm.failed === 'all' ? null : filterForm.failed"
-              :options="failedFilterOptions"
-              :placeholder="t('结果', 'Result')"
-              :icon="CircleCheck"
-              :searchable="false"
-              @update:model-value="handleFailedChange"
-            />
-            <Button variant="outline" :disabled="isLoading" @click="refresh()">
-              <Spinner v-if="isLoading" data-icon="inline-start" />
-              {{ t('筛选', 'Filter') }}
-            </Button>
-          </div>
-        </div>
+        <UsageFilterBar
+          :scope="scope"
+          :quick-ranges="quickRangeOptions"
+          :active-quick-range="activeQuickRange"
+          :date-range="dateRange"
+          :filters="filterControls"
+          :loading="isLoading"
+          clearable-range
+          @update:quick-range="handleQuickRangeChange"
+          @update:date-range="handleCustomRangeChange"
+          @filter="refresh()"
+        />
       </div>
     </section>
 
@@ -1642,57 +1588,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 12px;
   padding: 14px 16px 16px;
-}
-
-.time-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(460px, 520px);
-  gap: 10px;
-  align-items: center;
-  min-width: 0;
-}
-
-.field-row {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(184px, 1.2fr);
-  gap: 8px;
-  align-items: stretch;
-  width: 100%;
-  min-width: 0;
-}
-
-.field-row.is-account-scope {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(184px, 1.2fr);
-}
-
-.range-picker {
-  min-width: 0;
-  width: 100%;
-}
-
-.quick-ranges {
-  min-width: 0;
-  width: 100%;
-}
-
-.filter-combobox {
-  min-width: 0;
-  width: 100%;
-}
-
-.status-actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  min-width: 0;
-}
-
-.status-filter {
-  min-width: 96px;
-}
-
-.status-actions :deep([data-slot="button"]) {
-  min-width: 78px;
 }
 
 .header-actions {
@@ -2533,11 +2428,6 @@ onBeforeUnmount(() => {
       "realtime realtime";
   }
 
-  .field-row,
-  .field-row.is-account-scope {
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  }
-
 }
 
 @media (max-width: 980px) {
@@ -2628,10 +2518,6 @@ onBeforeUnmount(() => {
     height: 136px;
   }
 
-  .time-row {
-    grid-template-columns: 1fr;
-  }
-
   .hour-heatmap {
     grid-template-columns: repeat(12, minmax(0, 1fr));
   }
@@ -2653,15 +2539,6 @@ onBeforeUnmount(() => {
   .filter-toolbar {
     gap: 10px;
     padding: 12px;
-  }
-
-  .status-actions {
-    grid-column: 1 / -1;
-    align-items: stretch;
-  }
-
-  .status-actions :deep([data-slot="select-trigger"]) {
-    min-width: 0;
   }
 
   .header-actions {

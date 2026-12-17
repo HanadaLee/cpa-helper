@@ -16,24 +16,38 @@ const users = [
 const longUserTagName = 'enterprise-cross-region-observability-production-critical-workload-0123456789'
 const longResourceTagName = '资料归档与跨区域生产环境专用认证凭证高优先级资源标签名称'
 
-const userTags = [
-  { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2] },
-  { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [] },
-  { id: 9, name: longUserTagName, description: 'Long tag name', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [] },
+const regularUserTags = [
+  { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2], system_key: '', is_system: false },
+  { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false },
+  { id: 9, name: longUserTagName, description: 'Long tag name', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false },
 ]
 
-const resourceTags = [
+const systemUserTags = [
+  { id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: 'all_users', is_system: true },
+  { id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: 'ungrouped_users', is_system: true },
+]
+
+const userTags = [...systemUserTags, ...regularUserTags]
+
+const regularResourceTags = [
   {
     id: 12, name: 'Production', description: 'Production resources',
     created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-    upstreams: [{ credential_id: 'cpa-helper-123', fingerprint: 'abc', key: 'cpa-helper-123' }], auth_files: ['fixture.json'],
+    upstreams: [{ credential_id: 'cpa-helper-123', fingerprint: 'abc', key: 'cpa-helper-123' }], auth_files: ['fixture.json'], system_key: '', is_system: false,
   },
   {
     id: 13, name: longResourceTagName, description: 'Long resource tag name',
     created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-    upstreams: [], auth_files: [],
+    upstreams: [], auth_files: [], system_key: '', is_system: false,
   },
 ]
+
+const systemResourceTags = [
+  { id: -1, name: '所有凭证', description: '全部认证凭证和上游 API Key', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', upstreams: [], auth_files: [], system_key: 'all_credentials', is_system: true },
+  { id: -2, name: '未分组凭证', description: '未加入任何普通资源标签的认证凭证和上游 API Key', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', upstreams: [], auth_files: [], system_key: 'ungrouped_credentials', is_system: true },
+]
+
+const resourceTags = [...systemResourceTags, ...regularResourceTags]
 
 const accessResources = {
   upstreams: [
@@ -155,13 +169,13 @@ test('tag management creates user and resource tags with the new API contract', 
     if (path === '/api/access/users') return route.fulfill({ json: { items: users, tags: userTags, sync: emptySync } })
     if (path === '/api/access/user-tags' && request.method() === 'POST') {
       savedUserTag = request.postDataJSON() as Record<string, unknown>
-      return route.fulfill({ json: { item: { ...userTags[0], ...savedUserTag, id: 9 }, sync: emptySync } })
+      return route.fulfill({ json: { item: { ...regularUserTags[0], ...savedUserTag, id: 9 }, sync: emptySync } })
     }
     if (path === '/api/access/resource-tags' && request.method() === 'GET') return route.fulfill({ json: { items: resourceTags, sync: emptySync } })
     if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
     if (path === '/api/access/resource-tags' && request.method() === 'POST') {
       savedResourceTag = request.postDataJSON() as Record<string, unknown>
-      return route.fulfill({ json: { item: { ...resourceTags[0], ...savedResourceTag, id: 13 }, sync: emptySync } })
+      return route.fulfill({ json: { item: { ...regularResourceTags[0], ...savedResourceTag, id: 13 }, sync: emptySync } })
     }
     return route.fulfill({ json: { items: [], sync: emptySync } })
   })
@@ -177,6 +191,8 @@ test('tag management creates user and resource tags with the new API contract', 
   }
   await expect(page.getByRole('tab', { name: '用户标签' })).toBeVisible()
   await expect(page.getByText('VIP').first()).toBeVisible()
+  await expect(page.getByRole('tabpanel').getByText('所有用户', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tabpanel').getByText('未分组用户', { exact: true })).toHaveCount(0)
   await expectNoDesktopVerticalOverflow(page)
   const tagTabs = page.getByRole('tablist', { name: '标签类型' })
   await expect(page.locator('[data-slot="tabs"]').first()).toHaveCSS('flex-direction', 'column')
@@ -203,13 +219,15 @@ test('tag management creates user and resource tags with the new API contract', 
 
   await page.getByRole('tab', { name: '资源标签' }).click()
   await expect(page.getByText('Production').first()).toBeVisible()
+  await expect(page.getByRole('tabpanel').getByText('所有凭证', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tabpanel').getByText('未分组凭证', { exact: true })).toHaveCount(0)
   await expectNoDesktopVerticalOverflow(page)
   await expect(page.locator('tbody tr').filter({ hasText: 'Production' }).locator('[data-slot="badge"]')).toHaveText('Production')
   await expectTruncatedTagBadge(page, longResourceTagName)
   await page.getByRole('button', { name: '删除 Production' }).click()
   const resourceDeleteConfirmation = page.getByRole('alertdialog')
   await expect(resourceDeleteConfirmation).toContainText('自动解除关联，并删除不再包含资源标签的策略')
-  await expect(resourceDeleteConfirmation).toContainText('仅由此标签限定访问的资源可能恢复为共享')
+  await expect(resourceDeleteConfirmation).toContainText('不再匹配允许策略的资源会继续保持无访问权限')
   await resourceDeleteConfirmation.getByRole('button', { name: '取消', exact: true }).click()
   await page.getByRole('button', { name: '新增资源标签' }).click()
   const resourceDialog = page.getByRole('dialog')
@@ -310,15 +328,23 @@ test('authorization policies support allow, deny, enabled and direct toggling', 
 
   await page.getByRole('button', { name: '新建策略' }).click()
   const dialog = page.getByRole('dialog')
+  const userTagChoices = dialog.locator('[data-access-panel="user-tags"] label')
+  const resourceTagChoices = dialog.locator('[data-access-panel="resource-tags"] label')
+  await expect(userTagChoices.nth(0)).toContainText('所有用户')
+  await expect(userTagChoices.nth(0)).toContainText('内置')
+  await expect(userTagChoices.nth(1)).toContainText('未分组用户')
+  await expect(resourceTagChoices.nth(0)).toContainText('所有凭证')
+  await expect(resourceTagChoices.nth(0)).toContainText('内置')
+  await expect(resourceTagChoices.nth(1)).toContainText('未分组凭证')
   await dialog.locator('#policy-name').fill('Block guests')
   await dialog.locator('#policy-effect').click()
   await page.getByRole('option', { name: '拒绝访问' }).click()
   await dialog.locator('#policy-enabled').click()
   const submit = dialog.getByRole('button', { name: '创建', exact: true })
   await expect(submit).toBeDisabled()
-  await dialog.locator('[data-access-panel="user-tags"] label').filter({ hasText: 'VIP' }).getByRole('checkbox').click()
+  await userTagChoices.filter({ hasText: 'VIP' }).getByRole('checkbox').click()
   await expect(submit).toBeDisabled()
-  await dialog.locator('[data-access-panel="resource-tags"] label').filter({ hasText: 'Production' }).getByRole('checkbox').click()
+  await resourceTagChoices.filter({ hasText: 'Production' }).getByRole('checkbox').click()
   await expect(submit).toBeEnabled()
   await submit.click()
   await expect.poll(() => created).not.toBeNull()
@@ -360,6 +386,8 @@ test('user editor saves user tag membership through tag_ids', async ({ page }) =
   await page.getByRole('button', { name: '编辑 Alice' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('用户标签')).toBeVisible()
+  await expect(dialog.getByText('所有用户', { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText('未分组用户', { exact: true })).toHaveCount(0)
   await dialog.getByRole('checkbox', { name: '将用户加入 Ops' }).click()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
 

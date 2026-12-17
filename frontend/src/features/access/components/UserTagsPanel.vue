@@ -31,6 +31,7 @@ import {
   type AccessUserRow,
   type AccessUserTag,
 } from '@/features/access/api/accessApi'
+import { regularAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatDateTime } from '@/shared/utils/format'
@@ -77,7 +78,7 @@ async function load() {
   loading.value = true
   try {
     const [tagResponse, userResponse] = await Promise.all([listUserTags(), listAccessUsers()])
-    tags.value = Array.isArray(tagResponse.items) ? tagResponse.items : []
+    tags.value = Array.isArray(tagResponse.items) ? regularAccessTags(tagResponse.items) : []
     sync.value = tagResponse.sync
     users.value = Array.isArray(userResponse.items) ? userResponse.items : []
   } catch (error) {

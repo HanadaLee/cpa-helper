@@ -1,25 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CircleCheck, Cpu, Download, Network, RefreshCw, Route, UserRound } from '@lucide/vue'
+import { CircleCheck, Cpu, Database, Download, Network, RefreshCw, Route, UserRound } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Field, FieldGroup } from '@/components/ui/field'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { exportUsageBilling, getUsageBilling, getUsageOptions } from '@/features/usage/api/usageApi'
+import UsageFilterBar from '@/features/usage/components/UsageFilterBar.vue'
 import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDialog.vue'
+import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
 import { useI18n } from '@/shared/i18n'
 import type { UsageBillingItem, UsageBillingResponse, UsageFilters, UsageOptionsResponse } from '@/shared/types/api'
-import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
-import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 import { beijingDayRange, clampDateRangeToNow, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
@@ -98,25 +96,84 @@ function setCustomRange(value: [number, number] | null) {
   } })
 }
 
-const fields = computed(() => [
-  { key: 'user_id', label: t('用户昵称', 'User nickname'), icon: UserRound,
+const filterControls = computed<Partial<Record<UsageFilterKey, UsageFilterControl>>>(() => ({
+  user_id: {
+    icon: UserRound,
     value: queryValue('user_id') === null ? null : Number(queryValue('user_id')),
-    options: (response.value?.users ?? []).filter(user => user.user_id !== null).map(user => ({
-      value: user.user_id!, label: user.label === user.username ? user.label : `${user.label} (${user.username})`,
-    })) },
-  { key: 'user_tag_id', label: t('用户标签', 'User tag'), icon: UserRound,
+    options: (response.value?.users ?? [])
+      .filter(user => user.user_id !== null)
+      .map(user => ({
+        value: user.user_id!,
+        label: user.label === user.username ? user.label : `${user.label} (${user.username})`,
+      })),
+    placeholder: t('用户昵称', 'User nickname'),
+    searchPlaceholder: t('搜索用户昵称', 'Search user nicknames'),
+    emptyText: t('没有匹配的用户', 'No matching users'),
+    onChange: value => setFilter('user_id', normalizeFilterValue(value)),
+  },
+  model: {
+    icon: Cpu,
+    value: queryValue('model'),
+    options: (options.value?.models ?? []).map(value => ({ value, label: value })),
+    placeholder: t('模型', 'Model'),
+    searchPlaceholder: t('搜索模型', 'Search models'),
+    emptyText: t('没有匹配的模型', 'No matching models'),
+    onChange: value => setFilter('model', normalizeFilterValue(value)),
+  },
+  source_key: {
+    icon: Database,
+    value: queryValue('source_key'),
+    options: (options.value?.sources ?? []).map(source => ({ value: source.key, label: source.label })),
+    placeholder: t('来源', 'Source'),
+    searchPlaceholder: t('搜索来源', 'Search sources'),
+    emptyText: t('没有匹配的来源', 'No matching sources'),
+    onChange: value => setFilter('source_key', normalizeFilterValue(value)),
+  },
+  user_tag_id: {
+    icon: UserRound,
     value: queryValue('user_tag_id') === null ? null : Number(queryValue('user_tag_id')),
-    options: (options.value?.user_tags ?? []).map(tag => ({ value: tag.id, label: tag.name })) },
-  { key: 'resource_tag_id', label: t('资源标签', 'Resource tag'), icon: Network,
+    options: (options.value?.user_tags ?? []).map(tag => ({ value: tag.id, label: tag.name })),
+    placeholder: t('用户标签', 'User tag'),
+    searchPlaceholder: t('搜索用户标签', 'Search user tags'),
+    emptyText: t('没有匹配的用户标签', 'No matching user tags'),
+    onChange: value => setFilter('user_tag_id', normalizeFilterValue(value)),
+  },
+  resource_tag_id: {
+    icon: Network,
     value: queryValue('resource_tag_id') === null ? null : Number(queryValue('resource_tag_id')),
-    options: (options.value?.resource_tags ?? []).map(tag => ({ value: tag.id, label: tag.name })) },
-  { key: 'model', label: t('模型', 'Model'), icon: Cpu, value: queryValue('model'),
-    options: (options.value?.models ?? []).map(value => ({ value, label: value })) },
-  { key: 'endpoint', label: t('接口', 'Endpoint'), icon: Route, value: queryValue('endpoint'),
-    options: (options.value?.endpoints ?? []).map(value => ({ value, label: value })) },
-  { key: 'failed', label: t('结果', 'Result'), icon: CircleCheck, value: queryValue('failed'),
-    options: [{ value: 'false', label: t('成功', 'Success') }, { value: 'true', label: t('失败', 'Failed') }] },
-])
+    options: (options.value?.resource_tags ?? []).map(tag => ({ value: tag.id, label: tag.name })),
+    placeholder: t('资源标签', 'Resource tag'),
+    searchPlaceholder: t('搜索资源标签', 'Search resource tags'),
+    emptyText: t('没有匹配的资源标签', 'No matching resource tags'),
+    onChange: value => setFilter('resource_tag_id', normalizeFilterValue(value)),
+  },
+  endpoint: {
+    icon: Route,
+    value: queryValue('endpoint'),
+    options: (options.value?.endpoints ?? []).map(value => ({ value, label: value })),
+    placeholder: t('接口', 'Endpoint'),
+    searchPlaceholder: t('搜索接口', 'Search endpoints'),
+    emptyText: t('没有匹配的接口', 'No matching endpoints'),
+    onChange: value => setFilter('endpoint', normalizeFilterValue(value)),
+  },
+  failed: {
+    icon: CircleCheck,
+    value: queryValue('failed'),
+    options: [
+      { value: 'false', label: t('成功', 'Success') },
+      { value: 'true', label: t('失败', 'Failed') },
+    ],
+    placeholder: t('结果', 'Result'),
+    searchPlaceholder: '',
+    emptyText: '',
+    searchable: false,
+    onChange: value => setFilter('failed', normalizeFilterValue(value)),
+  },
+}))
+
+function normalizeFilterValue(value: unknown): string | number | null {
+  return typeof value === 'string' || typeof value === 'number' ? value : null
+}
 
 async function refresh(silent = false) {
   if (silent && loading.value) return
@@ -135,6 +192,7 @@ async function refresh(silent = false) {
       user_tag_id: queryValue('user_tag_id') === null ? undefined : Number(queryValue('user_tag_id')),
       resource_tag_id: queryValue('resource_tag_id') === null ? undefined : Number(queryValue('resource_tag_id')),
       model: queryValue('model') ?? undefined,
+      source_key: queryValue('source_key') ?? undefined,
       endpoint: queryValue('endpoint') ?? undefined,
       failed: queryValue('failed') === null ? undefined : queryValue('failed') === 'true',
     }
@@ -228,23 +286,20 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
     </div>
 
     <Card size="sm">
-      <CardContent class="flex flex-col gap-3">
-        <div class="billing-time-row">
-          <Tabs :model-value="activeQuickRange ?? undefined" @update:model-value="setQuickRange">
-            <TabsList class="grid h-auto w-full grid-cols-3 lg:grid-cols-6" :aria-label="t('快捷时间范围', 'Quick time ranges')">
-              <TabsTrigger v-for="item in quickRanges" :key="item.key" :value="item.key">{{ item.label }}</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <DateTimeRangePicker :model-value="dateRange" @update:model-value="setCustomRange" />
+      <CardContent class="p-0">
+        <div class="filter-toolbar">
+          <UsageFilterBar
+            scope="admin"
+            :quick-ranges="quickRanges"
+            :active-quick-range="activeQuickRange"
+            :date-range="dateRange"
+            :filters="filterControls"
+            :loading="loading"
+            @update:quick-range="setQuickRange"
+            @update:date-range="setCustomRange"
+            @filter="refresh()"
+          />
         </div>
-        <FieldGroup class="billing-filter-row">
-          <Field v-for="field in fields" :key="field.key">
-            <FilterCombobox
-              :model-value="field.value" :options="field.options" :placeholder="field.label"
-              :icon="field.icon" @update:model-value="setFilter(field.key, $event)"
-            />
-          </Field>
-        </FieldGroup>
       </CardContent>
     </Card>
 
@@ -317,11 +372,8 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
 
 <style scoped>
 .billing-page { gap: 16px; }
-.billing-time-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(460px, 520px); gap: 10px; align-items: center; }
-.billing-filter-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-.billing-time-row > *, .billing-filter-row > * { min-width: 0; }
+.filter-toolbar { padding: 14px 16px 16px; }
 .billing-table :deep([data-slot="table-container"]) { max-height: 52vh; overflow: auto; }
 .billing-table :deep([data-slot="table-header"]) { position: sticky; top: 0; z-index: 1; background: var(--card); }
-@media (max-width: 1200px) { .billing-time-row { grid-template-columns: minmax(0, 1fr); } .billing-filter-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 760px) { .billing-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .filter-toolbar { padding: 12px; } }
 </style>

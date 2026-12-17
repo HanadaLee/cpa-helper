@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ProxyInput from '@/features/proxies/ProxyInput.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -69,6 +70,7 @@ import { Textarea } from '@/components/ui/textarea'
 import {
   Activity,
   ArrowLeft,
+  BarChart3,
   Check,
   Copy,
   Eye,
@@ -76,10 +78,12 @@ import {
   FileCog,
   Gauge,
   KeyRound,
+  List,
   LogIn,
   MoreHorizontal,
   PauseCircle,
   Pencil,
+  ReceiptText,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -115,7 +119,8 @@ import {
   uploadCodexKeeperAuthFiles,
 } from '@/features/codex-keeper/api/codexKeeperApi'
 import CodexKeeperLogsPanel from '@/features/codex-keeper/components/CodexKeeperLogsPanel.vue'
-import { listResourceTags, type AccessResourceTag } from '@/features/access/api/accessApi'
+import { listResourceTags, updateResourceTag, type AccessResourceTag } from '@/features/access/api/accessApi'
+import { regularAccessTags } from '@/features/access/accessTags'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import type {
   CodexKeeperAccount,
@@ -168,6 +173,7 @@ type QuotaWindowItem = {
   remainingPercent: number
   resetAt: string | null
   usage: CodexKeeperQuotaWindowUsage | null
+  disabled: boolean
 }
 type QuotaUsageTag = { label: string; value: string; tone?: 'stale' }
 type CredentialQuotaObservation = {
@@ -208,6 +214,9 @@ type AuthFileEditorState = {
   headersText: string
   headersTouched: boolean
   headersError: string | null
+  resourceTagIds: number[]
+  initialResourceTagIds: number[]
+  resourceTagsLoaded: boolean
 }
 
 const ACCOUNT_STATUS_PREFERENCE_STORAGE_KEY = 'cpa-helper-codex-keeper-status-preferences'
@@ -223,6 +232,7 @@ const OAUTH_STATUS_POLL_INTERVAL_MS = 3000
 const message = toast
 const { credentialServerText, errorText, keeperStatusText, t } = useI18n()
 const { currentUser } = useCurrentUser()
+const router = useRouter()
 const canManageAccounts = computed(() => currentUser.value?.is_admin === true)
 const accountPageTitle = computed(() =>
   canManageAccounts.value ? t('凭证管理', 'Credential Management') : t('凭证状态', 'Credential Status'),
@@ -230,6 +240,10 @@ const accountPageTitle = computed(() =>
 const accountTableScrollX = computed(() =>
   canManageAccounts.value ? accountManageTableScrollX : accountReadOnlyTableScrollX,
 )
+
+function openAdminShortcut(path: '/admin/usage' | '/admin/billing' | '/admin/records') {
+  void router.push(path)
+}
 const isLoading = ref(false)
 const isBulkDeleting = ref(false)
 const isBulkRefreshing = ref(false)
@@ -257,6 +271,7 @@ const authFileInput = ref<HTMLInputElement | null>(null)
 const uploadOpen = ref(false)
 const uploadFields = reactive({ proxy_url: '', note: '', prefix: '', priority: '' as string | number })
 const resourceTags = ref<AccessResourceTag[]>([])
+const resourceTagsLoaded = ref(false)
 const uploadTagIds = ref<number[]>([])
 const tagNamesByAuthFile = computed(() => {
   const names: Record<string, string[]> = {}
@@ -1120,7 +1135,7 @@ function quotaWindowLabelForSeconds(seconds: number | null): string | null {
 }
 
 function shouldShowQuotaWindow(account: CodexKeeperAccount): boolean {
-  return isCodexCredential(account) && !account.disabled
+  return isCodexCredential(account)
 }
 
 function quotaWindowItems(account: CodexKeeperAccount): QuotaWindowItem[] {
@@ -1135,6 +1150,7 @@ function quotaWindowItems(account: CodexKeeperAccount): QuotaWindowItem[] {
       remainingPercent: remainingQuotaPercent(account.primary_used_percent),
       resetAt: account.primary_reset_at,
       usage: account.primary_window_usage,
+      disabled: account.disabled,
     },
   ]
   if (account.secondary_used_percent !== null && !isFreeQuotaWindow(account)) {
@@ -1144,6 +1160,7 @@ function quotaWindowItems(account: CodexKeeperAccount): QuotaWindowItem[] {
       remainingPercent: remainingQuotaPercent(account.secondary_used_percent),
       resetAt: account.secondary_reset_at,
       usage: account.secondary_window_usage,
+      disabled: account.disabled,
     })
   }
   return items
@@ -1193,8 +1210,13 @@ function formatQuotaResetTime(value: string | null): string | null {
   return formatted === '-' ? null : formatted
 }
 
+function quotaWindowNeedsRefresh(item: QuotaWindowItem): boolean {
+  const preserveStaleUsage = item.disabled && item.usage !== null
+  return !item.resetAt || (item.usage?.stale === true && !preserveStaleUsage)
+}
+
 function quotaWindowUsageTags(item: QuotaWindowItem): QuotaUsageTag[] {
-  if (!item.resetAt || item.usage?.stale === true) {
+  if (quotaWindowNeedsRefresh(item)) {
     return [{ label: t('状态', 'Status'), value: t('需刷新', 'Needs refresh'), tone: 'stale' }]
   }
   const usage = item.usage
@@ -1207,7 +1229,7 @@ function quotaWindowUsageTags(item: QuotaWindowItem): QuotaUsageTag[] {
 
 function quotaWindowUsageTitle(item: QuotaWindowItem): string {
   const usage = item.usage
-  if (!item.resetAt || usage?.stale === true) {
+  if (quotaWindowNeedsRefresh(item)) {
     return t(`${item.label} 额度数据需刷新`, `${item.label} quota data needs refresh`)
   }
   if (!usage) {
@@ -1224,11 +1246,11 @@ function quotaWindowUsageTitle(item: QuotaWindowItem): string {
 }
 
 function quotaWindowUsageTone(item: QuotaWindowItem): string {
-  return !item.resetAt || item.usage?.stale === true ? 'is-stale' : ''
+  return quotaWindowNeedsRefresh(item) ? 'is-stale' : ''
 }
 
 function quotaWindowProjectedCost(item: QuotaWindowItem): number | null {
-  if (!item.resetAt || item.usage?.stale === true || item.usedPercent <= 0) {
+  if (quotaWindowNeedsRefresh(item) || item.usedPercent <= 0) {
     return null
   }
   const cost = item.usage?.estimated_cost_usd ?? 0
@@ -1239,7 +1261,7 @@ function quotaWindowProjectedCost(item: QuotaWindowItem): number | null {
 }
 
 function quotaWindowPredictionTitle(item: QuotaWindowItem): string {
-  if (!item.resetAt || item.usage?.stale === true) {
+  if (quotaWindowNeedsRefresh(item)) {
     return t(`${item.label} 窗口预测需刷新额度数据`, `${item.label} projection needs refreshed quota data`)
   }
   const projectedCost = quotaWindowProjectedCost(item)
@@ -1773,9 +1795,23 @@ const authFileEditorUpdatedText = computed(() => {
   }
 })
 
+const authFileEditorTagsDirty = computed(() => {
+  const editor = authFileEditor.value
+  return Boolean(
+    editor?.resourceTagsLoaded &&
+    !sameStringSet(editor.resourceTagIds.map(String), editor.initialResourceTagIds.map(String)),
+  )
+})
+
 const authFileEditorDirty = computed(() => {
   const editor = authFileEditor.value
-  if (!editor?.json) {
+  if (!editor) {
+    return false
+  }
+  if (authFileEditorTagsDirty.value) {
+    return true
+  }
+  if (!editor.json) {
     return false
   }
   try {
@@ -1870,15 +1906,25 @@ async function openAuthFileEditor(account: CodexKeeperAccount) {
     headersText: '',
     headersTouched: false,
     headersError: null,
+    resourceTagIds: [],
+    initialResourceTagIds: [],
+    resourceTagsLoaded: false,
   }
   try {
-    const detail = await getCodexKeeperAuthFile(fileName)
+    const [detail, tagsLoaded] = await Promise.all([
+      getCodexKeeperAuthFile(fileName),
+      loadResourceTagsForPicker(),
+    ])
     const current = authFileEditor.value
     if (!current || current.fileName !== fileName) {
       return
     }
     current.loading = false
     current.json = detail.json
+    current.resourceTagsLoaded = tagsLoaded
+    const currentTagIds = authFileResourceTagIds(fileName)
+    current.resourceTagIds = [...currentTagIds]
+    current.initialResourceTagIds = [...currentTagIds]
     if (!detail.json) {
       current.rawText = detail.raw_text ?? ''
       const preview = current.rawText.trim()
@@ -1967,42 +2013,85 @@ function setAuthFileRequestRetry(value: string | number) {
 
 async function saveAuthFileEditor() {
   const editor = authFileEditor.value
-  if (!editor?.json || editor.loading || editor.saving || editor.headersError) {
+  if (!editor || editor.loading || editor.saving) {
     return
   }
-  let fields: CodexKeeperAuthFileFields
-  try {
-    fields = buildAuthFileEditorFields(editor)
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-    return
+  let fields: CodexKeeperAuthFileFields = {}
+  if (editor.json) {
+    if (editor.headersError) {
+      return
+    }
+    try {
+      fields = buildAuthFileEditorFields(editor)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error))
+      return
+    }
   }
-  if (Object.keys(fields).length === 0) {
+  const fieldsDirty = Object.keys(fields).length > 0
+  const tagsDirty = authFileEditorTagsDirty.value
+  if (!fieldsDirty && !tagsDirty) {
     closeAuthFileEditor()
     return
   }
   editor.saving = true
   try {
-    await updateCodexKeeperAuthFile(editor.fileName, fields)
-    message.success(t(`已更新认证文件“${editor.fileName}”`, `Auth file “${editor.fileName}” updated`))
-    await loadAccounts()
-    if (selectedAccount.value?.name === editor.fileName) {
-      selectedAccountNoteRequestID += 1
-      isSelectedAccountNoteLoading.value = true
-      await loadSelectedAccountNote(editor.fileName, selectedAccountNoteRequestID)
+    let tagSyncErrors: string[] = []
+    if (tagsDirty) {
+      const result = await updateAuthFileResourceTags(editor.fileName, editor.resourceTagIds)
+      await loadResourceTagsForPicker()
+      const savedTagIds = authFileResourceTagIds(editor.fileName)
+      editor.resourceTagIds = [...savedTagIds]
+      editor.initialResourceTagIds = [...savedTagIds]
+      editor.resourceTagsLoaded = resourceTagsLoaded.value
+      if (result.failures.length > 0) {
+        const detail = result.failures
+          .map((failure) => `${failure.tag.name}: ${errorText(failure.error, '更新资源标签失败', 'Failed to update resource tag')}`)
+          .join('; ')
+        message.error(t(`资源标签保存失败：${detail}`, `Failed to save resource tags: ${detail}`))
+        return
+      }
+      tagSyncErrors = result.syncErrors.map((failure) => `${failure.tag.name}: ${failure.message}`)
     }
-    const editedAccount = accounts.value.find((account) => account.name === editor.fileName)
-    authFileEditor.value = null
-    if (isCodexCredential(editedAccount)) {
-      await refreshAccounts([editor.fileName], {
-        successMessage: t(
-          `已开始巡检“${editor.fileName}”以同步凭证信息`,
-          `Started inspecting “${editor.fileName}” to sync credential information`,
-        ),
-      })
+
+    if (fieldsDirty) {
+      await updateCodexKeeperAuthFile(editor.fileName, fields)
+      message.success(t(`已更新认证文件“${editor.fileName}”`, `Auth file “${editor.fileName}” updated`))
+      await loadAccounts()
+      if (selectedAccount.value?.name === editor.fileName) {
+        selectedAccountNoteRequestID += 1
+        isSelectedAccountNoteLoading.value = true
+        await loadSelectedAccountNote(editor.fileName, selectedAccountNoteRequestID)
+      }
+      const editedAccount = accounts.value.find((account) => account.name === editor.fileName)
+      authFileEditor.value = null
+      if (tagSyncErrors.length > 0) {
+        message.error(t(
+          `资源标签已保存，但授权同步失败：${tagSyncErrors.join('; ')}`,
+          `Resource tags saved, but authorization sync failed: ${tagSyncErrors.join('; ')}`,
+        ))
+      }
+      if (isCodexCredential(editedAccount)) {
+        await refreshAccounts([editor.fileName], {
+          successMessage: t(
+            `已开始巡检“${editor.fileName}”以同步凭证信息`,
+            `Started inspecting “${editor.fileName}” to sync credential information`,
+          ),
+        })
+      }
+    } else {
+      authFileEditor.value = null
+      if (tagSyncErrors.length > 0) {
+        message.error(t(
+          `资源标签已保存，但授权同步失败：${tagSyncErrors.join('; ')}`,
+          `Resource tags saved, but authorization sync failed: ${tagSyncErrors.join('; ')}`,
+        ))
+      } else {
+        message.success(t('资源标签已保存', 'Resource tags saved'))
+      }
     }
   } catch (error) {
-    message.error(errorText(error, '更新认证文件失败', 'Failed to update auth file'))
+    message.error(errorText(error, fieldsDirty ? '更新认证文件失败' : '更新资源标签失败', fieldsDirty ? 'Failed to update auth file' : 'Failed to update resource tags'))
   } finally {
     if (authFileEditor.value?.fileName === editor.fileName) {
       editor.saving = false
@@ -2063,10 +2152,76 @@ function openCodexOAuthDialog() {
 async function loadResourceTagsForPicker() {
   try {
     const response = await listResourceTags()
-    resourceTags.value = Array.isArray(response.items) ? response.items : []
+    resourceTags.value = regularResourceTags(Array.isArray(response.items) ? response.items : [])
+    resourceTagsLoaded.value = true
+    return true
   } catch {
     resourceTags.value = []
+    resourceTagsLoaded.value = false
+    return false
   }
+}
+
+function regularResourceTags(items: AccessResourceTag[]): AccessResourceTag[] {
+  return regularAccessTags(items).filter((tag) => tag.id > 0)
+}
+
+function normalizedStringList(values: string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const value of values) {
+    const trimmed = value.trim()
+    const key = trimmed.toLowerCase()
+    if (!trimmed || seen.has(key)) continue
+    seen.add(key)
+    result.push(trimmed)
+  }
+  return result.sort((left, right) => left.toLowerCase().localeCompare(right.toLowerCase()) || left.localeCompare(right))
+}
+
+function sameStringSet(left: string[], right: string[]): boolean {
+  const normalizedLeft = normalizedStringList(left).map((value) => value.toLowerCase())
+  const normalizedRight = normalizedStringList(right).map((value) => value.toLowerCase())
+  return normalizedLeft.length === normalizedRight.length && normalizedLeft.every((value, index) => value === normalizedRight[index])
+}
+
+function authFileResourceTagIds(fileName: string, tags = resourceTags.value): number[] {
+  const normalizedName = fileName.trim().toLowerCase()
+  return tags
+    .filter((tag) => tag.auth_files.some((name) => name.trim().toLowerCase() === normalizedName))
+    .map((tag) => tag.id)
+    .sort((left, right) => left - right)
+}
+
+async function updateAuthFileResourceTags(fileName: string, selectedTagIds: number[]) {
+  const selected = new Set(selectedTagIds)
+  const normalizedName = fileName.trim().toLowerCase()
+  const updates = resourceTags.value
+    .filter((tag) => {
+      const assigned = tag.auth_files.some((name) => name.trim().toLowerCase() === normalizedName)
+      return assigned !== selected.has(tag.id)
+    })
+    .sort((left, right) => left.id - right.id || left.name.localeCompare(right.name))
+  const failures: Array<{ tag: AccessResourceTag; error: unknown }> = []
+  const syncErrors: Array<{ tag: AccessResourceTag; message: string }> = []
+  for (const tag of updates) {
+    const authFiles = tag.auth_files.filter((name) => name.trim().toLowerCase() !== normalizedName)
+    if (selected.has(tag.id)) authFiles.push(fileName)
+    try {
+      const response = await updateResourceTag(tag.id, {
+        name: tag.name,
+        description: tag.description,
+        upstreams: normalizedStringList(tag.upstreams.map((ref) => ref.key)),
+        auth_files: normalizedStringList(authFiles),
+      })
+      if (response.sync.last_error) {
+        syncErrors.push({ tag, message: response.sync.last_error })
+      }
+    } catch (error) {
+      failures.push({ tag, error })
+    }
+  }
+  return { updated: updates.length, failures, syncErrors }
 }
 
 function toggleTagID(target: number[], tagID: number, checked: boolean | 'indeterminate') {
@@ -2930,6 +3085,18 @@ onBeforeUnmount(() => {
     <div class="page-toolbar account-page-header">
       <h1 data-page-title class="page-title">{{ accountPageTitle }}</h1>
       <div class="header-actions">
+        <Button v-if="canManageAccounts" variant="outline" @click="openAdminShortcut('/admin/usage')">
+          <BarChart3 data-icon="inline-start" />
+          {{ t('用量分析', 'Usage Analytics') }}
+        </Button>
+        <Button v-if="canManageAccounts" variant="outline" @click="openAdminShortcut('/admin/billing')">
+          <ReceiptText data-icon="inline-start" />
+          {{ t('费用核算', 'Cost Accounting') }}
+        </Button>
+        <Button v-if="canManageAccounts" variant="outline" @click="openAdminShortcut('/admin/records')">
+          <List data-icon="inline-start" />
+          {{ t('请求明细', 'Request Records') }}
+        </Button>
         <Button v-if="canManageAccounts" variant="outline" @click="openCodexOAuthDialog">
           <LogIn data-icon="inline-start" />
           {{ t('OAuth 登录', 'OAuth Login') }}
@@ -3322,10 +3489,10 @@ onBeforeUnmount(() => {
                   <TableCell>
                     <div v-if="quotaWindowItems(row).length" class="quota-usage-cell">
                       <div v-for="item in quotaWindowItems(row)" :key="item.label" class="quota-usage-item is-projection" :title="quotaWindowPredictionTitle(item)">
-                        <span class="quota-usage-chip is-projection" :class="{ 'is-stale': !item.resetAt || item.usage?.stale === true }">
+                        <span class="quota-usage-chip is-projection" :class="{ 'is-stale': quotaWindowNeedsRefresh(item) }">
                           <span class="quota-usage-chip-label">{{ t('额度', 'Quota') }}</span>
                           <strong class="quota-usage-chip-value">
-                            {{ !item.resetAt || item.usage?.stale === true
+                            {{ quotaWindowNeedsRefresh(item)
                               ? t('需刷新', 'Refresh needed')
                               : quotaWindowProjectedCost(item) === null
                                 ? '-'
@@ -3545,7 +3712,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div>
                       <span>{{ t('窗口预测', 'Window Projection') }}</span>
-                      <strong>{{ !item.resetAt || item.usage?.stale === true
+                      <strong>{{ quotaWindowNeedsRefresh(item)
                         ? t('需刷新', 'Refresh needed')
                         : quotaWindowProjectedCost(item) === null
                           ? '-'
@@ -3976,6 +4143,29 @@ onBeforeUnmount(() => {
                   />
                 </Field>
               </div>
+              <Field class="auth-file-editor-wide-field">
+                <FieldLabel>{{ t('关联资源标签', 'Associated resource tags') }}</FieldLabel>
+                <div
+                  v-if="authFileEditor.resourceTagsLoaded && resourceTags.length"
+                  class="resource-tag-picker"
+                  data-testid="auth-file-resource-tags"
+                >
+                  <label v-for="tag in resourceTags" :key="tag.id" class="resource-tag-option">
+                    <Checkbox
+                      :model-value="authFileEditor.resourceTagIds.includes(tag.id)"
+                      :disabled="authFileEditor.saving"
+                      @update:model-value="toggleTagID(authFileEditor.resourceTagIds, tag.id, $event)"
+                    />
+                    <span>{{ tag.name }}</span>
+                  </label>
+                </div>
+                <FieldDescription v-else-if="authFileEditor.resourceTagsLoaded">
+                  {{ t('暂无普通资源标签，可在「标签管理」中创建。', 'No regular resource tags yet. Create one in Tag Management.') }}
+                </FieldDescription>
+                <FieldDescription v-else>
+                  {{ t('无法加载资源标签，本次保存不会修改标签关联。', 'Resource tags could not be loaded; saving will not change tag associations.') }}
+                </FieldDescription>
+              </Field>
               <Field class="auth-file-editor-json-block">
                 <FieldLabel>{{ t('认证文件信息（info）', 'Auth file info (info)') }}</FieldLabel>
                 <Textarea
@@ -4796,6 +4986,29 @@ onBeforeUnmount(() => {
 
 .auth-file-editor-wide-field {
   grid-column: 1 / -1;
+}
+
+.resource-tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.resource-tag-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.resource-tag-option:hover {
+  background: var(--muted);
 }
 
 .auth-file-editor-switch-field {

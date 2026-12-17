@@ -62,9 +62,6 @@ func newKeeperWindowPlan(upstream string, accounts []keeperAccount, now time.Tim
 			addKeeperAuthAlias(p.aliases, *account.Email, account.Name)
 			addKeeperSourceAccountAlias(p.sources, *account.Email, account.Name)
 		}
-		if account.Disabled {
-			continue
-		}
 		pair := keeperQuotaWindowPairForAccount(account, now)
 		if pair.Primary != nil {
 			p.windows[keeperWindowKey{name: account.Name}] = *pair.Primary

@@ -318,7 +318,7 @@ func (a *App) attachUsageTagOptions(ctx context.Context, scope usageAccessScope,
 	for _, option := range []struct {
 		key, table string
 	}{{"user_tags", "user_tags"}, {"resource_tags", "resource_tags"}} {
-		rows, err := a.db.QueryContext(ctx, `SELECT id, name FROM `+option.table+` ORDER BY lower(name), id`)
+		rows, err := a.db.QueryContext(ctx, `SELECT id, name FROM `+option.table+` WHERE id > 0 ORDER BY lower(name), id`)
 		if err != nil {
 			return err
 		}

@@ -37,6 +37,7 @@ import {
   type AccessSyncMeta,
   type AccessUserTag,
 } from '@/features/access/api/accessApi'
+import { accessTagDescription, accessTagName, isSystemAccessTag, orderAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatDateTime } from '@/shared/utils/format'
@@ -63,6 +64,8 @@ const selectedResourceTagIds = ref<number[]>([])
 
 const userTagById = computed(() => new Map(userTags.value.map(tag => [tag.id, tag])))
 const resourceTagById = computed(() => new Map(resourceTags.value.map(tag => [tag.id, tag])))
+const orderedUserTags = computed(() => orderAccessTags(userTags.value))
+const orderedResourceTags = computed(() => orderAccessTags(resourceTags.value))
 const filteredPolicies = computed(() => {
   const query = search.value.trim().toLowerCase()
   if (!query) return policies.value
@@ -85,7 +88,10 @@ function policyPayload(policy: AccessPolicy, enabled = policy.enabled): AccessPo
 }
 
 function tagNames(ids: number[], lookup: Map<number, AccessUserTag | AccessResourceTag>): string {
-  const names = ids.map(id => lookup.get(id)?.name).filter((name): name is string => Boolean(name))
+  const names = ids.map(id => {
+    const tag = lookup.get(id)
+    return tag ? accessTagName(tag, t) : undefined
+  }).filter((name): name is string => Boolean(name))
   if (!names.length) return '—'
   return names.length <= 3 ? names.join('、') : `${names.slice(0, 3).join('、')} +${names.length - 3}`
 }
@@ -363,34 +369,40 @@ onMounted(load)
             <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border" data-access-panel="user-tags">
               <div class="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
                 <span class="text-sm font-medium">{{ t('用户标签', 'User tags') }}</span>
-                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedUserTagIds.length }} / {{ userTags.length }}</Badge>
+                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedUserTagIds.length }} / {{ orderedUserTags.length }}</Badge>
               </div>
               <div class="h-52 space-y-1 overflow-y-auto p-2">
-                <label v-for="tag in userTags" :key="tag.id" class="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60">
+                <label v-for="tag in orderedUserTags" :key="tag.id" class="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60">
                   <Checkbox class="mt-0.5" :model-value="selectedUserTagIds.includes(tag.id)" :disabled="saving" @update:model-value="toggleId(selectedUserTagIds, tag.id, $event)" />
                   <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm font-medium">{{ tag.name }}</span>
-                    <span class="block truncate text-xs text-muted-foreground">{{ tag.description || '—' }}</span>
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <span class="truncate text-sm font-medium">{{ accessTagName(tag, t) }}</span>
+                      <Badge v-if="isSystemAccessTag(tag)" variant="outline" class="shrink-0">{{ t('内置', 'Built-in') }}</Badge>
+                    </span>
+                    <span class="block truncate text-xs text-muted-foreground">{{ accessTagDescription(tag, t) || '—' }}</span>
                   </span>
                 </label>
-                <div v-if="!userTags.length" class="flex h-40 items-center justify-center px-3 text-center text-sm text-muted-foreground">{{ t('请先在「标签管理」中创建用户标签。', 'Create a user tag in Tag Management first.') }}</div>
+                <div v-if="!orderedUserTags.length" class="flex h-40 items-center justify-center px-3 text-center text-sm text-muted-foreground">{{ t('请先在「标签管理」中创建用户标签。', 'Create a user tag in Tag Management first.') }}</div>
               </div>
             </section>
 
             <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border" data-access-panel="resource-tags">
               <div class="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
                 <span class="text-sm font-medium">{{ t('资源标签', 'Resource tags') }}</span>
-                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedResourceTagIds.length }} / {{ resourceTags.length }}</Badge>
+                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedResourceTagIds.length }} / {{ orderedResourceTags.length }}</Badge>
               </div>
               <div class="h-52 space-y-1 overflow-y-auto p-2">
-                <label v-for="tag in resourceTags" :key="tag.id" class="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60">
+                <label v-for="tag in orderedResourceTags" :key="tag.id" class="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60">
                   <Checkbox class="mt-0.5" :model-value="selectedResourceTagIds.includes(tag.id)" :disabled="saving" @update:model-value="toggleId(selectedResourceTagIds, tag.id, $event)" />
                   <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm font-medium">{{ tag.name }}</span>
-                    <span class="block truncate text-xs text-muted-foreground">{{ tag.description || '—' }}</span>
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <span class="truncate text-sm font-medium">{{ accessTagName(tag, t) }}</span>
+                      <Badge v-if="isSystemAccessTag(tag)" variant="outline" class="shrink-0">{{ t('内置', 'Built-in') }}</Badge>
+                    </span>
+                    <span class="block truncate text-xs text-muted-foreground">{{ accessTagDescription(tag, t) || '—' }}</span>
                   </span>
                 </label>
-                <div v-if="!resourceTags.length" class="flex h-40 items-center justify-center px-3 text-center text-sm text-muted-foreground">{{ t('请先在「标签管理」中创建资源标签。', 'Create a resource tag in Tag Management first.') }}</div>
+                <div v-if="!orderedResourceTags.length" class="flex h-40 items-center justify-center px-3 text-center text-sm text-muted-foreground">{{ t('请先在「标签管理」中创建资源标签。', 'Create a resource tag in Tag Management first.') }}</div>
               </div>
             </section>
           </div>

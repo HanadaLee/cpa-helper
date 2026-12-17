@@ -577,14 +577,75 @@ func (a *App) resourceGroupHasActiveState(ctx context.Context) bool {
 }
 
 func (a *App) notifyResourceGroupsChanged(ctx context.Context) {
-	if !a.resourceGroupHasActiveState(ctx) {
-		return
-	}
-	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
-	defer cancel()
-	if _, err := a.syncResourceGroups(syncCtx); err != nil {
+	_, err := a.syncResourceGroupsWithTimeout(ctx, 12*time.Second)
+	if err != nil {
 		log.Printf("resource group authorization sync failed: %v", err)
 	}
+}
+
+func (a *App) syncResourceGroupsWithTimeout(ctx context.Context, timeout time.Duration) (resourceGroupSyncMeta, error) {
+	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	meta, err := a.syncResourceGroups(syncCtx)
+	if err != nil {
+		return meta, err
+	}
+	if meta.LastError != "" {
+		return meta, errors.New(meta.LastError)
+	}
+	return meta, nil
+}
+
+func (a *App) syncResourceGroupsLockedWithTimeout(ctx context.Context, timeout time.Duration) (resourceGroupSyncMeta, error) {
+	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	meta, err := a.syncResourceGroupsLocked(syncCtx)
+	if err != nil {
+		return meta, err
+	}
+	if meta.LastError != "" {
+		return meta, errors.New(meta.LastError)
+	}
+	return meta, nil
+}
+
+// Production startup kicks off one authorization reconciliation without
+// delaying the listener. Failed attempts back off and retry until one reaches
+// Core, so upgrading does not depend on an administrator opening the UI.
+func (a *App) startAccessAuthorizationSync(parent context.Context) {
+	ctx, cancel := context.WithCancel(parent)
+	a.accessSyncCancel = cancel
+	a.accessSyncDone = make(chan struct{})
+	go func() {
+		defer close(a.accessSyncDone)
+		delay := time.Second
+		for ctx.Err() == nil {
+			syncCtx, syncCancel := context.WithTimeout(ctx, 45*time.Second)
+			meta, err := a.syncResourceGroups(syncCtx)
+			syncCancel()
+			if err == nil && meta.LastError == "" {
+				return
+			}
+			if err != nil {
+				log.Printf("startup access authorization sync failed: %v", err)
+			} else {
+				log.Printf("startup access authorization sync failed: %s", meta.LastError)
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			if delay < 30*time.Second {
+				delay *= 2
+				if delay > 30*time.Second {
+					delay = 30 * time.Second
+				}
+			}
+		}
+	}()
 }
 
 func (a *App) syncResourceGroups(ctx context.Context) (resourceGroupSyncMeta, error) {
@@ -628,6 +689,35 @@ func generateResourceGroupCredentialID(fingerprint string, used map[string]bool)
 type resourceGroupResolvedUpstream struct {
 	CredentialID string
 	Fingerprint  string
+}
+
+// Every upstream with a usable API key gets a persisted credential-id even
+// before it is placed in an ordinary resource tag. That stable identifier is
+// what lets the default-deny allowlist manager revoke untagged credentials.
+func ensureResourceGroupUpstreamCredentialIDs(config map[string][]map[string]any) ([]*resourceGroupUpstreamInventory, bool, error) {
+	inventory, err := inventoryResourceGroupsUpstreams(config)
+	if err != nil {
+		return nil, false, err
+	}
+	usedIDs := map[string]bool{}
+	for _, item := range inventory {
+		if item.CredentialID != "" {
+			usedIDs[strings.ToLower(strings.TrimSpace(item.CredentialID))] = true
+		}
+	}
+	changed := false
+	for _, item := range inventory {
+		if !item.Assignable || item.CredentialID != "" || item.Fingerprint == "" {
+			continue
+		}
+		generated := generateResourceGroupCredentialID(item.Fingerprint, usedIDs)
+		item.KeyMap()["credential-id"] = generated
+		item.CredentialID = generated
+		item.Key = generated
+		usedIDs[generated] = true
+		changed = true
+	}
+	return inventory, changed, nil
 }
 
 func resolveResourceGroupUpstreamMemberships(config map[string][]map[string]any, memberships []resourceGroupUpstreamRecord) (resolved []resourceGroupUpstreamRecord, removed int, changed bool, err error) {
@@ -709,7 +799,10 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 	}
 	availableAuth := make(map[string]struct{})
 	for name := range keeperRemoteAuthFilesByName(authFiles) {
-		availableAuth[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+		normalized := strings.ToLower(strings.TrimSpace(name))
+		if normalized != "" {
+			availableAuth[normalized] = struct{}{}
+		}
 	}
 	for index := range state.ResourceTags {
 		retained := make([]string, 0, len(state.ResourceTags[index].AuthFiles))
@@ -724,8 +817,20 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
+	inventory, inventoryChanged, err := ensureResourceGroupUpstreamCredentialIDs(config)
+	if err != nil {
+		return resourceGroupSyncMeta{}, err
+	}
+	if inventoryChanged {
+		if err := a.putResourceGroupUpstreamConfig(ctx, cfg, config, revision); err != nil {
+			return resourceGroupSyncMeta{}, err
+		}
+	}
 	upstreamMemberships := make([]resourceGroupUpstreamRecord, 0)
 	for _, tag := range state.ResourceTags {
+		if tag.IsSystem || tag.ID <= 0 {
+			continue
+		}
 		upstreamMemberships = append(upstreamMemberships, tag.Upstreams...)
 	}
 	resolvedUpstreams, _, configChanged, err := resolveResourceGroupUpstreamMemberships(config, upstreamMemberships)
@@ -746,17 +851,26 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 	deniedUpstream := map[string][]string{}
 	tagsByAuth := map[string][]int{}
 	for _, tag := range state.ResourceTags {
+		if tag.IsSystem || tag.ID <= 0 {
+			continue
+		}
 		for _, authFile := range tag.AuthFiles {
 			name := strings.ToLower(strings.TrimSpace(authFile))
-			if name != "" {
-				managedAuth[name] = true
+			if _, available := availableAuth[name]; available {
 				tagsByAuth[name] = append(tagsByAuth[name], int(tag.ID))
 			}
 		}
 	}
-	for name, tagIDs := range tagsByAuth {
-		desiredAuth[name] = mergeRefSets(desiredAuth[name], accessAllowedRefs(state, tagIDs))
-		deniedAuth[name] = mergeRefSets(deniedAuth[name], accessDeniedRefs(state, tagIDs))
+	authNames := make([]string, 0, len(availableAuth))
+	for name := range availableAuth {
+		authNames = append(authNames, name)
+	}
+	sort.Strings(authNames)
+	for _, name := range authNames {
+		effectiveTags := accessEffectiveResourceTagIDs(state, tagsByAuth[name])
+		managedAuth[name] = true
+		desiredAuth[name] = accessAllowedRefs(state, effectiveTags)
+		deniedAuth[name] = accessDeniedRefs(state, effectiveTags)
 	}
 	tagsByCredential := map[string][]int{}
 	for _, membership := range resolvedUpstreams {
@@ -766,16 +880,28 @@ func (a *App) syncResourceGroupsAttempt(ctx context.Context) (resourceGroupSyncM
 			tagsByCredential[name] = append(tagsByCredential[name], int(membership.GroupID))
 		}
 	}
-	for name, tagIDs := range tagsByCredential {
-		desiredUpstream[name] = mergeRefSets(desiredUpstream[name], accessAllowedRefs(state, tagIDs))
-		deniedUpstream[name] = mergeRefSets(deniedUpstream[name], accessDeniedRefs(state, tagIDs))
+	for _, item := range inventory {
+		name := strings.ToLower(strings.TrimSpace(item.CredentialID))
+		if name == "" || !item.Assignable {
+			continue
+		}
+		effectiveTags := accessEffectiveResourceTagIDs(state, tagsByCredential[name])
+		managedUpstream[name] = true
+		desiredUpstream[name] = accessAllowedRefs(state, effectiveTags)
+		deniedUpstream[name] = accessDeniedRefs(state, effectiveTags)
 	}
-
-	current, allowRevision, err := a.loadResourceGroupAllowlists(ctx, cfg)
+	previousAuth, previousUpstream, err := a.loadResourceGroupPreviousState(ctx)
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}
-	previousAuth, previousUpstream, err := a.loadResourceGroupPreviousState(ctx)
+	for name := range previousAuth {
+		managedAuth[name] = true
+	}
+	for name := range previousUpstream {
+		managedUpstream[name] = true
+	}
+
+	current, allowRevision, err := a.loadResourceGroupAllowlists(ctx, cfg)
 	if err != nil {
 		return resourceGroupSyncMeta{}, err
 	}

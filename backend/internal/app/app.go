@@ -87,6 +87,9 @@ type App struct {
 	quotaMaintenanceCancel    context.CancelFunc
 	quotaMaintenanceDone      chan struct{}
 	resourceGroupMu           sync.Mutex
+	accessBootstrapMu         sync.Mutex
+	accessSyncCancel          context.CancelFunc
+	accessSyncDone            chan struct{}
 	proxyCredentials          proxyCredentialCache
 }
 
@@ -175,6 +178,10 @@ func NewWithOptions(ctx context.Context, options NewOptions) (*App, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := app.ensureAccessControlBootstrap(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := app.loadExchangeRate(ctx); err != nil {
 		log.Printf("load exchange rate: %v", err)
 	}
@@ -201,6 +208,7 @@ func (a *App) startBackground(ctx context.Context) {
 	a.startResourceRollups(ctx)
 	a.usageMaintenance.Start()
 	a.startQuotaMaintenance(ctx)
+	a.startAccessAuthorizationSync(ctx)
 }
 
 func (a *App) Close() {
@@ -223,6 +231,10 @@ func (a *App) Close() {
 	if a.pricingCalendarSyncCancel != nil {
 		a.pricingCalendarSyncCancel()
 		<-a.pricingCalendarSyncDone
+	}
+	if a.accessSyncCancel != nil {
+		a.accessSyncCancel()
+		<-a.accessSyncDone
 	}
 	if a.collector != nil {
 		a.collector.Stop()
@@ -336,6 +348,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/settings/tutorials", a.wrap(a.handleTutorialManagement))
 	mux.HandleFunc("/api/settings/tutorials/", a.wrap(a.handleTutorialManagement))
 	mux.HandleFunc("/api/settings/cpa-config", a.wrap(a.handleCPAConfig))
+	mux.HandleFunc("/api/settings/cpa-flow-control", a.wrap(a.handleCPAFlowControl))
+	mux.HandleFunc("/api/settings/cpa-flow-control/", a.wrap(a.handleCPAFlowControl))
 	mux.HandleFunc("/api/collector/status", a.wrap(a.handleCollectorStatus))
 	mux.HandleFunc("/api/usage/", a.wrap(a.handleUsage))
 	mux.HandleFunc("/api/exchange-rate", a.wrap(a.handleExchangeRate))

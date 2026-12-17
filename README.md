@@ -93,7 +93,7 @@ Admins can manage users, roles and user tags, and review daily usage, daily and 
 
 **Tags and authorization policies**
 
-Under Access Control, manage user tags separately from resource tags. Resource tags identify upstreams and credentials. Authorization policies connect the two types of tags and apply to all API keys belonging to the same user. Enabled allow rules combine, and matching deny rules take precedence. Tagged resources grant no policy-based access without a matching allow rule. Untagged resources follow CPA's own access configuration.
+Under Access Control, manage user tags separately from resource tags. Resource tags identify upstreams and credentials and can be edited from either Tag Management or the Upstream and Credential editors. Authorization policies connect the two types of tags and apply to all API keys belonging to the same user. All credentials and upstream API keys are denied unless an enabled allow policy grants access; enabled allow rules combine, and matching deny rules take precedence. Policy editors also provide built-in All users, Ungrouped users, All credentials and Ungrouped credentials tags for dynamic coverage of current and future objects.
 
 Deleting a tag removes its associations without deleting users, upstreams, or credentials. Policies that lose their last user tag or resource tag are deleted. Other policies keep their remaining tags.
 
@@ -111,7 +111,7 @@ Browse public card-shop and product snapshots, search by product title, use popu
 
 **System settings**
 
-Configure the CLIProxyAPI / CPAMC endpoint, model request URL, management key, local collector and polling options.
+Configure the CLIProxyAPI / CPAMC endpoint, model request URL, management key, local collector and polling options. CPA flow-control execution, observation, queue, capacity and rule settings are managed in a dedicated Flow Control tab and saved into the Core `flow-control` section without overwriting other configuration.
 
 ![System settings](pictures/系统设置.png)
 
@@ -127,7 +127,7 @@ The local collector checks each newly stored failure against the cooldown rules 
 
 **Credential status**
 
-Review auth file health, quota windows, credential types, priorities and the latest inspection actions.
+Review auth file health, quota windows, credential types, priorities and the latest inspection actions. Disabled credentials retain their last recorded quota window, reset time, window usage and projection values.
 
 ![Credential status](pictures/账号状态.png)
 

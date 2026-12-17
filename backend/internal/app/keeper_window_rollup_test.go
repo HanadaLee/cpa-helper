@@ -29,6 +29,45 @@ func keeperRollupTestAccounts(now time.Time) []keeperAccount {
 	}
 }
 
+func TestKeeperWindowRollupIncludesDisabledAccountLastStaleWindow(t *testing.T) {
+	a := newQuotaTestApp(t)
+	now := time.Date(2026, 12, 11, 11, 40, 28, 0, appTimeLocation)
+	resetAt := now.Add(-time.Hour)
+	accounts := []keeperAccount{{
+		Name:                 "disabled",
+		Email:                stringPtr("disabled@example.test"),
+		Disabled:             true,
+		PrimaryUsedPercent:   intPtrValue(40),
+		PrimaryResetAt:       timePtrValue(resetAt),
+		PrimaryWindowSeconds: intPtrValue(7200),
+	}}
+	insertKeeperWindowUsageRecord(t, a, keeperWindowUsageSeed{
+		Dedupe:       "disabled-last-window",
+		Timestamp:    resetAt.Add(-30 * time.Minute),
+		Source:       "disabled@example.test",
+		InputTokens:  10,
+		OutputTokens: 20,
+	})
+
+	usages, err := preparedKeeperWindows(a, accounts, now)
+	if err != nil {
+		t.Fatalf("prepare disabled account window: %v", err)
+	}
+	primary := usages["disabled"].Primary
+	if primary == nil {
+		t.Fatal("disabled account window usage = nil, want last saved window")
+	}
+	if primary.Records != 1 || primary.TotalTokens != 30 {
+		t.Fatalf("disabled account window usage = %+v, want one 30-token record", *primary)
+	}
+	if !primary.WindowStart.Equal(resetAt.Add(-2*time.Hour)) || !primary.WindowEnd.Equal(resetAt) || primary.WindowSeconds != 7200 {
+		t.Fatalf("disabled account window bounds = [%s, %s) / %ds, want last saved bounds", primary.WindowStart, primary.WindowEnd, primary.WindowSeconds)
+	}
+	if !primary.Stale {
+		t.Fatal("disabled account stale window = false, want true after reset time")
+	}
+}
+
 func TestKeeperWindowRollupPersistsLateTailAndPreservesOtherWindow(t *testing.T) {
 	for _, engine := range []string{"sqlite", "postgres"} {
 		t.Run(engine, func(t *testing.T) {

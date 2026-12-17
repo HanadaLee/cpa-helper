@@ -2431,6 +2431,198 @@ func TestKeeperAccountResponsesDeriveDisabledSource(t *testing.T) {
 	}
 }
 
+func TestKeeperManualDisableApiPreservesQuotaAndWindowUsage(t *testing.T) {
+	app := newQuotaTestApp(t)
+	ctx := context.Background()
+	handler := app.Routes()
+	cookies := requestJSONForPricingTest(t, handler, http.MethodPost, "/api/auth/setup", map[string]any{
+		"username": "admin", "password": "test-password", "nickname": "Admin",
+	}, nil, nil)
+
+	var mu sync.Mutex
+	remoteDisabled := false
+	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v0/management/auth-files":
+			mu.Lock()
+			disabled := remoteDisabled
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": []map[string]any{{
+				"name": "quota.json", "type": "codex", "email": "quota@example.test", "account_type": "plus", "disabled": disabled,
+			}}})
+		case r.Method == http.MethodPatch && r.URL.Path == "/v0/management/auth-files/status":
+			var payload struct {
+				Disabled bool `json:"disabled"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			remoteDisabled = payload.Disabled
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		case r.Method == http.MethodPatch && r.URL.Path == "/v0/management/auth-files/fields":
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpa.Close()
+	configureKeeperTestCPA(t, app, cpa.URL, func(cfg *AppConfig) {
+		cfg.CodexKeeper.DryRun = false
+	})
+
+	now := time.Now().In(appTimeLocation).Truncate(time.Second)
+	primaryReset := now.Add(time.Hour)
+	secondaryReset := now.Add(24 * time.Hour)
+	enabled := false
+	accounts := []keeperAccount{{
+		Name:                   "quota.json",
+		Email:                  stringPtr("quota@example.test"),
+		AccountType:            stringPtr("plus"),
+		Disabled:               enabled,
+		PrimaryUsedPercent:     intPtrValue(42),
+		SecondaryUsedPercent:   intPtrValue(73),
+		PrimaryResetAt:         timePtrValue(primaryReset),
+		SecondaryResetAt:       timePtrValue(secondaryReset),
+		PrimaryWindowSeconds:   intPtrValue(18000),
+		SecondaryWindowSeconds: intPtrValue(604800),
+		QuotaThreshold:         intPtrValue(95),
+	}}
+	if err := app.upsertKeeperState(ctx, keeperAccountResult{
+		Name:                   accounts[0].Name,
+		Email:                  accounts[0].Email,
+		AccountType:            accounts[0].AccountType,
+		Disabled:               &enabled,
+		PrimaryUsedPercent:     accounts[0].PrimaryUsedPercent,
+		SecondaryUsedPercent:   accounts[0].SecondaryUsedPercent,
+		PrimaryResetAt:         accounts[0].PrimaryResetAt,
+		SecondaryResetAt:       accounts[0].SecondaryResetAt,
+		PrimaryWindowSeconds:   accounts[0].PrimaryWindowSeconds,
+		SecondaryWindowSeconds: accounts[0].SecondaryWindowSeconds,
+		QuotaThreshold:         accounts[0].QuotaThreshold,
+		Result:                 "healthy",
+		CheckedAt:              now,
+	}); err != nil {
+		t.Fatalf("seed keeper quota state: %v", err)
+	}
+	insertKeeperWindowUsageRecord(t, app, keeperWindowUsageSeed{
+		Dedupe:       "quota-disabled-window",
+		Timestamp:    now.Add(-10 * time.Minute),
+		Source:       "quota@example.test",
+		InputTokens:  100,
+		OutputTokens: 50,
+	})
+	plan := newKeeperWindowPlan(cpa.URL, accounts, now)
+	for {
+		complete, err := app.advanceKeeperWindowRollup(ctx, plan, keeperWindowRollupBatch)
+		if err != nil {
+			t.Fatalf("prepare enabled keeper window: %v", err)
+		}
+		if complete {
+			break
+		}
+	}
+
+	requestJSONForPricingTest(t, handler, http.MethodPost, "/api/codex-keeper/accounts/quota.json/disable", nil, cookies, nil)
+	var response struct {
+		Items []keeperAccountResponse `json:"items"`
+	}
+	requestJSONForPricingTest(t, handler, http.MethodGet, "/api/codex-keeper/accounts", nil, cookies, &response)
+	if len(response.Items) != 1 {
+		t.Fatalf("accounts after manual disable = %d, want 1", len(response.Items))
+	}
+	item := response.Items[0]
+	if !item.Disabled {
+		t.Fatal("manually disabled account is not disabled in API response")
+	}
+	if item.PrimaryUsedPercent == nil || *item.PrimaryUsedPercent != 42 || item.SecondaryUsedPercent == nil || *item.SecondaryUsedPercent != 73 {
+		t.Fatalf("quota percentages after disable = %v/%v, want 42/73", item.PrimaryUsedPercent, item.SecondaryUsedPercent)
+	}
+	if item.PrimaryResetAt == nil || item.SecondaryResetAt == nil || item.PrimaryWindowSeconds == nil || item.SecondaryWindowSeconds == nil {
+		t.Fatalf("quota bounds after disable = reset %v/%v seconds %v/%v, want preserved values", item.PrimaryResetAt, item.SecondaryResetAt, item.PrimaryWindowSeconds, item.SecondaryWindowSeconds)
+	}
+	if item.QuotaThreshold == nil || *item.QuotaThreshold != 95 {
+		t.Fatalf("quota threshold after disable = %v, want 95", item.QuotaThreshold)
+	}
+	if item.PrimaryWindowUsage == nil || item.PrimaryWindowUsage.Records != 1 || item.PrimaryWindowUsage.TotalTokens != 150 {
+		t.Fatalf("primary window usage after disable = %+v, want one 150-token record", item.PrimaryWindowUsage)
+	}
+	if item.SecondaryWindowUsage == nil || item.SecondaryWindowUsage.Records != 1 {
+		t.Fatalf("secondary window usage after disable = %+v, want one record", item.SecondaryWindowUsage)
+	}
+}
+
+func TestKeeperBadCredentialDisablePreservesLastQuotaMeasurements(t *testing.T) {
+	app := newQuotaTestApp(t)
+	ctx := context.Background()
+	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v0/management/auth-files/download":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": "bad.json", "type": "codex", "email": "bad@example.test", "account_type": "plus", "disabled": false,
+			})
+		case r.Method == http.MethodPatch && (r.URL.Path == "/v0/management/auth-files/status" || r.URL.Path == "/v0/management/auth-files/fields"):
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpa.Close()
+	configureKeeperTestCPA(t, app, cpa.URL, func(cfg *AppConfig) {
+		cfg.CodexKeeper.DryRun = false
+	})
+
+	now := time.Now().In(appTimeLocation)
+	primaryReset := now.Add(time.Hour)
+	secondaryReset := now.Add(24 * time.Hour)
+	enabled := false
+	if err := app.upsertKeeperState(ctx, keeperAccountResult{
+		Name:                   "bad.json",
+		Email:                  stringPtr("bad@example.test"),
+		AccountType:            stringPtr("plus"),
+		Disabled:               &enabled,
+		PrimaryUsedPercent:     intPtrValue(0),
+		SecondaryUsedPercent:   intPtrValue(55),
+		PrimaryResetAt:         timePtrValue(primaryReset),
+		SecondaryResetAt:       timePtrValue(secondaryReset),
+		PrimaryWindowSeconds:   intPtrValue(18000),
+		SecondaryWindowSeconds: intPtrValue(604800),
+		QuotaThreshold:         intPtrValue(80),
+		Result:                 "healthy",
+		CheckedAt:              now,
+	}); err != nil {
+		t.Fatalf("seed keeper quota state: %v", err)
+	}
+	cfg, err := app.loadConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := app.processKeeperAuth(ctx, cfg, map[string]any{"name": "bad.json", "type": "codex"}, func(string) {}, false)
+	if result.Result != "status_disabled" {
+		t.Fatalf("bad credential result = %q, want status_disabled", result.Result)
+	}
+	state, err := app.getKeeperState(ctx, "bad.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.Disabled {
+		t.Fatal("bad credential disabled = false, want true")
+	}
+	if state.PrimaryUsedPercent == nil || *state.PrimaryUsedPercent != 0 || state.SecondaryUsedPercent == nil || *state.SecondaryUsedPercent != 55 {
+		t.Fatalf("quota percentages after automatic disable = %v/%v, want 0/55", state.PrimaryUsedPercent, state.SecondaryUsedPercent)
+	}
+	if state.PrimaryResetAt == nil || state.SecondaryResetAt == nil || state.PrimaryWindowSeconds == nil || state.SecondaryWindowSeconds == nil || state.QuotaThreshold == nil {
+		t.Fatalf("quota metadata after automatic disable = %+v, want preserved values", state)
+	}
+	if *state.PrimaryWindowSeconds != 18000 || *state.SecondaryWindowSeconds != 604800 || *state.QuotaThreshold != 80 {
+		t.Fatalf("quota metadata after automatic disable = seconds %d/%d threshold %d", *state.PrimaryWindowSeconds, *state.SecondaryWindowSeconds, *state.QuotaThreshold)
+	}
+}
+
 func stringPtr(value string) *string {
 	return &value
 }

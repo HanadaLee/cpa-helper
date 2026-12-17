@@ -3418,6 +3418,10 @@ func (a *App) uploadKeeperAuthFiles(w http.ResponseWriter, r *http.Request) erro
 		} else if meta.LastError != "" {
 			tagSyncError = meta.LastError
 		}
+	} else if len(uploaded) > 0 {
+		if _, syncErr := a.syncResourceGroupsWithTimeout(r.Context(), 12*time.Second); syncErr != nil {
+			tagSyncError = syncErr.Error()
+		}
 	}
 	if len(uploaded) > 0 {
 		a.invalidateProxyCredentialCache()
@@ -4858,13 +4862,13 @@ func (a *App) upsertKeeperState(ctx context.Context, result keeperAccountResult)
 			latest_action = excluded.latest_action,
 			last_error = excluded.last_error,
 			last_status_code = excluded.last_status_code,
-			primary_used_percent = excluded.primary_used_percent,
-			secondary_used_percent = excluded.secondary_used_percent,
-			quota_threshold = excluded.quota_threshold,
-			primary_reset_at = excluded.primary_reset_at,
-			secondary_reset_at = excluded.secondary_reset_at,
-			primary_window_seconds = excluded.primary_window_seconds,
-			secondary_window_seconds = excluded.secondary_window_seconds,
+			primary_used_percent = COALESCE(excluded.primary_used_percent, codex_keeper_auth_states.primary_used_percent),
+			secondary_used_percent = COALESCE(excluded.secondary_used_percent, codex_keeper_auth_states.secondary_used_percent),
+			quota_threshold = COALESCE(excluded.quota_threshold, codex_keeper_auth_states.quota_threshold),
+			primary_reset_at = COALESCE(excluded.primary_reset_at, codex_keeper_auth_states.primary_reset_at),
+			secondary_reset_at = COALESCE(excluded.secondary_reset_at, codex_keeper_auth_states.secondary_reset_at),
+			primary_window_seconds = COALESCE(excluded.primary_window_seconds, codex_keeper_auth_states.primary_window_seconds),
+			secondary_window_seconds = COALESCE(excluded.secondary_window_seconds, codex_keeper_auth_states.secondary_window_seconds),
 			last_checked_at = excluded.last_checked_at,
 			last_healthy_at = COALESCE(excluded.last_healthy_at, codex_keeper_auth_states.last_healthy_at),
 			updated_at = excluded.updated_at
@@ -4895,11 +4899,6 @@ func (a *App) setKeeperAccountDisabled(ctx context.Context, authName string, dis
 			latest_action = NULL,
 			last_error = NULL,
 			last_status_code = NULL,
-			primary_used_percent = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.primary_used_percent END,
-			secondary_used_percent = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.secondary_used_percent END,
-			primary_reset_at = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.primary_reset_at END,
-			secondary_reset_at = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.secondary_reset_at END,
-			quota_threshold = CASE WHEN excluded.disabled THEN NULL ELSE codex_keeper_auth_states.quota_threshold END,
 			last_checked_at = excluded.last_checked_at,
 			last_healthy_at = COALESCE(excluded.last_healthy_at, codex_keeper_auth_states.last_healthy_at),
 			updated_at = excluded.updated_at

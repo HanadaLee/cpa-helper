@@ -575,7 +575,7 @@ func TestAccessDeleteReferencedTags(t *testing.T) {
 	rgRequireRefs(t, core, "auth-files", "other.json", scope)
 	rgRequireRefs(t, core, "auth-files", "fixture.json", scope)
 	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/resource-tags/%d", x), nil, cookies, nil)
-	rgRequireAbsent(t, core, "auth-files", "fixture.json")
+	rgRequireRefs(t, core, "auth-files", "fixture.json")
 	rgRequireRefs(t, core, "auth-files", "other.json", scope)
 	var response struct {
 		Items []struct {
@@ -597,6 +597,10 @@ func TestAccessDeleteReferencedTags(t *testing.T) {
 	requestJSONExpectStatus(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", b), nil, cookies, http.StatusNotFound)
 
 	// A temporary Core outage must not undo the local deletion or hide the sync failure.
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{
+		"name": "Reopen other", "effect": "allow", "user_tag_ids": []int{-1}, "resource_tag_ids": []int{y},
+	}, cookies, nil)
+	rgRequireRefs(t, core, "auth-files", "other.json", scope)
 	core.mu.Lock()
 	core.failAllowlistPut = true
 	core.mu.Unlock()
@@ -615,7 +619,7 @@ func TestAccessDeleteReferencedTags(t *testing.T) {
 	core.failAllowlistPut = false
 	core.mu.Unlock()
 	requestJSON(t, h, http.MethodPost, "/api/access/sync", nil, cookies, nil)
-	rgRequireAbsent(t, core, "auth-files", "other.json")
+	rgRequireRefs(t, core, "auth-files", "other.json")
 }
 
 func TestAccessUploadAndOAuthUseResourceTags(t *testing.T) {
@@ -721,7 +725,7 @@ func TestAccessDenyOverridesManualAndDisableRevokes(t *testing.T) {
 	requestJSON(t, h, http.MethodPost, fmt.Sprintf("/api/users/%d/enable", alice.ID), nil, adminCookies, nil)
 	rgRequireRefs(t, core, "auth-files", "fixture.json", aliceScope)
 	rgRequireRefs(t, core, "auth-files", "manual.json", manualOnly)
-	rgRequireAbsent(t, core, "auth-files", "other.json")
+	rgRequireRefs(t, core, "auth-files", "other.json")
 }
 
 func TestAccessRejectsLegacyGroupPayloadsAndEmptyPolicies(t *testing.T) {
@@ -801,7 +805,7 @@ func TestDeletingTaggedUpstreamReleasesMembershipAndAllowlist(t *testing.T) {
 		Sync  rgSyncResponse              `json:"sync"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/resource-tags", nil, adminCookies, &tags)
-	if len(tags.Items) != 1 || tags.Items[0].ID != int64(resourceTagID) || len(tags.Items[0].Upstreams) != 0 || tags.Sync.LastError != "" {
+	if len(tags.Items) != 3 || tags.Items[2].ID != int64(resourceTagID) || len(tags.Items[2].Upstreams) != 0 || tags.Sync.LastError != "" {
 		t.Fatalf("resource tag after upstream delete = %+v", tags)
 	}
 }
@@ -824,7 +828,7 @@ func TestDeletingTaggedCredentialReleasesMembershipAndAllowlist(t *testing.T) {
 		Items []accessResourceTagResponse `json:"items"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/resource-tags", nil, adminCookies, &tags)
-	if len(tags.Items) != 1 || len(tags.Items[0].AuthFiles) != 0 {
+	if len(tags.Items) != 3 || len(tags.Items[2].AuthFiles) != 0 {
 		t.Fatalf("resource tag after credential delete = %+v", tags)
 	}
 }
@@ -866,7 +870,7 @@ func TestFailedTaggedUpstreamDeleteRestoresMembershipAndAllowlist(t *testing.T) 
 		Items []accessResourceTagResponse `json:"items"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/resource-tags", nil, adminCookies, &tags)
-	if len(tags.Items) != 1 || len(tags.Items[0].Upstreams) != 1 || tags.Items[0].Upstreams[0].CredentialID != credentialID {
+	if len(tags.Items) != 3 || len(tags.Items[2].Upstreams) != 1 || tags.Items[2].Upstreams[0].CredentialID != credentialID {
 		t.Fatalf("resource tag after failed delete = %+v", tags)
 	}
 }

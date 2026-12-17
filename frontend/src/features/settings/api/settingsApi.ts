@@ -7,6 +7,110 @@ export interface CPAConfigResponse {
   revision?: string
 }
 
+export interface CPAFlowControlWindow {
+  requests: number
+  'period-ms': number
+  [key: string]: unknown
+}
+
+export interface CPAFlowControlRule {
+  id: string
+  label?: string
+  stage: 'request' | 'attempt' | string
+  scope?: string
+  'group-by'?: string[]
+  key?: string
+  model?: string
+  provider?: string
+  account?: string
+  credential?: string
+  'auth-kind'?: string
+  keys?: string[]
+  models?: string[]
+  accounts?: string[]
+  'max-concurrent'?: number
+  windows?: CPAFlowControlWindow[]
+  [key: string]: unknown
+}
+
+export interface CPAFlowControlObservation {
+  realtime?: boolean
+  resources?: boolean
+  'interval-ms'?: number
+  'max-observers'?: number
+  [key: string]: unknown
+}
+
+export interface CPAFlowControlQueue {
+  'max-waiting'?: number
+  'max-waiting-per-key'?: number
+  'max-bytes'?: number
+  'max-wait-ms'?: number
+  [key: string]: unknown
+}
+
+export interface CPAFlowControlPolicy {
+  version?: number
+  enabled?: boolean
+  observation?: CPAFlowControlObservation
+  queue?: CPAFlowControlQueue
+  'max-buckets'?: number
+  'max-history'?: number
+  rules?: CPAFlowControlRule[]
+  [key: string]: unknown
+}
+
+export interface CPAFlowControlReference {
+  ref: string
+  label: string
+  provider?: string
+  account?: string
+  'auth-kind'?: string
+  'auth-ids'?: string[]
+}
+
+export interface CPAFlowControlModelOption {
+  ref: string
+  provider: string
+  model: string
+  aliases?: string[]
+  accounts?: string[]
+}
+
+export interface CPAFlowControlFailure {
+  code?: string
+  rule?: string
+  message?: string
+  'rejected-at'?: string
+}
+
+export interface CPAFlowControlStatus {
+  'schema-version'?: number
+  supported?: boolean
+  unavailable?: boolean
+  'configuration-error'?: boolean
+  'configuration-failure'?: CPAFlowControlFailure | null
+  'configured-enabled'?: boolean
+  'configured-policy'?: CPAFlowControlPolicy
+  policy?: CPAFlowControlPolicy
+  state?: Record<string, unknown>
+  keys?: CPAFlowControlReference[]
+  accounts?: CPAFlowControlReference[]
+  models?: string[]
+  'model-options'?: CPAFlowControlModelOption[]
+  'model-options-truncated'?: boolean
+  features?: string[]
+  'legacy-policy'?: boolean
+  [key: string]: unknown
+}
+
+export interface CPAFlowControlMigrationPreview {
+  config?: CPAFlowControlPolicy
+  issues?: Array<{ rule?: string; reason: string }>
+  ready?: boolean
+  source?: string
+}
+
 export function getBranding(): Promise<BrandingResponse> {
   return apiClient.get<BrandingResponse>('/branding')
 }
@@ -29,4 +133,16 @@ export function getCPAConfig(): Promise<CPAConfigResponse> {
 
 export function updateCPAConfig(payload: CPAConfigResponse): Promise<CPAConfigResponse> {
   return apiClient.put<CPAConfigResponse>('/settings/cpa-config', payload)
+}
+
+export function getCPAFlowControl(): Promise<CPAFlowControlStatus> {
+  return apiClient.get<CPAFlowControlStatus>('/settings/cpa-flow-control')
+}
+
+export function previewCPAFlowControl(payload: unknown): Promise<unknown> {
+  return apiClient.post<unknown>('/settings/cpa-flow-control/preview', payload)
+}
+
+export function previewCPAFlowControlMigration(payload: unknown): Promise<CPAFlowControlMigrationPreview> {
+  return apiClient.post<CPAFlowControlMigrationPreview>('/settings/cpa-flow-control/migration-preview', payload)
 }

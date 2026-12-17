@@ -138,7 +138,7 @@ const overview = {
     users: [ranking('Alice', 34)],
     api_key_descriptions: [],
     models: ['fixture-model'],
-    sources: [],
+    sources: [{ key: 'fixture-source', label: 'Fixture source' }],
     endpoints: ['/v1/responses'],
     user_tags: [{ id: 7, name: 'VIP' }, { id: 8, name: 'Team' }],
     resource_tags: [{ id: 12, name: 'Production' }, { id: 13, name: 'Staging' }],
@@ -263,8 +263,32 @@ async function mockLayoutApis(page: Page) {
     if (pathname === '/api/usage/overview') return route.fulfill({ json: overview })
     if (pathname === '/api/usage/options') return route.fulfill({ json: overview.options })
     if (pathname === '/api/usage/records') return route.fulfill({ json: {
-      items: [usageRecord], total: 1, page: 1, page_size: 50, start: summary.start, end: summary.end,
+      items: [usageRecord],
+      total: searchParams.get('source_key') === 'fixture-source' ? 55 : 1,
+      page: Number(searchParams.get('page') ?? 1),
+      page_size: 50,
+      start: summary.start,
+      end: summary.end,
     } })
+    if (pathname === '/api/usage/billing') return route.fulfill({ json: {
+      start: searchParams.get('start') ?? summary.start,
+      end: searchParams.get('end') ?? summary.end,
+      items: [{
+        user_id: 1,
+        username: 'admin',
+        label: 'Alice',
+        records: 34,
+        total_tokens: 211800000,
+        cost_usd: 1.2345,
+        unpriced_records: 0,
+      }],
+      users: [{ user_id: 1, username: 'admin', label: 'Alice' }],
+      active_users: 1,
+      summary: { cost_usd: 1.2345, records: 34, total_tokens: 211800000, failed_records: 0, unpriced_records: 0 },
+    } })
+    if (pathname === '/api/usage/billing/export') {
+      return route.fulfill({ status: 200, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: 'xlsx' })
+    }
     if (pathname === '/api/usage/observability') {
       return route.fulfill({ json: {
         ...observability,
@@ -394,6 +418,85 @@ test('usage analytics, billing and request records filter by user and resource t
     const params = queries.get('/api/usage/records')?.at(-1)
     return params ? [params.get('user_tag_id'), params.get('resource_tag_id'), params.get('provider')] : []
   }).toEqual(['7', '12', null])
+})
+
+test('admin usage, billing and records share filter order and preserve source filters', async ({ page }) => {
+  await mockLayoutApis(page)
+  const expectedLabels = ['用户昵称', '模型', '来源', '用户标签', '资源标签', '接口', '结果']
+  const expectedKeys = ['user_id', 'model', 'source_key', 'user_tag_id', 'resource_tag_id', 'endpoint', 'failed']
+  const requests = new Map<string, URL[]>()
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (!url.pathname.startsWith('/api/usage/')) return
+    requests.set(url.pathname, [...(requests.get(url.pathname) ?? []), url])
+  })
+
+  for (const [path, dataPath] of [
+    ['/admin/usage', '/api/usage/overview'],
+    ['/admin/billing', '/api/usage/billing'],
+    ['/admin/records', '/api/usage/records'],
+  ] as const) {
+    await page.goto(`${path}?source_key=fixture-source`)
+    const filterBar = page.locator('.usage-filter-bar')
+    await expect(filterBar).toBeVisible()
+    await expect(filterBar.locator('.usage-filter-fields')).toHaveAttribute('data-filter-order', expectedKeys.join(','))
+    expect(await filterBar.locator('.usage-filter-fields [role="combobox"]').evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute('aria-label')),
+    )).toEqual(expectedLabels)
+
+    const source = page.getByRole('combobox', { name: '来源', exact: true })
+    const filterButton = filterBar.getByRole('button', { name: '筛选', exact: true })
+    await expect(source).toContainText('Fixture source')
+    await expect(filterButton).toBeEnabled()
+    await expect.poll(() => requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBe('fixture-source')
+
+    await source.click()
+    await page.getByRole('option', { name: '清除筛选', exact: true }).click()
+    await expect(page).not.toHaveURL(/source_key=/)
+    await expect.poll(() => requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBeNull()
+
+    await source.click()
+    await page.getByRole('option', { name: 'Fixture source', exact: true }).click()
+    await expect(page).toHaveURL(/source_key=fixture-source/)
+    await expect.poll(() => requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBe('fixture-source')
+
+    await expect(filterButton).toBeEnabled()
+    const beforeFilter = requests.get(dataPath)?.length ?? 0
+    await filterButton.click()
+    await expect.poll(() => requests.get(dataPath)?.length ?? 0).toBeGreaterThan(beforeFilter)
+    expect(requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBe('fixture-source')
+
+    await page.reload()
+    await expect(source).toContainText('Fixture source')
+    await expect.poll(() => requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBe('fixture-source')
+
+    if (path === '/admin/records') {
+      const nextPageRequest = page.waitForRequest(request => {
+        const url = new URL(request.url())
+        return url.pathname === dataPath && url.searchParams.get('page') === '2'
+      })
+      await page.getByRole('button', { name: '下一页', exact: true }).click()
+      expect(new URL((await nextPageRequest).url()).searchParams.get('source_key')).toBe('fixture-source')
+      await expect(page).toHaveURL(/source_key=fixture-source/)
+    }
+  }
+
+  await page.goto('/admin/usage?source_key=fixture-source')
+  await page.locator('.page-toolbar').getByRole('button', { name: '明细', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/records\?/)
+  expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture source')
+
+  await page.goto('/admin/billing?source_key=fixture-source')
+  const exportRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/usage/billing/export')
+  await page.getByRole('button', { name: '导出', exact: true }).click()
+  expect(new URL((await exportRequest).url()).searchParams.get('source_key')).toBe('fixture-source')
+
+  const billingRow = page.locator('[data-billing-row]').first()
+  await expect(billingRow).toBeVisible()
+  await billingRow.getByRole('button', { name: '明细', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/records\?/)
+  expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
 })
 
 test('usage, user and API-key monetary layouts stay readable across sorting and narrow screens', async ({ page }) => {

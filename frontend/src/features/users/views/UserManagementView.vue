@@ -60,6 +60,7 @@ import QuotaProgress from '@/features/quota/components/QuotaProgress.vue'
 import { getSettings } from '@/features/settings/api/settingsApi'
 import { resetQuotas, revokeQuotaCards } from '@/features/quota/api/quotaApi'
 import { listUserTags, type AccessUserTag } from '@/features/access/api/accessApi'
+import { regularAccessTags } from '@/features/access/accessTags'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
 import type { UserSummary } from '@/shared/types/api'
@@ -247,7 +248,7 @@ async function refresh() {
       listUserTags().catch(() => ({ items: [], sync: { last_success_at: null, last_error: '', updated_at: null } })),
     ])
     users.value = userList
-    userTags.value = Array.isArray(tagResponse.items) ? tagResponse.items : []
+    userTags.value = Array.isArray(tagResponse.items) ? regularAccessTags(tagResponse.items) : []
     const lastPage = Math.max(1, Math.ceil(filteredUsers.value.length / pageSize.value))
     page.value = Math.min(page.value, lastPage)
   } catch (error) {

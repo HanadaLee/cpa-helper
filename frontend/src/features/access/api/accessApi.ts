@@ -19,6 +19,8 @@ export interface AccessUserTag {
   created_at: string
   updated_at: string
   user_ids: number[]
+  system_key: string
+  is_system: boolean
 }
 
 export interface AccessResourceTag {
@@ -29,6 +31,8 @@ export interface AccessResourceTag {
   updated_at: string
   upstreams: AccessUpstreamRef[]
   auth_files: string[]
+  system_key: string
+  is_system: boolean
 }
 
 export interface AccessPolicy {

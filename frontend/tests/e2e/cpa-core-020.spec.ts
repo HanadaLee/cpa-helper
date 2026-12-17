@@ -14,13 +14,14 @@ async function mockCore(
   page: Page,
   windowStatus?: { pending: boolean; updated_at: string | null },
   accounts: Record<string, unknown>[] = [account],
+  isAdmin = true,
 ) {
   const actions: string[] = []
   const oauthRequests: Record<string, unknown>[] = []
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: true, cas_bound: false, can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true } })
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: isAdmin ? 1 : 2, username: isAdmin ? 'admin' : 'reader', nickname: isAdmin ? 'Admin' : 'Reader', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: isAdmin, cas_bound: false, can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true } })
     if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway', brand_subtitle_zh: '测试', brand_subtitle_en: 'Test' } })
     if (path === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (path === '/api/codex-keeper/accounts') return route.fulfill({ json: { items: accounts, priority_rules: [], degraded: false, window_usage_status: windowStatus } })
@@ -40,6 +41,176 @@ async function mockCore(
   })
   return { actions, oauthRequests }
 }
+
+test('admin credential management header shortcuts navigate to usage pages', async ({ page }) => {
+  await mockCore(page)
+  await page.goto('/admin/credential-mgmt')
+  const shortcuts = page.locator('.account-page-header .header-actions')
+  const items = [
+    ['用量分析', '/admin/usage'],
+    ['费用核算', '/admin/billing'],
+    ['请求明细', '/admin/records'],
+  ] as const
+  for (const [label] of items) {
+    await expect(shortcuts.getByRole('button', { name: label, exact: true })).toBeVisible()
+  }
+  for (const [label, path] of items) {
+    await page.goto('/admin/credential-mgmt')
+    await Promise.all([
+      page.waitForURL(`**${path}`),
+      shortcuts.getByRole('button', { name: label, exact: true }).click(),
+    ])
+    await expect(page).toHaveURL(new RegExp(`${path.replaceAll('/', '\\/')}$`))
+  }
+})
+
+test('read-only credential status does not expose admin header shortcuts', async ({ page }) => {
+  await mockCore(page, undefined, [account], false)
+  await page.goto('/account/credential-status')
+  await expect(page.getByRole('heading', { name: '凭证状态', exact: true })).toBeVisible()
+  const shortcuts = page.locator('.account-page-header .header-actions')
+  await expect(shortcuts.getByRole('button', { name: '重新加载', exact: true })).toBeVisible()
+  for (const label of ['用量分析', '费用核算', '请求明细']) {
+    await expect(shortcuts.getByRole('button', { name: label, exact: true })).toHaveCount(0)
+  }
+})
+
+test('disabled credential row keeps its last quota window usage and projection', async ({ page }) => {
+  const resetAt = '2020-01-01T18:00:00+08:00'
+  await mockCore(page, undefined, [{
+    ...account,
+    name: 'disabled.json',
+    email: 'disabled@example.invalid',
+    account_type: 'plus',
+    plan_type: 'plus',
+    disabled: true,
+    requires_sign_in: false,
+    primary_used_percent: 42,
+    primary_reset_at: resetAt,
+    primary_window_seconds: 18000,
+    primary_window_usage: {
+      window_start: '2020-01-01T13:00:00+08:00',
+      window_end: resetAt,
+      reset_at: resetAt,
+      window_seconds: 18000,
+      records: 3,
+      success_records: 3,
+      failed_records: 0,
+      input_tokens: 100,
+      output_tokens: 50,
+      cached_tokens: 0,
+      reasoning_tokens: 0,
+      total_tokens: 150,
+      estimated_cost_usd: 0.42,
+      unpriced_records: 0,
+      stale: true,
+      window_source: 'codex',
+    },
+  }])
+  await page.goto('/admin/credential-mgmt')
+  const row = page.locator('[data-slot="table-row"]').filter({ hasText: 'disabled.json' })
+  await expect(row.locator('.quota-window-cell')).toContainText('58%')
+  await expect(row.locator('.quota-reset-cell')).not.toHaveText('-')
+  const usageCell = row.locator('.quota-usage-cell').nth(0)
+  const projectionCell = row.locator('.quota-usage-cell').nth(1)
+  await expect(usageCell).toContainText('3')
+  await expect(usageCell).toContainText('150')
+  await expect(usageCell).not.toContainText('需刷新')
+  await expect(projectionCell).toContainText('$1.0000')
+  await expect(projectionCell).not.toContainText('需刷新')
+})
+
+test('auth file editor and resource tag management synchronize regular tag memberships', async ({ page }) => {
+  await mockCore(page)
+  const sync = { last_success_at: null, last_error: '', updated_at: null }
+  const upstreamRef = { credential_id: 'legacy-a', fingerprint: 'fp-legacy', key: 'legacy-a' }
+  let resourceTags = [
+    { id: 12, name: 'Production', description: 'Production resources', created_at: '', updated_at: '', upstreams: [upstreamRef], auth_files: ['fixture.json'], system_key: '', is_system: false },
+    { id: 13, name: 'Staging', description: 'Staging resources', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: '', is_system: false },
+    { id: 0, name: '所有凭证', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: 'all_credentials', is_system: true },
+    { id: -1, name: '负 ID 内置标签', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: '', is_system: false },
+    { id: 21, name: 'System key 标签', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: 'future_system', is_system: false },
+    { id: 22, name: 'Future system 标签', description: '', created_at: '', updated_at: '', upstreams: [], auth_files: [], system_key: '', is_system: true },
+  ]
+  const accessResources = {
+    upstreams: [],
+    credentials: [{ name: 'fixture.json', key: 'fixture.json', provider: 'codex', email: 'fixture@example.invalid', label: 'Fixture' }],
+    core_error: '', sync,
+  }
+  const tagWrites: Array<{ id: number; payload: { upstreams: string[]; auth_files: string[] } }> = []
+  let authFileWrites = 0
+  await page.route('**/api/codex-keeper/auth-files/fixture.json', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { json: { type: 'codex', note: 'fixture note' } } })
+    }
+    authFileWrites += 1
+    return route.fulfill({ json: {} })
+  })
+  await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/access/resource-tags' && request.method() === 'GET') return route.fulfill({ json: { items: resourceTags, sync } })
+    if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
+    if (path === '/api/access/user-tags') return route.fulfill({ json: { items: [], sync } })
+    if (path.startsWith('/api/access/resource-tags/') && request.method() === 'PUT') {
+      const id = Number(path.split('/').at(-1))
+      const payload = request.postDataJSON() as { name: string; description: string; upstreams: string[]; auth_files: string[] }
+      tagWrites.push({ id, payload: { upstreams: payload.upstreams, auth_files: payload.auth_files } })
+      resourceTags = resourceTags.map((tag) => tag.id === id
+        ? { ...tag, ...payload, auth_files: [...payload.auth_files] }
+        : tag)
+      return route.fulfill({ json: { item: resourceTags.find((tag) => tag.id === id), sync } })
+    }
+    return route.fulfill({ json: {} })
+  })
+
+  await page.goto('/admin/credential-mgmt')
+  await openActions(page)
+  await page.getByRole('menuitem', { name: '认证文件管理', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '认证文件管理 - fixture.json', exact: true })
+  const picker = dialog.getByTestId('auth-file-resource-tags')
+  await expect(picker).toBeVisible()
+  for (const hidden of ['所有凭证', '负 ID 内置标签', 'System key 标签', 'Future system 标签']) {
+    await expect(picker).not.toContainText(hidden)
+  }
+  const production = picker.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox')
+  const staging = picker.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox')
+  await expect(production).toBeChecked()
+  await expect(staging).not.toBeChecked()
+  await production.click()
+  await staging.click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  await expect.poll(() => tagWrites.length).toBe(2)
+  expect(authFileWrites).toBe(0)
+  expect(tagWrites).toEqual([
+    { id: 12, payload: { upstreams: ['legacy-a'], auth_files: [] } },
+    { id: 13, payload: { upstreams: [], auth_files: ['fixture.json'] } },
+  ])
+  const row = page.locator('[data-slot="table-row"]').filter({ hasText: 'fixture.json' })
+  await expect(row).toContainText('Staging')
+  await expect(row).not.toContainText('Production')
+
+  await page.goto('/admin/tags')
+  await page.getByRole('tab', { name: '资源标签', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Staging', exact: true }).click()
+  const stagingDialog = page.getByRole('dialog')
+  const fixtureChoice = stagingDialog.locator('[data-access-panel="credentials"] label').first().getByRole('checkbox')
+  await expect(fixtureChoice).toBeChecked()
+  await fixtureChoice.click()
+  await stagingDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(stagingDialog).toBeHidden()
+  await expect.poll(() => tagWrites.length).toBe(3)
+
+  await page.goto('/admin/credential-mgmt')
+  await openActions(page)
+  await page.getByRole('menuitem', { name: '认证文件管理', exact: true }).click()
+  const reopened = page.getByRole('dialog', { name: '认证文件管理 - fixture.json', exact: true })
+    .getByTestId('auth-file-resource-tags')
+  await expect(reopened.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox')).not.toBeChecked()
+  await expect(reopened.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox')).not.toBeChecked()
+})
 
 test('header currency symbol matches adjacent icons and routine verification stages stay out of credentials', async ({ page }) => {
   await mockCore(page, undefined, [

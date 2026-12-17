@@ -106,7 +106,14 @@ import {
   type UpstreamUsageResponse,
   type UpstreamUsageRow,
 } from '@/features/upstreams/api/upstreamApi'
-import { listResourceTags } from '@/features/access/api/accessApi'
+import {
+  getAccessResources,
+  listResourceTags,
+  updateResourceTag,
+  type AccessResourceTag,
+  type AccessUpstreamOption,
+} from '@/features/access/api/accessApi'
+import { regularAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
@@ -146,6 +153,21 @@ interface APIKeyFormRow {
   proxyUrl: string
   weight: number | null
   raw?: UpstreamItem
+  resourceTagIds: number[]
+  tagMappingLocked: boolean
+  originalTagKey: string
+}
+
+interface UpstreamTagIdentity {
+  credentialId: string
+  fingerprint: string
+  key: string
+}
+
+type UpstreamTagChange = {
+  original: UpstreamTagIdentity | null
+  next: UpstreamTagIdentity | null
+  desiredTagIds: number[] | null
 }
 
 interface UpstreamForm {
@@ -172,6 +194,9 @@ interface UpstreamForm {
   cloakCacheUserId: boolean
   cloakSensitiveWords: string
   experimentalCCHSigning: boolean
+  resourceTagIds: number[]
+  tagMappingLocked: boolean
+  originalTagIdentity: UpstreamTagIdentity | null
 }
 
 type DrawerMode = 'detail' | 'edit' | 'create'
@@ -214,7 +239,11 @@ const sections = reactive<Record<UpstreamSection, UpstreamItem[]>>({
   'vertex-api-key': [],
   'openai-compatibility': [],
 })
+const resourceTags = ref<AccessResourceTag[]>([])
+const accessUpstreams = ref<AccessUpstreamOption[]>([])
+const tagMembershipsLoaded = ref(false)
 const tagNamesByCredential = ref<Record<string, string[]>>({})
+const editorOriginalTagIdentities = ref<Array<{ identity: UpstreamTagIdentity; locked: boolean }>>([])
 const form = reactive<UpstreamForm>(emptyForm())
 let usageSequence = 0
 
@@ -332,6 +361,9 @@ function emptyForm(): UpstreamForm {
     cloakCacheUserId: false,
     cloakSensitiveWords: '',
     experimentalCCHSigning: false,
+    resourceTagIds: [],
+    tagMappingLocked: false,
+    originalTagIdentity: null,
   }
 }
 
@@ -494,7 +526,7 @@ function openCreateTypeDialog() {
 function createUpstreamOfType(section: UpstreamSection) {
   createTypeOpen.value = false
   activeSection.value = section
-  openEditor()
+  void openEditor()
 }
 
 async function loadUpstreams(showSuccess = false) {
@@ -527,33 +559,225 @@ async function reloadAfterMutation() {
   if (!loadError.value) await loadUsage()
 }
 
-async function loadTagMemberships() {
-  try {
-    const response = await listResourceTags()
-    const next: Record<string, string[]> = {}
-    for (const tag of Array.isArray(response.items) ? response.items : []) {
-      for (const upstream of tag.upstreams ?? []) {
-        const credentialID = upstream.credential_id || upstream.key
-        if (!credentialID) continue
-        next[credentialID] = [...(next[credentialID] ?? []), tag.name]
-      }
-    }
-    tagNamesByCredential.value = next
-  } catch {
-    tagNamesByCredential.value = {}
+function regularResourceTags(items: AccessResourceTag[]): AccessResourceTag[] {
+  return regularAccessTags(items).filter((tag) => tag.id > 0)
+}
+
+function normalizedStringList(values: string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const value of values) {
+    const trimmed = value.trim()
+    const key = trimmed.toLowerCase()
+    if (!trimmed || seen.has(key)) continue
+    seen.add(key)
+    result.push(trimmed)
+  }
+  return result.sort((left, right) => left.toLowerCase().localeCompare(right.toLowerCase()) || left.localeCompare(right))
+}
+
+function normalizedLowercaseList(values: string[]): string[] {
+  return normalizedStringList(values).map((value) => value.toLowerCase())
+}
+
+function sameStringSet(left: string[], right: string[]): boolean {
+  const normalizedLeft = normalizedLowercaseList(left)
+  const normalizedRight = normalizedLowercaseList(right)
+  return normalizedLeft.length === normalizedRight.length && normalizedLeft.every((value, index) => value === normalizedRight[index])
+}
+
+function uniqueTagIDs(ids: number[]): number[] {
+  return [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))].sort((left, right) => left - right)
+}
+
+function toggleUpstreamTagID(target: number[], tagID: number, checked: boolean | 'indeterminate') {
+  if (checked === true) {
+    if (!target.includes(tagID)) target.push(tagID)
+  } else {
+    const index = target.indexOf(tagID)
+    if (index >= 0) target.splice(index, 1)
   }
 }
 
-function upstreamTagNames(section: UpstreamSection, item: UpstreamItem): string[] {
-  if (section === 'openai-compatibility') {
-    const names = new Set<string>()
-    for (const entry of readObjectArray(item, 'api-key-entries')) {
-      const credentialID = readString(entry, 'credential-id').toLowerCase()
-      for (const name of tagNamesByCredential.value[credentialID] ?? []) names.add(name)
-    }
-    return [...names]
+function upstreamV8Reference(item: UpstreamItem): { group: number; key: number } | null {
+  const metadata = readObject(item._cpa_v8)
+  if (!metadata) return null
+  const group = readNumber(metadata, 'group')
+  const key = readNumber(metadata, 'key')
+  if (group === null || key === null || !Number.isSafeInteger(group) || !Number.isSafeInteger(key) || group < 0) return null
+  return { group, key }
+}
+
+function accessUpstreamKeyForDisplay(
+  section: UpstreamSection,
+  groupIndex: number | null,
+  keyIndex: number | null,
+  credentialID: string,
+): string {
+  if (groupIndex !== null && keyIndex !== null) {
+    const exact = accessUpstreams.value.find((item) => (
+      item.section === section && item.group_index === groupIndex && item.key_index === keyIndex
+    ))
+    if (exact?.key) return exact.key.trim().toLowerCase()
   }
-  return tagNamesByCredential.value[readString(item, 'credential-id').toLowerCase()] ?? []
+  const normalizedCredentialID = credentialID.trim().toLowerCase()
+  if (normalizedCredentialID) {
+    const matches = accessUpstreams.value.filter((item) => (
+      item.section === section && item.credential_id.trim().toLowerCase() === normalizedCredentialID
+    ))
+    if (matches.length === 1 && matches[0]?.key) return matches[0].key.trim().toLowerCase()
+  }
+  return normalizedCredentialID
+}
+
+async function loadTagMemberships(): Promise<boolean> {
+  const [tagResult, resourceResult] = await Promise.allSettled([listResourceTags(), getAccessResources()])
+  if (tagResult.status !== 'fulfilled') {
+    resourceTags.value = []
+    accessUpstreams.value = []
+    tagNamesByCredential.value = {}
+    tagMembershipsLoaded.value = false
+    return false
+  }
+  const items = Array.isArray(tagResult.value.items) ? tagResult.value.items : []
+  resourceTags.value = regularResourceTags(items)
+  accessUpstreams.value = resourceResult.status === 'fulfilled' && Array.isArray(resourceResult.value.upstreams)
+    ? resourceResult.value.upstreams
+    : []
+  const next: Record<string, string[]> = {}
+  for (const tag of resourceTags.value) {
+    for (const upstream of tag.upstreams ?? []) {
+      for (const candidate of [upstream.credential_id, upstream.key]) {
+        const key = candidate.trim().toLowerCase()
+        if (!key) continue
+        const names = next[key] ?? []
+        if (!names.includes(tag.name)) names.push(tag.name)
+        next[key] = names
+      }
+    }
+  }
+  tagNamesByCredential.value = next
+  tagMembershipsLoaded.value = true
+  return true
+}
+
+function upstreamTagNames(section: UpstreamSection, item: UpstreamItem): string[] {
+  const metadata = upstreamV8Reference(item)
+  const entries = section === 'openai-compatibility' ? readObjectArray(item, 'api-key-entries') : [item]
+  const names = new Set<string>()
+  entries.forEach((entry, index) => {
+    const credentialID = readString(entry, 'credential-id')
+    const key = accessUpstreamKeyForDisplay(
+      section,
+      metadata?.group ?? null,
+      section === 'openai-compatibility' ? index : (metadata?.key ?? null),
+      credentialID,
+    )
+    if (!key) return
+    for (const name of tagNamesByCredential.value[key] ?? []) names.add(name)
+  })
+  return [...names]
+}
+
+async function upstreamFingerprint(section: UpstreamSection, baseURL: string, apiKey: string): Promise<string> {
+  const normalizedKey = apiKey.trim()
+  if (!normalizedKey) return ''
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) return ''
+  try {
+    const bytes = new TextEncoder().encode(`${section}\0${baseURL.trim()}\0${normalizedKey}`)
+    const digest = await subtle.digest('SHA-256', bytes)
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return ''
+  }
+}
+
+async function upstreamTagIdentity(
+  section: UpstreamSection,
+  baseURL: string,
+  apiKey: string,
+  credentialID: string,
+): Promise<UpstreamTagIdentity | null> {
+  const normalizedCredentialID = credentialID.trim().toLowerCase()
+  const fingerprint = await upstreamFingerprint(section, baseURL, apiKey)
+  if (!normalizedCredentialID && !fingerprint) return null
+  return {
+    credentialId: normalizedCredentialID,
+    fingerprint,
+    key: normalizedCredentialID || `fp:${fingerprint}`,
+  }
+}
+
+function upstreamRefMatchesIdentity(
+  ref: AccessResourceTag['upstreams'][number],
+  identity: UpstreamTagIdentity,
+): boolean {
+  if (identity.credentialId) {
+    return ref.credential_id.trim().toLowerCase() === identity.credentialId ||
+      ref.key.trim().toLowerCase() === identity.key
+  }
+  if (!identity.fingerprint) return false
+  return ref.fingerprint.trim().toLowerCase() === identity.fingerprint ||
+    ref.key.trim().toLowerCase() === identity.key
+}
+
+function tagContainsUpstreamIdentity(tag: AccessResourceTag, identity: UpstreamTagIdentity): boolean {
+  return tag.upstreams.some((ref) => upstreamRefMatchesIdentity(ref, identity))
+}
+
+function resourceTagIDsForIdentity(identity: UpstreamTagIdentity): number[] {
+  return resourceTags.value
+    .filter((tag) => tagContainsUpstreamIdentity(tag, identity))
+    .map((tag) => tag.id)
+    .sort((left, right) => left - right)
+}
+
+function buildUpstreamTagUpdates(changes: UpstreamTagChange[]): Array<{ tag: AccessResourceTag; upstreams: string[] }> {
+  const updates: Array<{ tag: AccessResourceTag; upstreams: string[] }> = []
+  for (const tag of resourceTags.value) {
+    const currentKeys = normalizedLowercaseList(tag.upstreams.map((ref) => ref.key))
+    const removedKeys = new Set<string>()
+    for (const change of changes) {
+      if (!change.original || change.desiredTagIds === null) continue
+      for (const ref of tag.upstreams) {
+        if (upstreamRefMatchesIdentity(ref, change.original) && ref.key.trim()) {
+          removedKeys.add(ref.key.trim().toLowerCase())
+        }
+      }
+    }
+    const nextKeys = currentKeys.filter((key) => !removedKeys.has(key))
+    for (const change of changes) {
+      if (!change.next || change.desiredTagIds === null || !change.desiredTagIds.includes(tag.id)) continue
+      nextKeys.push(change.next.key.trim().toLowerCase())
+    }
+    const normalizedNext = normalizedLowercaseList(nextKeys)
+    if (!sameStringSet(currentKeys, normalizedNext)) {
+      updates.push({ tag, upstreams: normalizedNext })
+    }
+  }
+  return updates.sort((left, right) => left.tag.id - right.tag.id || left.tag.name.localeCompare(right.tag.name))
+}
+
+async function persistUpstreamResourceTags(updates: Array<{ tag: AccessResourceTag; upstreams: string[] }>) {
+  const failures: Array<{ tag: AccessResourceTag; error: unknown }> = []
+  const syncErrors: Array<{ tag: AccessResourceTag; message: string }> = []
+  for (const update of updates) {
+    try {
+      const response = await updateResourceTag(update.tag.id, {
+        name: update.tag.name,
+        description: update.tag.description,
+        upstreams: normalizedLowercaseList(update.upstreams),
+        auth_files: normalizedStringList(update.tag.auth_files),
+      })
+      if (response.sync.last_error) {
+        syncErrors.push({ tag: update.tag, message: response.sync.last_error })
+      }
+    } catch (error) {
+      failures.push({ tag: update.tag, error })
+    }
+  }
+  return { failures, syncErrors }
 }
 
 function formFromItem(item: UpstreamItem): UpstreamForm {
@@ -587,12 +811,18 @@ function formFromItem(item: UpstreamItem): UpstreamForm {
       proxyUrl: readString(entry, 'proxy-url'),
       weight: readNumber(entry, 'weight'),
       raw: entry,
+      resourceTagIds: [],
+      tagMappingLocked: false,
+      originalTagKey: '',
     })),
     cloakMode: readString(cloak, 'mode') || null,
     cloakStrict: cloak['strict-mode'] === true,
     cloakCacheUserId: cloak['cache-user-id'] === true,
     cloakSensitiveWords: stringArray(cloak, 'sensitive-words').join('\n'),
     experimentalCCHSigning: item['experimental-cch-signing'] === true,
+    resourceTagIds: [],
+    tagMappingLocked: false,
+    originalTagIdentity: null,
   }
 }
 
@@ -604,12 +834,54 @@ function openDetail(row: UpstreamTableRow) {
   drawerOpen.value = true
 }
 
-function openEditor(row?: UpstreamTableRow) {
+async function openEditor(row?: UpstreamTableRow) {
   if (row) activeSection.value = row.section
   editingIndex.value = row?.index ?? -1
   selectedItem.value = row?.item ?? null
   replaceForm(row ? formFromItem(row.item) : emptyForm())
   if (isOpenAISection.value && form.apiKeyEntries.length === 0) addAPIKeyEntry()
+  editorOriginalTagIdentities.value = []
+  const tagsLoaded = await loadTagMemberships()
+  if (row && activeSection.value === 'openai-compatibility') {
+    const groupBaseURL = readString(row.item, 'base-url')
+    const originalEntries = readObjectArray(row.item, 'api-key-entries')
+    const identities = await Promise.all(originalEntries.map((entry) => upstreamTagIdentity(
+      'openai-compatibility',
+      readString(entry, 'base-url') || groupBaseURL,
+      readString(entry, 'api-key'),
+      readString(entry, 'credential-id'),
+    )))
+    const counts = new Map<string, number>()
+    for (const identity of identities) {
+      if (!identity) continue
+      counts.set(identity.key, (counts.get(identity.key) ?? 0) + 1)
+    }
+    editorOriginalTagIdentities.value = identities.flatMap((identity) => (
+      identity ? [{ identity, locked: !tagsLoaded || (counts.get(identity.key) ?? 0) > 1 }] : []
+    ))
+    form.apiKeyEntries.forEach((entry, index) => {
+      const identity = identities[index] ?? null
+      const duplicate = identity ? (counts.get(identity.key) ?? 0) > 1 : false
+      entry.originalTagKey = identity?.key ?? ''
+      entry.tagMappingLocked = entry.raw !== undefined && (!tagsLoaded || !identity || duplicate)
+      entry.resourceTagIds = identity ? resourceTagIDsForIdentity(identity) : []
+    })
+  } else if (row) {
+    const identity = await upstreamTagIdentity(
+      activeSection.value,
+      readString(row.item, 'base-url'),
+      readString(row.item, 'api-key'),
+      readString(row.item, 'credential-id'),
+    )
+    form.originalTagIdentity = identity
+    form.tagMappingLocked = !tagsLoaded || !identity
+    form.resourceTagIds = identity ? resourceTagIDsForIdentity(identity) : []
+    editorOriginalTagIdentities.value = identity ? [{ identity, locked: form.tagMappingLocked }] : []
+  } else {
+    form.originalTagIdentity = null
+    form.tagMappingLocked = false
+    form.resourceTagIds = []
+  }
   resetModelDiscovery()
   drawerMode.value = row ? 'edit' : 'create'
   drawerOpen.value = true
@@ -624,7 +896,15 @@ function addModel() {
 }
 
 function addAPIKeyEntry() {
-  form.apiKeyEntries.push({ apiKey: '', proxyUrl: '', credentialId: '', weight: null })
+  form.apiKeyEntries.push({
+    apiKey: '',
+    proxyUrl: '',
+    credentialId: '',
+    weight: null,
+    resourceTagIds: [],
+    tagMappingLocked: false,
+    originalTagKey: '',
+  })
 }
 
 function resetModelDiscovery() {
@@ -921,23 +1201,141 @@ function buildPayload(): UpstreamItem | null {
   return retainUneditedV8Fields(existing)
 }
 
+async function planUpstreamTagChanges(
+  section: UpstreamSection,
+  payload: UpstreamItem,
+): Promise<{ changes: UpstreamTagChange[]; skipped: number }> {
+  if (section !== 'openai-compatibility') {
+    if (form.tagMappingLocked) return { changes: [], skipped: 1 }
+    const next = await upstreamTagIdentity(
+      section,
+      readString(payload, 'base-url') || form.baseUrl,
+      readString(payload, 'api-key'),
+      readString(payload, 'credential-id'),
+    )
+    if (!next) return { changes: [], skipped: 1 }
+    return {
+      changes: [{
+        original: form.originalTagIdentity,
+        next,
+        desiredTagIds: uniqueTagIDs(form.resourceTagIds),
+      }],
+      skipped: 0,
+    }
+  }
+
+  const changes: UpstreamTagChange[] = []
+  const matchedOriginalKeys = new Set<string>()
+  let skipped = 0
+  const baseURL = readString(payload, 'base-url') || form.baseUrl
+  for (const row of form.apiKeyEntries) {
+    if (!row.apiKey.trim()) continue
+    if (row.raw !== undefined && row.tagMappingLocked) {
+      if (row.originalTagKey) matchedOriginalKeys.add(row.originalTagKey)
+      skipped += 1
+      continue
+    }
+    if (row.originalTagKey) matchedOriginalKeys.add(row.originalTagKey)
+    const originalEntry = row.originalTagKey
+      ? editorOriginalTagIdentities.value.find((item) => item.identity.key === row.originalTagKey)
+      : undefined
+    const next = await upstreamTagIdentity(
+      section,
+      readString(row.raw ?? {}, 'base-url') || baseURL,
+      row.apiKey,
+      row.credentialId,
+    )
+    if (!next) {
+      if (originalEntry) {
+        changes.push({ original: originalEntry.identity, next: null, desiredTagIds: [] })
+      }
+      skipped += 1
+      continue
+    }
+    changes.push({
+      original: originalEntry?.identity ?? null,
+      next,
+      desiredTagIds: uniqueTagIDs(row.resourceTagIds),
+    })
+  }
+  for (const original of editorOriginalTagIdentities.value) {
+    if (matchedOriginalKeys.has(original.identity.key)) continue
+    if (original.locked) {
+      skipped += 1
+      continue
+    }
+    changes.push({ original: original.identity, next: null, desiredTagIds: [] })
+  }
+
+  const nextKeyCounts = new Map<string, number>()
+  for (const change of changes) {
+    if (!change.next) continue
+    nextKeyCounts.set(change.next.key, (nextKeyCounts.get(change.next.key) ?? 0) + 1)
+  }
+  for (const change of changes) {
+    if (change.next && (nextKeyCounts.get(change.next.key) ?? 0) > 1) {
+      change.desiredTagIds = null
+      skipped += 1
+    }
+  }
+  return { changes, skipped }
+}
+
 async function saveUpstream() {
   const payload = buildPayload()
   if (!payload) return
+  const section = activeSection.value
+  const tagPlan = await planUpstreamTagChanges(section, payload)
   isSaving.value = true
+  let configSaved = false
   try {
-    const section = activeSection.value
     const current = [...sections[section]]
     if (editingIndex.value >= 0) current.splice(editingIndex.value, 1, payload)
     else current.push(payload)
     await replaceUpstreamSection(section, current, apiVersion.value, configRevision.value)
+    configSaved = true
     invalidateUsage()
     sections[section] = current
     await reloadAfterMutation()
+    if (!await loadTagMemberships()) {
+      drawerOpen.value = false
+      message.error(t('上游配置已保存，但无法加载资源标签，未修改标签关联', 'Upstream saved, but resource tags could not be loaded; tag associations were not changed'))
+      return
+    }
+    const updates = buildUpstreamTagUpdates(tagPlan.changes)
+    let failures: Array<{ tag: AccessResourceTag; error: unknown }> = []
+    let syncErrors: Array<{ tag: AccessResourceTag; message: string }> = []
+    if (updates.length > 0) {
+      const result = await persistUpstreamResourceTags(updates)
+      failures = result.failures
+      syncErrors = result.syncErrors
+      await loadTagMemberships()
+    }
     drawerOpen.value = false
-    message.success(editingIndex.value >= 0 ? t('上游配置已更新', 'Upstream updated') : t('上游配置已创建', 'Upstream created'))
+    if (failures.length > 0) {
+      const detail = failures
+        .map((failure) => `${failure.tag.name}: ${errorText(failure.error, '更新资源标签失败', 'Failed to update resource tag')}`)
+        .join('; ')
+      message.error(t(`上游配置已保存，但资源标签更新失败：${detail}`, `Upstream saved, but resource tag updates failed: ${detail}`))
+    } else if (syncErrors.length > 0) {
+      const detail = syncErrors.map((failure) => `${failure.tag.name}: ${failure.message}`).join('; ')
+      message.error(t(`上游配置与资源标签已保存，但授权同步失败：${detail}`, `Upstream and resource tags saved, but authorization sync failed: ${detail}`))
+    } else {
+      message.success(editingIndex.value >= 0 ? t('上游配置已更新', 'Upstream updated') : t('上游配置已创建', 'Upstream created'))
+      if (tagPlan.skipped > 0) {
+        message.warning(t(
+          `${tagPlan.skipped} 个密钥的历史标签无法唯一匹配，已跳过其标签修改`,
+          `Skipped tag updates for ${tagPlan.skipped} key(s) whose existing tag mapping could not be matched uniquely`,
+        ))
+      }
+    }
   } catch (error) {
-    message.error(errorText(error, '保存上游配置失败', 'Failed to save upstream'))
+    if (configSaved) {
+      drawerOpen.value = false
+      message.error(errorText(error, '上游已保存，但更新资源标签失败', 'Upstream saved, but failed to update resource tags'))
+    } else {
+      message.error(errorText(error, '保存上游配置失败', 'Failed to save upstream'))
+    }
   } finally {
     isSaving.value = false
   }
@@ -1411,6 +1809,33 @@ void loadTagMemberships()
                 <UpstreamWeightField v-if="!isOpenAISection" id="upstream-weight" v-model="form.weight" />
               </FieldGroup>
 
+              <Field v-if="!isOpenAISection">
+                <FieldLabel>{{ t('关联资源标签', 'Associated resource tags') }}</FieldLabel>
+                <div
+                  v-if="resourceTags.length"
+                  class="resource-tag-picker"
+                  data-testid="upstream-resource-tags"
+                >
+                  <label v-for="tag in resourceTags" :key="tag.id" class="resource-tag-option">
+                    <Checkbox
+                      :model-value="form.resourceTagIds.includes(tag.id)"
+                      :disabled="isSaving || form.tagMappingLocked"
+                      @update:model-value="toggleUpstreamTagID(form.resourceTagIds, tag.id, $event)"
+                    />
+                    <span>{{ tag.name }}</span>
+                  </label>
+                </div>
+                <FieldDescription v-if="form.tagMappingLocked">
+                  {{ t('无法安全匹配此上游的现有标签，保存时不会修改其标签关联。', 'Existing tags for this upstream could not be matched safely, so saving will not change its tag associations.') }}
+                </FieldDescription>
+                <FieldDescription v-else-if="resourceTags.length">
+                  {{ t('保存时同步更新普通资源标签成员关系。', 'Regular resource tag memberships are updated when you save.') }}
+                </FieldDescription>
+                <FieldDescription v-else>
+                  {{ t('暂无普通资源标签，可在「标签管理」中创建。', 'No regular resource tags yet. Create one in Tag Management.') }}
+                </FieldDescription>
+              </Field>
+
               <FieldGroup class="switch-grid">
                 <Field orientation="horizontal" class="switch-option">
                   <FieldContent>
@@ -1511,6 +1936,32 @@ void loadTagMemberships()
                     <ProxyInput :id="`upstream-proxy-${index}`" v-model="entry.proxyUrl" :placeholder="t('代理 URL（可选）', 'Proxy URL (optional)')" />
                   </Field>
                   <UpstreamWeightField :id="`upstream-weight-${index}`" v-model="entry.weight" :key-number="index + 1" />
+                  <Field class="col-span-full">
+                    <FieldLabel>{{ t(`关联资源标签 #${index + 1}`, `Associated resource tags #${index + 1}`) }}</FieldLabel>
+                    <div
+                      v-if="resourceTags.length"
+                      class="resource-tag-picker"
+                      :data-testid="`upstream-entry-resource-tags-${index}`"
+                    >
+                      <label v-for="tag in resourceTags" :key="tag.id" class="resource-tag-option">
+                        <Checkbox
+                          :model-value="entry.resourceTagIds.includes(tag.id)"
+                          :disabled="isSaving || entry.tagMappingLocked"
+                          @update:model-value="toggleUpstreamTagID(entry.resourceTagIds, tag.id, $event)"
+                        />
+                        <span>{{ tag.name }}</span>
+                      </label>
+                    </div>
+                    <FieldDescription v-if="entry.tagMappingLocked">
+                      {{ t('无法安全匹配此密钥的现有标签，保存时不会修改其标签关联。', 'Existing tags for this key could not be matched safely, so saving will not change its tag associations.') }}
+                    </FieldDescription>
+                    <FieldDescription v-else-if="resourceTags.length">
+                      {{ t('此密钥保存时同步更新普通资源标签成员关系。', 'This key updates its regular resource tag memberships when saved.') }}
+                    </FieldDescription>
+                    <FieldDescription v-else>
+                      {{ t('暂无普通资源标签，可在「标签管理」中创建。', 'No regular resource tags yet. Create one in Tag Management.') }}
+                    </FieldDescription>
+                  </Field>
                 </FieldGroup>
               </section>
 
@@ -2089,6 +2540,29 @@ void loadTagMemberships()
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
+}
+
+.resource-tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.resource-tag-option {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  min-height: 2rem;
+  padding: .3125rem .625rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background);
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.resource-tag-option:hover {
+  background: var(--muted);
 }
 
 .switch-grid {

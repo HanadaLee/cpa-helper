@@ -33,6 +33,7 @@ import {
   type AccessSyncMeta,
   type AccessUpstreamOption,
 } from '@/features/access/api/accessApi'
+import { regularAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatDateTime } from '@/shared/utils/format'
@@ -163,7 +164,7 @@ async function load() {
   loading.value = true
   try {
     const [tagResponse, resourceResponse] = await Promise.all([listResourceTags(), getAccessResources()])
-    tags.value = Array.isArray(tagResponse.items) ? tagResponse.items : []
+    tags.value = Array.isArray(tagResponse.items) ? regularAccessTags(tagResponse.items) : []
     sync.value = tagResponse.sync
     resources.value = {
       upstreams: Array.isArray(resourceResponse.upstreams) ? resourceResponse.upstreams : [],
@@ -248,7 +249,7 @@ async function save() {
 function remove(tag: AccessResourceTag) {
   confirm.warning({
     title: t(`删除标签「${tag.name}」`, `Delete tag ${tag.name}`),
-    content: t('系统会自动解除关联，并删除不再包含资源标签的策略。仅由此标签限定访问的资源可能恢复为共享。', 'The tag will be unlinked automatically. Policies left without resource tags will be deleted. Resources restricted only by this tag may become shared.'),
+    content: t('系统会自动解除关联，并删除不再包含资源标签的策略。不再匹配允许策略的资源会继续保持无访问权限。', 'The tag will be unlinked automatically. Policies left without resource tags will be deleted. Resources that no longer match an allow policy remain denied.'),
     positiveText: t('删除', 'Delete'),
     onPositiveClick: async () => {
       try {

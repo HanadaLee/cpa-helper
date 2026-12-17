@@ -4305,8 +4305,6 @@ onBeforeUnmount(() => {
 .account-table-shell {
   min-width: 0;
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .account-table-shell table {

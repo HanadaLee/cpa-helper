@@ -878,11 +878,8 @@ onMounted(loadConfig)
 }
 
 .cpa-config-switch {
-  min-height: 4.75rem;
-  padding: .875rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--cpa-surface-muted);
+  min-height: 0;
+  padding: .25rem 0;
 }
 
 .cpa-config-search-empty {

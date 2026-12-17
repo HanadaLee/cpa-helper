@@ -30,6 +30,7 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarRail,
+  SidebarSeparator,
   SidebarTrigger,
 } from '@/components/ui/sidebar'
 import {
@@ -202,11 +203,11 @@ const avatarInitials = computed(() => {
   return characters.slice(0, 2).join('').toUpperCase() || 'U'
 })
 
-const leafMenuOptions = computed(() =>
-  isAdmin.value
-    ? [...adminNavigationSections.value.flatMap(section => section.items), ...accountMenuItems.value]
-    : accountMenuItems.value,
-)
+const navigationSections = computed<NavigationSection[]>(() => [
+  ...(isAdmin.value ? adminNavigationSections.value : []),
+  { label: t('我的网关', 'My Gateway'), items: accountMenuItems.value },
+])
+const leafMenuOptions = computed(() => navigationSections.value.flatMap(section => section.items))
 
 const selectedKey = computed(() => {
   const matched = leafMenuOptions.value.find((item) => route.path.startsWith(String(item.key)))
@@ -316,7 +317,7 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
 
 <template>
   <SidebarProvider class="app-shell" :default-open="true">
-    <Sidebar class="app-sidebar" collapsible="icon" variant="inset">
+    <Sidebar class="app-sidebar border-r border-sidebar-border" collapsible="icon" variant="inset">
       <SidebarHeader class="sidebar-brand-header">
         <div class="sidebar-brand-button">
           <span class="brand-mark">
@@ -329,10 +330,11 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
         </div>
       </SidebarHeader>
 
-      <SidebarContent class="sider-menu">
-        <template v-if="isAdmin">
-          <SidebarGroup v-for="section in adminNavigationSections" :key="section.label">
-            <SidebarGroupLabel>{{ section.label }}</SidebarGroupLabel>
+      <SidebarContent class="sider-menu overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto">
+        <template v-for="(section, index) in navigationSections" :key="section.label">
+          <SidebarSeparator v-if="index" />
+          <SidebarGroup class="py-1">
+            <SidebarGroupLabel class="h-7 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-7">{{ section.label }}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem v-for="item in section.items" :key="item.key">
@@ -350,27 +352,9 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
             </SidebarGroupContent>
           </SidebarGroup>
         </template>
-
-        <SidebarGroup>
-          <SidebarGroupLabel>{{ t('我的网关', 'My Gateway') }}</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem v-for="item in accountMenuItems" :key="item.key">
-                <SidebarMenuButton
-                  data-navigation="true"
-                  :is-active="selectedKey === item.key"
-                  :tooltip="item.label"
-                  @click="handleMenuUpdate(item.key)"
-                >
-                  <component :is="item.icon" />
-                  <span>{{ item.label }}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
       </SidebarContent>
 
+      <SidebarSeparator />
       <SidebarFooter class="sidebar-user-footer">
         <SidebarMenu>
           <SidebarMenuItem>

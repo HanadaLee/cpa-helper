@@ -204,8 +204,6 @@ const empty = computed(() => !props.distribution || props.distribution.sample_co
 
 .table-wrapper {
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
 }
 
 .size-table {

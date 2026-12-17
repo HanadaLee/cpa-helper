@@ -865,10 +865,17 @@ onMounted(() => refresh(false))
 }
 
 .settings-section {
-  padding: 16px;
-  border: 1px solid var(--cpa-border);
-  border-radius: var(--cpa-radius);
-  background: var(--cpa-surface-raised);
+  min-width: 0;
+  padding: 20px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.settings-section:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .extra-endpoints-field {
@@ -908,10 +915,16 @@ onMounted(() => refresh(false))
 
 .settings-switch {
   gap: 18px;
-  padding: 14px;
-  border: 1px solid var(--cpa-border);
-  border-radius: var(--cpa-radius);
-  background: var(--cpa-surface-muted);
+  padding: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.settings-switch:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .status-content {
@@ -921,9 +934,7 @@ onMounted(() => refresh(false))
 }
 
 .status-list {
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-top: 1px solid var(--border);
 }
 
 .status-row {
@@ -932,7 +943,7 @@ onMounted(() => refresh(false))
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 12px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
 

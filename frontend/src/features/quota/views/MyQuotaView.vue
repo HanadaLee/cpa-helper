@@ -130,7 +130,7 @@ onMounted(load)
         <template v-else><Skeleton v-for="i in 2" :key="i" class="h-20 w-full" /></template>
         <div class="flex min-w-0 flex-col gap-3 md:col-span-2">
           <h3 class="text-sm font-medium">{{ t('重置记录', 'Reset history') }}</h3>
-          <div class="overflow-hidden rounded-lg border border-border">
+          <div class="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>

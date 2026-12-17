@@ -289,13 +289,13 @@ onMounted(load)
         </Button>
         <Button @click="openCreate"><Plus data-icon="inline-start" />{{ t('新增资源标签', 'New resource tag') }}</Button>
       </div>
-      <Table class="min-w-[820px]">
+      <Table class="tag-table table-fixed">
         <TableHeader>
           <TableRow>
             <TableHead class="w-[24%]">{{ t('标签', 'Tag') }}</TableHead>
-            <TableHead class="w-[29%]">{{ t('描述', 'Description') }}</TableHead>
-            <TableHead class="w-[29%]">{{ t('关联资源', 'Resources') }}</TableHead>
-            <TableHead class="w-[12%]">{{ t('更新时间', 'Updated') }}</TableHead>
+            <TableHead>{{ t('描述', 'Description') }}</TableHead>
+            <TableHead>{{ t('关联资源', 'Resources') }}</TableHead>
+            <TableHead class="w-40">{{ t('更新时间', 'Updated') }}</TableHead>
             <TableHead class="w-20"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
           </TableRow>
         </TableHeader>
@@ -308,12 +308,16 @@ onMounted(load)
           <TableEmpty v-else-if="!filteredTags.length" :colspan="5">
             {{ search.trim() ? t('没有匹配的资源标签', 'No matching resource tags') : t('暂无资源标签', 'No resource tags yet') }}
           </TableEmpty>
-          <TableRow v-for="tag in filteredTags" v-else :key="tag.id">
-            <TableCell><span class="font-medium">{{ tag.name }}</span></TableCell>
+          <TableRow v-for="tag in filteredTags" v-else :key="tag.id" class="tag-row">
+            <TableCell>
+              <Badge variant="secondary" class="max-w-full min-w-0" :title="tag.name">
+                <span class="min-w-0 truncate">{{ tag.name }}</span>
+              </Badge>
+            </TableCell>
             <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="tag.description">{{ tag.description || '—' }}</span></TableCell>
             <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="resourceSummary(tag)">{{ resourceSummary(tag) }}</span></TableCell>
             <TableCell><span class="text-xs text-muted-foreground">{{ formatDateTime(tag.updated_at) }}</span></TableCell>
-            <TableCell class="text-right">
+            <TableCell class="tag-actions text-right">
               <Button variant="ghost" size="icon-sm" :aria-label="t(`编辑 ${tag.name}`, `Edit ${tag.name}`)" @click="openEdit(tag)"><Pencil /></Button>
               <Button variant="ghost" size="icon-sm" :aria-label="t(`删除 ${tag.name}`, `Delete ${tag.name}`)" @click="remove(tag)"><Trash2 /></Button>
             </TableCell>

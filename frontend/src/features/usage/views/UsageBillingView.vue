@@ -271,7 +271,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
         <span v-if="response" class="text-sm text-muted-foreground">{{ t(`有用量用户 ${response.active_users} 位`, `${response.active_users} users with usage`) }}</span>
       </CardHeader>
       <CardContent class="min-w-0">
-        <div class="billing-table overflow-hidden rounded-lg border border-border">
+        <div class="billing-table overflow-hidden">
           <Table>
             <TableHeader>
               <TableRow>
@@ -319,7 +319,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
 .billing-filter-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .billing-time-row > *, .billing-filter-row > * { min-width: 0; }
 .billing-table :deep([data-slot="table-container"]) { max-height: 52vh; overflow: auto; }
-.billing-table :deep([data-slot="table-header"]) { position: sticky; top: 0; z-index: 1; background: var(--background); }
+.billing-table :deep([data-slot="table-header"]) { position: sticky; top: 0; z-index: 1; background: var(--card); }
 @media (max-width: 1200px) { .billing-time-row { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) { .billing-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

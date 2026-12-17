@@ -1447,8 +1447,6 @@ onMounted(refresh)
 .api-key-table-shell {
   min-width: 0;
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
 }
 
 .api-key-table {
@@ -1521,9 +1519,6 @@ onMounted(refresh)
 .request-guide-list {
   display: grid;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
 }
 
 .request-guide-row {
@@ -1532,8 +1527,12 @@ onMounted(refresh)
   align-items: center;
   gap: .75rem;
   min-width: 0;
-  padding: .75rem .875rem;
+  padding: .75rem 0;
   border-bottom: 1px solid var(--border);
+}
+
+.request-guide-row:first-child {
+  border-top: 1px solid var(--border);
 }
 
 .request-guide-row:last-child {

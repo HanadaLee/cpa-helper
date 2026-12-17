@@ -514,7 +514,6 @@ onMounted(refresh)
       </Table>
 
       <TablePaginationFooter
-        embedded
         :page="page"
         :page-size="pageSize"
         :page-size-options="pageSizeOptions"

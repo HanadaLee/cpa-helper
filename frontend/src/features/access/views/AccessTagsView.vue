@@ -46,10 +46,10 @@ async function syncAccess() {
       </div>
     </div>
 
-    <Tabs v-model="activeTab" class="gap-4">
-      <TabsList>
-        <TabsTrigger value="users"><UserRound data-icon="inline-start" />{{ t('用户标签', 'User Tags') }}</TabsTrigger>
-        <TabsTrigger value="resources"><Network data-icon="inline-start" />{{ t('资源标签', 'Resource Tags') }}</TabsTrigger>
+    <Tabs v-model="activeTab" class="@container/tags gap-4">
+      <TabsList class="grid max-w-full grid-cols-2" :aria-label="t('标签类型', 'Tag type')">
+        <TabsTrigger value="users" class="px-3"><UserRound data-icon="inline-start" />{{ t('用户标签', 'User Tags') }}</TabsTrigger>
+        <TabsTrigger value="resources" class="px-3"><Network data-icon="inline-start" />{{ t('资源标签', 'Resource Tags') }}</TabsTrigger>
       </TabsList>
       <TabsContent value="users">
         <UserTagsPanel :key="`users-${reloadKey}`" />
@@ -60,3 +60,39 @@ async function syncAccess() {
     </Tabs>
   </section>
 </template>
+
+<style scoped>
+@container tags (width < 44rem) {
+  :deep(.tag-table thead) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  :deep(.tag-table:has(.tag-row)),
+  :deep(.tag-table tbody:has(.tag-row)) {
+    display: block;
+  }
+
+  :deep(.tag-row) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 8px;
+    padding: 10px 12px;
+  }
+
+  :deep(.tag-row td) {
+    grid-column: 1;
+    min-width: 0;
+    padding: 0;
+  }
+
+  :deep(.tag-row .tag-actions) {
+    grid-column: 2;
+    grid-row: 1 / 5;
+  }
+}
+</style>

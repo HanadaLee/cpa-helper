@@ -13,9 +13,13 @@ const users = [
   { id: 2, username: 'alice', nickname: 'Alice', is_admin: false, disabled: false, api_key_count: 2, tag_ids: [7] },
 ]
 
+const longUserTagName = 'enterprise-cross-region-observability-production-critical-workload-0123456789'
+const longResourceTagName = '资料归档与跨区域生产环境专用认证凭证高优先级资源标签名称'
+
 const userTags = [
   { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2] },
   { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [] },
+  { id: 9, name: longUserTagName, description: 'Long tag name', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [] },
 ]
 
 const resourceTags = [
@@ -23,6 +27,11 @@ const resourceTags = [
     id: 12, name: 'Production', description: 'Production resources',
     created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
     upstreams: [{ credential_id: 'cpa-helper-123', fingerprint: 'abc', key: 'cpa-helper-123' }], auth_files: ['fixture.json'],
+  },
+  {
+    id: 13, name: longResourceTagName, description: 'Long resource tag name',
+    created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
+    upstreams: [], auth_files: [],
   },
 ]
 
@@ -48,6 +57,27 @@ async function mockAdmin(page: Page) {
 
 async function expectNoDesktopVerticalOverflow(page: Page) {
   await expect.poll(() => page.locator('.content-scroll').evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true)
+}
+
+async function expectTruncatedTagBadge(page: Page, name: string) {
+  const badge = page.locator('[data-slot="table-body"] tr').filter({ hasText: name }).locator('[data-slot="badge"]')
+  await expect(badge).toHaveAttribute('title', name)
+  const text = badge.locator('span')
+  await expect(text).toHaveText(name)
+  const style = await text.evaluate(element => {
+    const computed = getComputedStyle(element)
+    return {
+      clientWidth: element.clientWidth,
+      scrollWidth: element.scrollWidth,
+      textOverflow: computed.textOverflow,
+      textAlign: computed.textAlign,
+      scrollLeft: element.scrollLeft,
+    }
+  })
+  expect(style.scrollWidth).toBeGreaterThan(style.clientWidth)
+  expect(style.textOverflow).toBe('ellipsis')
+  expect(['left', 'start']).toContain(style.textAlign)
+  expect(style.scrollLeft).toBe(0)
 }
 
 test('tag management creates user and resource tags with the new API contract', async ({ page }) => {
@@ -80,6 +110,15 @@ test('tag management creates user and resource tags with the new API contract', 
   await expect(page.getByRole('tab', { name: '用户标签' })).toBeVisible()
   await expect(page.getByText('VIP').first()).toBeVisible()
   await expectNoDesktopVerticalOverflow(page)
+  const tagTabs = page.getByRole('tablist', { name: '标签类型' })
+  await expect(page.locator('[data-slot="tabs"]').first()).toHaveCSS('flex-direction', 'column')
+  await expect(tagTabs.getByRole('tab', { selected: true })).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const tagTabsBox = await tagTabs.boundingBox()
+  expect(tagTabsBox).not.toBeNull()
+  expect(tagTabsBox!.height).toBeLessThanOrEqual(40)
+  expect(tagTabsBox!.width).toBeLessThan(300)
+  await expectTruncatedTagBadge(page, longUserTagName)
+  await page.screenshot({ path: 'test-results/tag-review-desktop.png', animations: 'disabled' })
   await page.getByRole('button', { name: '删除 VIP' }).click()
   const deleteConfirmation = page.getByRole('alertdialog')
   await expect(deleteConfirmation).toContainText('如果有授权策略引用此标签，请先解除关联')
@@ -97,6 +136,8 @@ test('tag management creates user and resource tags with the new API contract', 
   await page.getByRole('tab', { name: '资源标签' }).click()
   await expect(page.getByText('Production').first()).toBeVisible()
   await expectNoDesktopVerticalOverflow(page)
+  await expect(page.locator('tbody tr').filter({ hasText: 'Production' }).locator('[data-slot="badge"]')).toHaveText('Production')
+  await expectTruncatedTagBadge(page, longResourceTagName)
   await page.getByRole('button', { name: '删除 Production' }).click()
   const resourceDeleteConfirmation = page.getByRole('alertdialog')
   await expect(resourceDeleteConfirmation).toContainText('如果有授权策略引用此标签，请先解除关联')
@@ -110,6 +151,24 @@ test('tag management creates user and resource tags with the new API contract', 
   await resourceDialog.getByRole('button', { name: '创建', exact: true }).click()
   await expect.poll(() => savedResourceTag).not.toBeNull()
   expect(savedResourceTag).toMatchObject({ name: 'Staging', upstreams: ['cpa-helper-123'], auth_files: ['fixture.json'] })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const tagTable = page.getByRole('tabpanel').locator('[data-slot="table-container"]')
+  await expect.poll(() => tagTable.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(page.getByRole('button', { name: '编辑 Production' })).toBeInViewport()
+  await page.getByRole('tab', { name: '用户标签' }).click()
+  const mobileTabsBox = await tagTabs.boundingBox()
+  expect(mobileTabsBox).not.toBeNull()
+  expect(mobileTabsBox!.height).toBeLessThanOrEqual(40)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  const mobileEdit = page.getByRole('button', { name: '编辑 VIP' })
+  await expect(mobileEdit).toBeInViewport()
+  expect(await tagTable.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(tagTabs.getByRole('tab', { selected: true })).toHaveText('用户标签')
+  await page.screenshot({ path: 'test-results/tag-review-mobile.png', animations: 'disabled' })
+  await mobileEdit.click()
+  await expect(page.getByRole('dialog')).toContainText('编辑用户标签')
+  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
 })
 
 test('authorization policies support allow, deny, enabled and direct toggling', async ({ page }) => {

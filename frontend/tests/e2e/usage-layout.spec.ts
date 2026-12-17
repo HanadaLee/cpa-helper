@@ -216,6 +216,36 @@ const apiKey = {
   models: ['fixture-model'],
 }
 
+const usageRecord = {
+  id: 101,
+  timestamp: '2026-12-15T10:30:00+08:00',
+  api_key_description: 'Fixture key',
+  user_id: 1,
+  user_label: 'Alice',
+  provider: 'fixture-provider',
+  model: 'fixture-model',
+  reasoning_effort: null,
+  request_service_tier: null,
+  endpoint: '/v1/responses',
+  source: 'fixture',
+  request_id: 'request-fixture-101',
+  auth_index: null,
+  auth: 'api_key',
+  latency_ms: 1200,
+  ttft_ms: 180,
+  failed: false,
+  input_tokens: 1200,
+  output_tokens: 400,
+  cached_tokens: 200,
+  cache_read_tokens: 200,
+  cache_creation_tokens: 0,
+  reasoning_tokens: 120,
+  total_tokens: 1600,
+  estimated_cost_usd: 0.012,
+  unpriced: false,
+  cpa: null,
+}
+
 async function mockLayoutApis(page: Page) {
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route((url) => url.pathname.startsWith('/api/'), (route) => {
@@ -230,6 +260,10 @@ async function mockLayoutApis(page: Page) {
     }
     if (pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (pathname === '/api/usage/overview') return route.fulfill({ json: overview })
+    if (pathname === '/api/usage/options') return route.fulfill({ json: overview.options })
+    if (pathname === '/api/usage/records') return route.fulfill({ json: {
+      items: [usageRecord], total: 1, page: 1, page_size: 50, start: summary.start, end: summary.end,
+    } })
     if (pathname === '/api/usage/observability') {
       return route.fulfill({ json: {
         ...observability,
@@ -385,6 +419,9 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   const requestSizeCard = observabilitySection.locator('.request-size-panel')
   await expect(requestSizeCard.locator('thead')).toContainText('占比')
   await expect(requestSizeCard.locator('tbody tr').first()).toContainText('40%')
+  await expect(requestSizeCard.locator('.table-wrapper')).toHaveCSS('border-top-width', '0px')
+  await expect(requestSizeCard.locator('.table-wrapper')).toHaveCSS('border-top-left-radius', '0px')
+  await requestSizeCard.screenshot({ path: 'test-results/usage-request-size-single-card.png', animations: 'disabled' })
   await observabilitySection.screenshot({ path: 'test-results/usage-observability.png', animations: 'disabled' })
   const cost = page.locator('[data-metric="cost"]')
   await expect(cost.locator('.metric-value')).toHaveText('$1.2345')
@@ -450,4 +487,30 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await expect(page.locator('[data-page-title]')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
   await page.screenshot({ path: 'test-results/usage-layout-mobile.png', fullPage: true, animations: 'disabled' })
+})
+
+test('request and account records use one card surface without nested table cards', async ({ page }) => {
+  await mockLayoutApis(page)
+  for (const [path, title] of [['/admin/records', '请求明细'], ['/account/records', '我的明细']] as const) {
+    await page.goto(path)
+    await expect(page.locator('[data-page-title]')).toHaveText(title)
+    await expect(page.locator('[data-slot="table-body"] [data-slot="table-row"]')).toHaveCount(1)
+    const panel = page.locator('.records-table-panel')
+    await expect(panel).toHaveCSS('border-top-width', '1px')
+    await expect(panel).toHaveCSS('padding-top', '0px')
+    const table = panel.locator('.records-table')
+    await expect(table).toHaveCSS('border-top-width', '0px')
+    await expect(table).toHaveCSS('border-top-left-radius', '0px')
+    await expect(table).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    const footer = panel.locator('[data-slot="table-pagination-footer"]')
+    await expect(footer).toHaveCSS('border-left-width', '0px')
+    await expect(footer).toHaveCSS('border-bottom-left-radius', '0px')
+    await expect(footer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  }
+  await page.screenshot({ path: 'test-results/usage-records-single-card.png', fullPage: true, animations: 'disabled' })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('[data-page-title]')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+  await page.screenshot({ path: 'test-results/usage-records-single-card-mobile.png', fullPage: true, animations: 'disabled' })
 })

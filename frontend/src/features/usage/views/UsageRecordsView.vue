@@ -963,7 +963,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section class="panel table-panel records-table-panel">
+    <section class="panel records-table-panel">
       <div class="records-table">
         <Table :class="recordsTableClass">
           <TableHeader class="sticky top-0 bg-card">
@@ -1093,13 +1093,15 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.records-table-panel {
+  padding: 0;
+}
+
 .records-table {
   position: relative;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: var(--card);
+  background: transparent;
 }
 
 .records-table :deep([data-slot="table-container"]) {

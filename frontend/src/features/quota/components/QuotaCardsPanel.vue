@@ -335,7 +335,7 @@ defineExpose({ refresh: load })
           </Button>
         </div>
       </div>
-      <div class="overflow-hidden rounded-lg border border-border">
+      <div class="min-w-0">
         <Table>
           <TableHeader>
             <TableRow>

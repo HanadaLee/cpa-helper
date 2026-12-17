@@ -974,7 +974,8 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.getByRole('columnheader', { name: /^(服务商|Provider)$/ })).toHaveCount(0)
   await expect(page.getByRole('cell', { name: '$0.0120', exact: true })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: /^(KEY 描述|Key description)$/ })).toHaveCount(0)
-  await expect(page.locator('.records-table')).toHaveCSS('border-top-left-radius', /[1-9]/)
+  await expect(page.locator('.records-table-panel')).toHaveCSS('border-top-left-radius', /[1-9]/)
+  await expect(page.locator('.records-table')).toHaveCSS('border-top-width', '0px')
   await expectTableInsidePanel(page, '.records-table', '.records-table-panel')
   const recordsPagination = page.locator('[data-slot="table-pagination-footer"]')
   await expect(recordsPagination.getByRole('combobox', { name: /每页数量|Rows per page/ })).toBeVisible()
@@ -1192,13 +1193,29 @@ test('available models shows the regular, peak, long-context and FAST rate tiers
   expect(await modelTableContainer.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(false)
 })
 
+async function expectSidebarDividers(sidebar: Locator) {
+  await expect(sidebar).toHaveCSS('border-right-width', '1px')
+  const dividers = sidebar.locator('[data-sidebar="content"] [data-sidebar="separator"]')
+  await expect(dividers).toHaveCount(4)
+  const edge = await sidebar.evaluate(element => getComputedStyle(element).borderRightColor)
+  expect(edge).not.toMatch(/^(?:rgb\(0, 0, 0\)|rgba\(0, 0, 0, 0\)|oklch\(0 )/)
+  await expect(dividers.first()).toHaveCSS('background-color', edge)
+  await expect(dividers.first()).toHaveCSS('height', '1px')
+  await expect.poll(() => dividers.first().evaluate(element => {
+    const parent = element.parentElement!
+    return element.clientWidth > 0 && element.clientWidth < parent.clientWidth && parent.scrollWidth === parent.clientWidth
+  })).toBe(true)
+  return edge
+}
+
 test('theme and mobile navigation survive the migration', async ({ page }) => {
   await setupOrLogin(page)
   await expect(page.locator('[data-slot="sidebar"][data-variant="inset"]')).toBeVisible()
   await expect.poll(() =>
     page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--cpa-primary').trim()),
   ).toMatch(/^oklch\((?:0\.55|55%) (?:0\.19|\.19) 257\)$/)
-  await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCSS('border-right-width', '0px')
+  const sidebar = page.locator('[data-slot="sidebar-container"]')
+  const lightEdge = await expectSidebarDividers(sidebar)
   await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCSS('width', '256px')
   const usageMenuButton = page.getByRole('button', { name: /用量分析|Usage Analytics/ })
   await expect(usageMenuButton).toHaveCSS('cursor', 'pointer')
@@ -1233,6 +1250,7 @@ test('theme and mobile navigation survive the migration', async ({ page }) => {
   const collapsedBrandHeader = page.locator('[data-slot="sidebar-container"] [data-sidebar="header"]')
   await expect(collapsedBrandHeader).toHaveCSS('overflow', 'visible')
   await expect(collapsedBrandHeader.locator('.sidebar-brand-button')).toHaveCSS('overflow', 'visible')
+  await expectSidebarDividers(sidebar)
   expect(await page.locator('[data-slot="sidebar-container"]').evaluate((sidebar) => {
     const mark = sidebar.querySelector<HTMLElement>('.brand-mark')
     if (!mark) return false
@@ -1247,12 +1265,14 @@ test('theme and mobile navigation survive the migration', async ({ page }) => {
   await expect.poll(() =>
     page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--cpa-primary').trim()),
   ).toMatch(/^oklch\((?:0\.68|68%) (?:0\.16|\.16) 257\)$/)
-  await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCSS('border-right-width', '0px')
+  const darkEdge = await expectSidebarDividers(sidebar)
+  expect(darkEdge).not.toBe(lightEdge)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
   await page.getByRole('button', { name: /打开导航|Open navigation/ }).click()
-  await expect(page.locator('[data-mobile="true"]')).toHaveCSS('border-right-color', 'oklch(1 0 0 / 0.1)')
+  await expect(page.locator('[data-mobile="true"]')).toBeVisible()
+  expect(await expectSidebarDividers(page.locator('[data-mobile="true"]'))).toBe(darkEdge)
   await expect(page.locator('[data-mobile="true"]')).toHaveCSS('width', '288px')
   await expect(page.locator('.mobile-brand-copy strong')).toBeVisible()
   await expect(page.locator('.mobile-version-badge')).toHaveCount(0)

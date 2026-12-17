@@ -844,7 +844,6 @@ onMounted(() => {
       </div>
 
       <TablePaginationFooter
-        embedded
         :page="page"
         :page-size="pageSize"
         :total="filteredPriceCount"

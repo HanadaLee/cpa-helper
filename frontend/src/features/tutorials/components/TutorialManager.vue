@@ -121,7 +121,7 @@ defineExpose({ reload })
       <Skeleton v-if="loading" class="h-48 w-full" />
       <Alert v-else-if="error" variant="destructive"><AlertTitle>{{ t('加载失败', 'Loading failed') }}</AlertTitle><AlertDescription>{{ error }}<Button variant="outline" @click="reload"><RefreshCwIcon />{{ t('重试', 'Retry') }}</Button></AlertDescription></Alert>
       <Empty v-else-if="!items.length"><EmptyHeader><EmptyTitle>{{ t('暂无教程', 'No tutorials yet') }}</EmptyTitle></EmptyHeader></Empty>
-      <div v-else class="overflow-hidden rounded-lg border border-border">
+      <div v-else class="min-w-0">
         <Table>
           <TableHeader>
             <TableRow>

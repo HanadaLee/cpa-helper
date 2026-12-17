@@ -247,8 +247,16 @@ test('billing uses skeletons, rejects stale responses and surfaces load failure'
 
 test('billing is responsive and regular users cannot navigate to it', async ({ page }) => {
   await mockAPI(page)
-  await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/admin/billing')
+  const billingTable = page.locator('.billing-table')
+  await expect(billingTable).toHaveCSS('border-top-width', '0px')
+  await expect(billingTable).toHaveCSS('border-top-left-radius', '0px')
+  await expect(billingTable).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const billingFooter = billingTable.locator('[data-slot="table-pagination-footer"]')
+  await expect(billingFooter).toHaveCSS('border-left-width', '0px')
+  await expect(billingFooter).toHaveCSS('border-bottom-left-radius', '0px')
+  await page.screenshot({ path: 'test-results/billing-single-card.png', fullPage: true, animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('[data-billing-row]')).toHaveCount(50)
   await page.getByTestId('currency-toggle').click()
   const total = page.getByText('¥28,775.2500', { exact: true })

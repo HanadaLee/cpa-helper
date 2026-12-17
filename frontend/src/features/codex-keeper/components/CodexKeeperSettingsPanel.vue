@@ -806,10 +806,11 @@ onBeforeUnmount(() => {
 
 .config-block {
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--muted) 22%, transparent);
+}
+
+.config-block + .config-block {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
 }
 
 .config-block-title {
@@ -864,19 +865,17 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 5rem;
   min-width: 0;
-  padding: .875rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
+  padding: .875rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }
 
 .schedule-preview {
   min-width: 0;
   min-height: 3.375rem;
-  padding: .5rem .625rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
+  padding: .25rem 0;
 }
 
 .preview-title {
@@ -923,10 +922,13 @@ onBeforeUnmount(() => {
 
 .runtime-stat {
   min-width: 0;
-  padding: .625rem .75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
+  padding: 0 .75rem;
+  border-inline-start: 1px solid var(--border);
+}
+
+.runtime-stat:first-child {
+  padding-inline-start: 0;
+  border-inline-start: 0;
 }
 
 .runtime-label {
@@ -952,8 +954,6 @@ onBeforeUnmount(() => {
 .priority-table-shell {
   min-width: 0;
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
 }
 
 .priority-rules-panel {
@@ -998,17 +998,26 @@ onBeforeUnmount(() => {
 
 .cooldown-rule-list {
   display: grid;
-  gap: .75rem;
 }
 
 .cooldown-rule-card {
   display: grid;
   gap: .75rem;
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
+  padding: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.cooldown-rule-card:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.cooldown-rule-card:last-child {
+  padding-bottom: 0;
 }
 
 .cooldown-rule-head {

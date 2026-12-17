@@ -263,9 +263,9 @@ async function clearLogs() {
 .log-view {
   height: 520px;
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--muted);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   scrollbar-color: color-mix(in srgb, var(--cpa-text-muted) 44%, transparent) transparent;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
@@ -297,7 +297,7 @@ async function clearLogs() {
 .log-lines {
   display: grid;
   min-width: 860px;
-  padding: 8px;
+  padding: 0;
 }
 
 .log-line {

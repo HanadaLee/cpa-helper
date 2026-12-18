@@ -4099,7 +4099,7 @@ func (a *App) keeperRequest(ctx context.Context, cfg AppConfig, method, path str
 			return nil, nil, lastErr
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			lastErr = validationError(fmt.Sprintf("CLIProxyAPI 管理请求失败：HTTP %d", response.StatusCode))
+			lastErr = keeperHTTPError(response.StatusCode, payload)
 			if keeperShouldRetryRequest(ctx, attempt, attempts, response, nil) {
 				continue
 			}
@@ -4165,7 +4165,7 @@ func (a *App) keeperRawRequest(ctx context.Context, cfg AppConfig, method, path 
 			return response, payload[:responseLimit], validationError("CLIProxyAPI 管理响应超过大小限制")
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			lastErr = validationError(fmt.Sprintf("CLIProxyAPI 管理请求失败：HTTP %d", response.StatusCode))
+			lastErr = keeperHTTPError(response.StatusCode, payload)
 			if keeperShouldRetryRequest(ctx, attempt, attempts, response, nil) {
 				continue
 			}
@@ -4178,6 +4178,27 @@ func (a *App) keeperRawRequest(ctx context.Context, cfg AppConfig, method, path 
 
 func keeperRequestAttempts(cfg KeeperConfig) int {
 	return clampInt(cfg.MaxRetries, 0, 5, 2) + 1
+}
+
+func keeperHTTPError(status int, payload []byte) error {
+	message := fmt.Sprintf("CLIProxyAPI 管理请求失败：HTTP %d", status)
+	var body struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	}
+	if json.Unmarshal(payload, &body) == nil {
+		for _, detail := range []string{body.Message, body.Error} {
+			detail = strings.TrimSpace(detail)
+			if detail == "" {
+				continue
+			}
+			if len(detail) > 512 {
+				detail = detail[:512]
+			}
+			return validationError(message + "：" + detail)
+		}
+	}
+	return validationError(message)
 }
 
 func keeperShouldRetryRequest(ctx context.Context, attempt, attempts int, response *http.Response, err error) bool {

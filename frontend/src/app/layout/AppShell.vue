@@ -336,7 +336,7 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
         </div>
       </SidebarHeader>
 
-      <SidebarContent class="sider-menu overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto">
+      <SidebarContent class="sider-menu gap-2 overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto">
         <SidebarGroup v-for="section in navigationSections" :key="section.label" class="px-2 py-0">
           <SidebarGroupLabel class="h-5 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-5">{{ section.label }}</SidebarGroupLabel>
           <SidebarGroupContent>

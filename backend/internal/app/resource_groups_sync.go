@@ -271,13 +271,13 @@ func (a *App) loadResourceGroupAllowlists(ctx context.Context, cfg AppConfig) (r
 func (a *App) putResourceGroupAllowlists(ctx context.Context, cfg AppConfig, rules resourceAllowlistRules, revision string) error {
 	normalized := resourceAllowlistRules{}
 	if len(rules.AuthFiles) > 0 {
-		normalized.AuthFiles = rules.AuthFiles
+		normalized.AuthFiles = cloneResourceRuleMap(rules.AuthFiles)
 	}
 	if len(rules.UpstreamAPIKeys) > 0 {
-		normalized.UpstreamAPIKeys = rules.UpstreamAPIKeys
+		normalized.UpstreamAPIKeys = cloneResourceRuleMap(rules.UpstreamAPIKeys)
 	}
 	if len(rules.Models) > 0 {
-		normalized.Models = rules.Models
+		normalized.Models = cloneResourceRuleMap(rules.Models)
 	}
 	payload, err := json.Marshal(normalized)
 	if err != nil {

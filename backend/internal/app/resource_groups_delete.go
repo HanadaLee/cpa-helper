@@ -157,9 +157,15 @@ func cloneResourceRuleMap(source map[string][]string) map[string][]string {
 	}
 	cloned := make(map[string][]string, len(source))
 	for name, refs := range source {
-		cloned[name] = append([]string(nil), refs...)
+		cloned[name] = cloneResourceRuleRefs(refs)
 	}
 	return cloned
+}
+
+// An empty allowlist is valid and means deny all. Keep it as a non-nil JSON
+// array; encoding a nil slice would produce null, which Core rejects with 422.
+func cloneResourceRuleRefs(refs []string) []string {
+	return append(make([]string, 0, len(refs)), refs...)
 }
 
 func takeResourceAllowlistRules(source *map[string][]string, keys map[string]struct{}) map[string][]string {
@@ -170,10 +176,10 @@ func takeResourceAllowlistRules(source *map[string][]string, keys map[string]str
 	next := make(map[string][]string, len(*source))
 	for name, refs := range *source {
 		if _, ok := keys[strings.ToLower(strings.TrimSpace(name))]; ok {
-			removed[name] = append([]string(nil), refs...)
+			removed[name] = cloneResourceRuleRefs(refs)
 			continue
 		}
-		next[name] = refs
+		next[name] = cloneResourceRuleRefs(refs)
 	}
 	if len(next) == 0 {
 		next = nil

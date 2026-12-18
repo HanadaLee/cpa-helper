@@ -114,6 +114,9 @@ test('sidebar fits full navigation at review height and scrolls internally witho
   }))).toBe(true)
   expect(await navigation.evaluateAll(elements => [...new Set(elements.map(element => `${getComputedStyle(element).fontSize}/${element.getBoundingClientRect().height}`))])).toEqual(['14px/32'])
   expect(await sidebar.locator('[data-sidebar="group-label"]').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))).toEqual([20, 20, 20, 20, 20])
+  expect(await sidebar.locator('[data-sidebar="group"]').evaluateAll(groups => groups.slice(1).map((group, index) => (
+    Math.round(group.getBoundingClientRect().top - groups[index]!.getBoundingClientRect().bottom)
+  )))).toEqual([8, 8, 8, 8])
   await page.screenshot({ path: 'test-results/sidebar-review-821.png', animations: 'disabled' })
 
   await page.setViewportSize({ width: 1012, height: 640 })

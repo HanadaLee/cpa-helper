@@ -13,41 +13,41 @@ const operatorPermissions = [
 
 const allUsersTag = {
   id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-  user_ids: [1, 2], system_key: 'all_users', is_system: true, permissions: [],
+  user_ids: [1, 2], system_key: 'all_users', is_system: true,
 }
 const ungroupedUsersTag = {
   id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-  user_ids: [1], system_key: 'ungrouped_users', is_system: true, permissions: [],
+  user_ids: [1], system_key: 'ungrouped_users', is_system: true,
 }
 const adminTag = {
-  id: -3, name: '管理员', description: '拥有全部平台管理权限', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-  user_ids: [1], system_key: 'administrator', is_system: true, permissions: ['*'],
+  id: -3, name: '全局管理员', description: '拥有全部平台管理权限', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
+  user_ids: [1], system_key: 'administrator', is_system: true,
 }
 const operatorTag = {
-  id: -4, name: '凭证运维', description: '管理凭证并查看全站洞察数据', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-  user_ids: [2], system_key: 'credential_operator', is_system: true, permissions: operatorPermissions,
+  id: 9, name: '凭证运维', description: '管理凭证并查看全站洞察数据', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
+  user_ids: [2], system_key: '', is_system: false,
 }
 const vipTag = {
   id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-  user_ids: [2], system_key: '', is_system: false, permissions: ['insights.usage.read'],
+  user_ids: [2], system_key: '', is_system: false,
 }
 const opsTag = {
   id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
-  user_ids: [2], system_key: '', is_system: false, permissions: [],
+  user_ids: [2], system_key: '', is_system: false,
 }
 
 const operatorUser = {
   id: 2, username: 'operator', nickname: 'Credential Operator', email: 'operator@example.invalid', avatar: '',
   created_at: '2026-12-17T00:00:00+08:00', is_admin: false, cas_bound: false, oidc_bound: false,
-  can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true,
-  tags: [operatorTag], permissions: operatorPermissions,
+  can_change_password: true, must_change_password: false,
+  tags: [operatorTag], permissions: operatorPermissions, denied_permissions: [],
 }
 
 const adminUser = {
   id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '',
   created_at: '2026-12-17T00:00:00+08:00', is_admin: true, cas_bound: false, oidc_bound: false,
-  can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true,
-  tags: [adminTag], permissions: ['*'],
+  can_change_password: true, must_change_password: false,
+  tags: [adminTag], permissions: ['*'], denied_permissions: [],
 }
 
 const credentialAccount = {
@@ -58,35 +58,6 @@ const credentialAccount = {
   primary_used_percent: null, secondary_used_percent: null, primary_window_seconds: null, secondary_window_seconds: null,
   primary_reset_at: null, secondary_reset_at: null, primary_window_usage: null, secondary_window_usage: null,
 }
-
-const permissionCatalog = [
-  { key: 'insights.usage.read', group: 'insights', label: '查看用量分析', label_en: 'View usage analytics', description: '查看全站用量分析', description_en: 'View site-wide usage analytics' },
-  { key: 'insights.billing.read', group: 'insights', label: '查看费用核算', label_en: 'View cost accounting', description: '查看全站费用核算', description_en: 'View site-wide cost accounting' },
-  { key: 'insights.records.read', group: 'insights', label: '查看请求明细', label_en: 'View request records', description: '查看全站请求明细', description_en: 'View site-wide request records' },
-  { key: 'insights.billing.reprice', group: 'insights', label: '历史费用重算', label_en: 'Reprice historical usage', description: '重算历史费用', description_en: 'Reprice historical usage' },
-  { key: 'credentials.view', group: 'credentials', label: '查看凭证管理', label_en: 'View credential management', description: '查看全站凭证', description_en: 'View site-wide credentials' },
-  { key: 'credentials.manage', group: 'credentials', label: '管理凭证', label_en: 'Manage credentials', description: '管理凭证与巡检', description_en: 'Manage credentials and inspection' },
-  { key: 'credentials.inspection.manage', group: 'credentials', label: '管理 Codex 巡检', label_en: 'Manage Codex inspection', description: '管理巡检调度与日志', description_en: 'Manage inspection schedules and logs' },
-  { key: 'proxies.use', group: 'credentials', label: '在资源表单中使用代理', label_en: 'Use proxies in resource forms', description: '在凭证或上游表单中使用代理', description_en: 'Use proxies in credential and upstream forms' },
-  { key: 'access.users.view', group: 'access', label: '查看用户管理', label_en: 'View user management', description: '查看用户列表', description_en: 'View user lists' },
-  { key: 'access.users.manage', group: 'access', label: '管理用户账号', label_en: 'Manage user accounts', description: '管理用户账号', description_en: 'Manage user accounts' },
-  { key: 'access.quotas.manage', group: 'access', label: '管理用户配额', label_en: 'Manage user quotas', description: '管理用户配额', description_en: 'Manage user quotas' },
-  { key: 'access.user_tags.manage', group: 'access', label: '管理用户标签', label_en: 'Manage user tags', description: '管理用户标签', description_en: 'Manage user tags' },
-  { key: 'access.resource_tags.manage', group: 'access', label: '管理资源标签', label_en: 'Manage resource tags', description: '管理资源标签', description_en: 'Manage resource tags' },
-  { key: 'access.policies.manage', group: 'access', label: '管理授权策略', label_en: 'Manage authorization policies', description: '管理授权策略', description_en: 'Manage authorization policies' },
-  { key: 'models.view', group: 'resources', label: '查看模型管理', label_en: 'View model management', description: '查看模型管理', description_en: 'View model management' },
-  { key: 'models.manage', group: 'resources', label: '管理模型与价格', label_en: 'Manage models and pricing', description: '管理模型与价格', description_en: 'Manage models and pricing' },
-  { key: 'models.sync.manage', group: 'resources', label: '管理模型同步', label_en: 'Manage model synchronization', description: '管理模型同步', description_en: 'Manage model synchronization' },
-  { key: 'models.repricing.manage', group: 'resources', label: '历史倍率覆盖', label_en: 'Reprice historical multipliers', description: '覆盖历史倍率', description_en: 'Override historical multipliers' },
-  { key: 'upstreams.view', group: 'resources', label: '查看上游管理', label_en: 'View upstream management', description: '查看上游配置', description_en: 'View upstream configurations' },
-  { key: 'upstreams.manage', group: 'resources', label: '管理上游', label_en: 'Manage upstreams', description: '管理上游配置', description_en: 'Manage upstream configurations' },
-  { key: 'proxies.view', group: 'resources', label: '查看代理管理', label_en: 'View proxy management', description: '查看代理列表', description_en: 'View proxy lists' },
-  { key: 'proxies.manage', group: 'resources', label: '管理代理服务器', label_en: 'Manage proxy servers', description: '管理代理服务器', description_en: 'Manage proxy servers' },
-  { key: 'settings.manage', group: 'system', label: '管理系统设置', label_en: 'Manage system settings', description: '管理系统设置', description_en: 'Manage system settings' },
-  { key: 'cpa.config.manage', group: 'system', label: '管理 CPA 配置', label_en: 'Manage CPA configuration', description: '管理 CPA 配置', description_en: 'Manage CPA configuration' },
-  { key: 'cpa.flow_control.manage', group: 'system', label: '管理 CPA 流控', label_en: 'Manage CPA flow control', description: '管理 CPA 流控', description_en: 'Manage CPA flow control' },
-  { key: 'tutorials.manage', group: 'system', label: '管理接入教程', label_en: 'Manage tutorials', description: '管理接入教程', description_en: 'Manage tutorials' },
-]
 
 async function mockBase(page: Page, user: Record<string, unknown>, routes: Record<string, (route: Route) => Promise<void> | void> = {}) {
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
@@ -104,7 +75,7 @@ async function mockBase(page: Page, user: Record<string, unknown>, routes: Recor
   })
 }
 
-test('credential operator gets access from the built-in tag and opens source-locked insights', async ({ page }) => {
+test('credential operator gets access from a custom tag and opens source-locked insights', async ({ page }) => {
   await mockBase(page, operatorUser, {
     'GET /api/codex-keeper/accounts': route => route.fulfill({ json: { items: [credentialAccount], priority_rules: [], degraded: false } }),
     'GET /api/codex-keeper/status': route => route.fulfill({ json: { running: false, running_modes: [], daemon_running: false, state: 'idle', detail: '', mode: null, stats: {}, logs: [] } }),
@@ -139,16 +110,16 @@ test('credential operator gets access from the built-in tag and opens source-loc
   }
 })
 
-test('user tags carry management permissions while built-in tags stay read-only', async ({ page }) => {
+test('user tags group users while built-in tags stay read-only', async ({ page }) => {
   let tags = [allUsersTag, ungroupedUsersTag, adminTag, operatorTag, vipTag]
   let updatedPayload: Record<string, unknown> | null = null
   let createdPayload: Record<string, unknown> | null = null
   let deletedId = 0
   await mockBase(page, adminUser, {
-    'GET /api/access/user-tags': route => route.fulfill({ json: { items: tags, sync: emptySync, permission_catalog: permissionCatalog } }),
+    'GET /api/access/user-tags': route => route.fulfill({ json: { items: tags, sync: emptySync } }),
     'GET /api/access/users': route => route.fulfill({ json: { items: [
       { id: 1, username: 'admin', nickname: 'Admin', is_admin: true, disabled: false, api_key_count: 0, tag_ids: [-3] },
-      { id: 2, username: 'alice', nickname: 'Alice', is_admin: false, disabled: false, api_key_count: 1, tag_ids: [7, -4] },
+      { id: 2, username: 'alice', nickname: 'Alice', is_admin: false, disabled: false, api_key_count: 1, tag_ids: [7, 9] },
     ], tags, sync: emptySync } }),
     'PUT /api/access/user-tags/7': route => {
       updatedPayload = route.request().postDataJSON() as Record<string, unknown>
@@ -157,7 +128,7 @@ test('user tags carry management permissions while built-in tags stay read-only'
     },
     'POST /api/access/user-tags': route => {
       createdPayload = route.request().postDataJSON() as Record<string, unknown>
-      const created = { ...vipTag, id: 8, name: String(createdPayload.name), description: String(createdPayload.description), permissions: createdPayload.permissions as string[], user_ids: [] }
+      const created = { ...vipTag, id: 8, name: String(createdPayload.name), description: String(createdPayload.description), user_ids: [] }
       tags = [...tags, created]
       return route.fulfill({ status: 201, json: { item: created, sync: emptySync } })
     },
@@ -170,36 +141,33 @@ test('user tags carry management permissions while built-in tags stay read-only'
 
   await page.goto('/admin/tags')
   const builtInRows = page.locator('tr[data-system-tag="true"]')
-  await expect(builtInRows).toHaveCount(4)
-  const adminRow = builtInRows.filter({ hasText: '管理员' })
-  await expect(adminRow).toContainText('全部权限')
+  await expect(builtInRows).toHaveCount(3)
+  const adminRow = builtInRows.filter({ hasText: '全局管理员' })
   await expect(adminRow.getByRole('button')).toHaveCount(0)
-  const operatorRow = builtInRows.filter({ hasText: '凭证运维' })
-  await expect(operatorRow).toContainText('7 项权限')
-  await expect(operatorRow.getByRole('button')).toHaveCount(0)
-  const vipRow = page.locator('tbody tr').filter({ hasText: 'VIP' })
-  await expect(vipRow).toContainText('1 项权限')
+  const operatorRow = page.locator('tbody tr').filter({ hasText: '凭证运维' })
+  await expect(operatorRow.getByRole('button', { name: '编辑 凭证运维', exact: true })).toBeVisible()
+  await expect(page.locator('tbody tr').filter({ hasText: 'VIP' })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '管理权限', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: '编辑 VIP', exact: true }).click()
   const editDialog = page.getByRole('dialog')
-  await expect(editDialog.getByRole('checkbox', { name: '查看用量分析', exact: true })).toBeChecked()
-  await editDialog.getByRole('checkbox', { name: '管理上游', exact: true }).check()
-  await editDialog.getByRole('checkbox', { name: '管理资源标签', exact: true }).check()
+  await expect(editDialog.getByText('平台管理权限', { exact: true })).toHaveCount(0)
+  await expect(editDialog.getByRole('checkbox', { name: '查看用量分析', exact: true })).toHaveCount(0)
   await editDialog.getByLabel('描述').fill('更新后的 VIP 标签')
   await editDialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(() => updatedPayload).not.toBeNull()
-  expect(updatedPayload).toMatchObject({ name: 'VIP', description: '更新后的 VIP 标签' })
-  expect(updatedPayload?.permissions).toEqual(expect.arrayContaining(['insights.usage.read', 'upstreams.manage', 'access.resource_tags.manage']))
-  expect(updatedPayload?.permissions).not.toContain('*')
+  expect(updatedPayload).toMatchObject({ name: 'VIP', description: '更新后的 VIP 标签', user_ids: [2] })
+  expect(updatedPayload).not.toHaveProperty('permissions')
 
   await page.getByRole('button', { name: '新增用户标签', exact: true }).click()
   const createDialog = page.getByRole('dialog')
   await createDialog.getByLabel('标签名称').fill('审计员')
   await createDialog.getByLabel('描述').fill('只读审计标签')
-  await createDialog.getByRole('checkbox', { name: '查看用量分析', exact: true }).check()
+  await expect(createDialog.getByText('平台管理权限', { exact: true })).toHaveCount(0)
   await createDialog.getByRole('button', { name: '创建', exact: true }).click()
   await expect.poll(() => createdPayload).not.toBeNull()
-  expect(createdPayload).toMatchObject({ name: '审计员', description: '只读审计标签', permissions: ['insights.usage.read'] })
+  expect(createdPayload).toMatchObject({ name: '审计员', description: '只读审计标签' })
+  expect(createdPayload).not.toHaveProperty('permissions')
   await expect(page.locator('tbody tr').filter({ hasText: '审计员' })).toBeVisible()
 
   await page.getByRole('button', { name: '删除 审计员', exact: true }).click()
@@ -210,7 +178,7 @@ test('user tags carry management permissions while built-in tags stay read-only'
   await expect(page).toHaveURL(/\/admin\/tags$/)
 })
 
-test('user editor assigns built-in administrator and credential-operator tags through tag_ids', async ({ page }) => {
+test('user editor assigns administrator and credential-operator tags through tag_ids', async ({ page }) => {
   let updatedPayload: Record<string, unknown> | null = null
   const quota = {
     unlimited: false, cards_remaining_usd: 0, cards_total_usd: 0, limits_remaining_usd: 0, available_usd: 0,
@@ -229,7 +197,7 @@ test('user editor assigns built-in administrator and credential-operator tags th
   }
   await mockBase(page, adminUser, {
     'GET /api/users': route => route.fulfill({ json: [user] }),
-    'GET /api/access/user-tags': route => route.fulfill({ json: { items: [allUsersTag, ungroupedUsersTag, adminTag, operatorTag, vipTag], sync: emptySync, permission_catalog: permissionCatalog } }),
+    'GET /api/access/user-tags': route => route.fulfill({ json: { items: [allUsersTag, ungroupedUsersTag, adminTag, operatorTag, vipTag], sync: emptySync } }),
     'PUT /api/users/2': route => {
       updatedPayload = route.request().postDataJSON() as Record<string, unknown>
       return route.fulfill({ json: { ...user, ...updatedPayload } })
@@ -244,11 +212,11 @@ test('user editor assigns built-in administrator and credential-operator tags th
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('平台角色', { exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('checkbox', { name: '为用户分配 VIP 标签', exact: true })).toBeChecked()
-  await dialog.getByRole('checkbox', { name: '为用户分配 管理员 标签', exact: true }).check()
+  await dialog.getByRole('checkbox', { name: '为用户分配 全局管理员 标签', exact: true }).check()
   await dialog.getByRole('checkbox', { name: '为用户分配 凭证运维 标签', exact: true }).check()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(() => updatedPayload).not.toBeNull()
-  expect([...(updatedPayload?.tag_ids as number[])].sort((left, right) => left - right)).toEqual([-4, -3, 7])
+  expect([...(updatedPayload?.tag_ids as number[])].sort((left, right) => left - right)).toEqual([-3, 7, 9])
   expect(updatedPayload).not.toHaveProperty('role_ids')
   expect(updatedPayload).not.toHaveProperty('is_admin')
 })
@@ -316,13 +284,13 @@ function viewerUser(permissions: string[]) {
   return {
     id: 3, username: 'viewer', nickname: 'Viewer', email: 'viewer@example.invalid', avatar: '',
     created_at: '2026-12-17T00:00:00+08:00', is_admin: false, cas_bound: false, oidc_bound: false,
-    can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true,
+    can_change_password: true, must_change_password: false,
     tags: [{
       id: 9, name: '只读账号标签', description: '', created_at: '2026-12-17T00:00:00+08:00',
       updated_at: '2026-12-17T00:00:00+08:00', user_ids: [3], system_key: '', is_system: false,
-      permissions,
     }],
     permissions,
+    denied_permissions: [],
   }
 }
 
@@ -369,7 +337,7 @@ test('user tag manager can update only tag membership without calling the user e
   }
   await mockBase(page, viewerUser(permissions), {
     'GET /api/users': route => route.fulfill({ json: [user] }),
-    'GET /api/access/user-tags': route => route.fulfill({ json: { items: [allUsersTag, ungroupedUsersTag, adminTag, operatorTag, vipTag, opsTag], sync: emptySync, permission_catalog: permissionCatalog } }),
+    'GET /api/access/user-tags': route => route.fulfill({ json: { items: [allUsersTag, ungroupedUsersTag, adminTag, operatorTag, vipTag, opsTag], sync: emptySync } }),
     'PUT /api/access/users/2': route => {
       tagPayload = route.request().postDataJSON() as Record<string, unknown>
       return route.fulfill({ json: { id: 2, tag_ids: [7, 8], sync: emptySync } })

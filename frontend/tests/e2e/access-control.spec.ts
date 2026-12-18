@@ -5,7 +5,7 @@ const emptySync = { last_success_at: null, last_error: '', updated_at: null }
 const admin = {
   id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '',
   created_at: '2026-12-17T00:00:00+08:00', is_admin: true, cas_bound: false, oidc_bound: false,
-  can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true,
+  can_change_password: true, must_change_password: false, tags: [], permissions: ['*'], denied_permissions: [],
 }
 
 const users = [
@@ -17,16 +17,20 @@ const longUserTagName = 'enterprise-cross-region-observability-production-critic
 const longResourceTagName = '资料归档与跨区域生产环境专用认证凭证高优先级资源标签名称'
 
 const regularUserTags = [
-  { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2], system_key: '', is_system: false, permissions: [] },
-  { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false, permissions: [] },
-  { id: 9, name: longUserTagName, description: 'Long tag name', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false, permissions: [] },
+  { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2], system_key: '', is_system: false },
+  { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false },
+  { id: 9, name: longUserTagName, description: 'Long tag name', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false },
 ]
 
 const systemUserTags = [
-  { id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1, 2], system_key: 'all_users', is_system: true, permissions: [] },
-  { id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'ungrouped_users', is_system: true, permissions: [] },
-  { id: -3, name: '管理员', description: '拥有全部平台管理权限', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'administrator', is_system: true, permissions: ['*'] },
-  { id: -4, name: '凭证运维', description: '管理凭证并查看全站洞察数据', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: 'credential_operator', is_system: true, permissions: ['credentials.manage', 'insights.usage.read'] },
+  { id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1, 2], system_key: 'all_users', is_system: true },
+  { id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'ungrouped_users', is_system: true },
+  { id: -3, name: '全局管理员', description: '拥有全部平台管理权限', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'administrator', is_system: true },
+]
+
+const permissionCatalog = [
+  { key: 'insights.usage.read', group: 'insights', label: '查看用量分析', label_en: 'View usage analytics', description: '查看全站用量分析', description_en: 'View site-wide usage analytics' },
+  { key: 'credentials.manage', group: 'credentials', label: '管理凭证', label_en: 'Manage credentials', description: '管理凭证与巡检', description_en: 'Manage credentials and inspection' },
 ]
 
 const userTags = [...systemUserTags, ...regularUserTags]
@@ -197,7 +201,7 @@ test('tag management creates user and resource tags with the new API contract', 
   await expect(page.getByRole('tab', { name: '用户标签' })).toBeVisible()
   await expect(page.getByText('VIP').first()).toBeVisible()
   const builtInUserRows = page.locator('tr[data-system-tag="true"]')
-  await expect(builtInUserRows).toHaveCount(4)
+  await expect(builtInUserRows).toHaveCount(3)
   const allUsersRow = builtInUserRows.filter({ hasText: '所有用户' })
   await expect(allUsersRow).toContainText('内置')
   await expect(allUsersRow).toContainText('Admin、Alice')
@@ -207,12 +211,9 @@ test('tag management creates user and resource tags with the new API contract', 
   await expect(ungroupedUsersRow).toContainText('内置')
   await expect(ungroupedUsersRow).toContainText('Admin')
   await expect(ungroupedUsersRow.getByRole('button')).toHaveCount(0)
-  const adminTagRow = builtInUserRows.filter({ hasText: '管理员' })
-  await expect(adminTagRow).toContainText('全部权限')
+  const adminTagRow = builtInUserRows.filter({ hasText: '全局管理员' })
   await expect(adminTagRow.getByRole('button')).toHaveCount(0)
-  const credentialOperatorRow = builtInUserRows.filter({ hasText: '凭证运维' })
-  await expect(credentialOperatorRow).toContainText('2 项权限')
-  await expect(credentialOperatorRow.getByRole('button')).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: '管理权限', exact: true })).toHaveCount(0)
   await expectNoDesktopVerticalOverflow(page)
   const tagTabs = page.getByRole('tablist', { name: '标签类型' })
   await expect(page.locator('[data-slot="tabs"]').first()).toHaveCSS('flex-direction', 'column')
@@ -230,6 +231,7 @@ test('tag management creates user and resource tags with the new API contract', 
 
   await page.getByRole('button', { name: '新增用户标签' }).click()
   const userDialog = page.getByRole('dialog')
+  await expect(userDialog.getByText('平台管理权限', { exact: true })).toHaveCount(0)
   await userDialog.locator('#user-tag-name').fill('Engineering')
   await userDialog.locator('#user-tag-description').fill('Engineering team')
   await userDialog.locator('label').filter({ hasText: 'Alice' }).getByRole('checkbox').click()
@@ -255,7 +257,7 @@ test('tag management creates user and resource tags with the new API contract', 
   await expectTruncatedTagBadge(page, longResourceTagName)
   await page.getByRole('button', { name: '删除 Production' }).click()
   const resourceDeleteConfirmation = page.getByRole('alertdialog')
-  await expect(resourceDeleteConfirmation).toContainText('自动解除关联，并删除不再包含资源标签的策略')
+  await expect(resourceDeleteConfirmation).toContainText('失去最后一个资源标签且没有权限类型的策略会被删除')
   await expect(resourceDeleteConfirmation).toContainText('不再匹配允许策略的资源会继续保持无访问权限')
   await resourceDeleteConfirmation.getByRole('button', { name: '取消', exact: true }).click()
   await page.getByRole('button', { name: '新增资源标签' }).click()
@@ -323,12 +325,13 @@ test('authorization policies support allow, deny, enabled and direct toggling', 
   const policy = {
     id: 5, name: 'VIP access', description: 'VIP team', effect: 'allow', enabled: true,
     created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_tag_ids: [7], resource_tag_ids: [12],
+    permissions: ['insights.usage.read'], system_key: '', is_system: false,
   }
   const secondPolicy = { ...policy, id: 6, name: 'Guest access', description: 'Guest team' }
   await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
-    if (path === '/api/access/policies' && request.method() === 'GET') return route.fulfill({ json: { items: [policy, secondPolicy], sync: emptySync } })
+    if (path === '/api/access/policies' && request.method() === 'GET') return route.fulfill({ json: { items: [policy, secondPolicy], sync: emptySync, permission_catalog: permissionCatalog } })
     if (path === '/api/access/user-tags') return route.fulfill({ json: { items: userTags, sync: emptySync } })
     if (path === '/api/access/resource-tags') return route.fulfill({ json: { items: resourceTags, sync: emptySync } })
     if (path === '/api/access/policies' && request.method() === 'POST') {
@@ -353,12 +356,25 @@ test('authorization policies support allow, deny, enabled and direct toggling', 
   await expect(page.getByRole('switch').nth(1)).toBeDisabled()
   releaseToggle()
   await expect(page.getByRole('switch').nth(0)).toBeEnabled()
-  expect(toggled).toMatchObject({ effect: 'allow', enabled: false, user_tag_ids: [7], resource_tag_ids: [12] })
+  expect(toggled).toMatchObject({ effect: 'allow', enabled: false, user_tag_ids: [7], resource_tag_ids: [12], permissions: ['insights.usage.read'] })
 
   await page.getByRole('button', { name: '新建策略' }).click()
   const dialog = page.getByRole('dialog')
   const userTagChoices = dialog.locator('[data-access-panel="user-tags"] label')
   const resourceTagChoices = dialog.locator('[data-access-panel="resource-tags"] label')
+  const userTagPanel = dialog.locator('[data-access-panel="user-tags"]')
+  const resourceTagPanel = dialog.locator('[data-access-panel="resource-tags"]')
+  const permissionPanel = dialog.locator('[data-access-panel="permissions"]')
+  const [userTagBox, resourceTagBox, permissionBox] = await Promise.all([
+    userTagPanel.boundingBox(), resourceTagPanel.boundingBox(), permissionPanel.boundingBox(),
+  ])
+  expect(userTagBox).not.toBeNull()
+  expect(resourceTagBox).not.toBeNull()
+  expect(permissionBox).not.toBeNull()
+  expect(userTagBox!.width).toBeGreaterThan(resourceTagBox!.width)
+  expect(resourceTagBox!.y).toBeGreaterThanOrEqual(userTagBox!.y + userTagBox!.height)
+  expect(Math.abs(resourceTagBox!.y - permissionBox!.y)).toBeLessThanOrEqual(1)
+  expect(permissionBox!.x).toBeGreaterThan(resourceTagBox!.x)
   await expect(userTagChoices.nth(0)).toContainText('所有用户')
   await expect(userTagChoices.nth(0)).toContainText('内置')
   await expect(userTagChoices.nth(1)).toContainText('未分组用户')
@@ -367,17 +383,46 @@ test('authorization policies support allow, deny, enabled and direct toggling', 
   await expect(resourceTagChoices.nth(1)).toContainText('未分组凭证')
   await dialog.locator('#policy-name').fill('Block guests')
   await dialog.locator('#policy-effect').click()
-  await page.getByRole('option', { name: '拒绝访问' }).click()
+  await page.getByRole('option', { name: '拒绝', exact: true }).click()
   await dialog.locator('#policy-enabled').click()
   const submit = dialog.getByRole('button', { name: '创建', exact: true })
   await expect(submit).toBeDisabled()
   await userTagChoices.filter({ hasText: 'VIP' }).getByRole('checkbox').click()
   await expect(submit).toBeDisabled()
+  await permissionPanel.getByRole('checkbox', { name: '查看用量分析', exact: true }).click()
+  await expect(submit).toBeEnabled()
   await resourceTagChoices.filter({ hasText: 'Production' }).getByRole('checkbox').click()
   await expect(submit).toBeEnabled()
   await submit.click()
   await expect.poll(() => created).not.toBeNull()
-  expect(created).toMatchObject({ name: 'Block guests', effect: 'deny', enabled: false, user_tag_ids: [7], resource_tag_ids: [12] })
+  expect(created).toMatchObject({ name: 'Block guests', effect: 'deny', enabled: false, user_tag_ids: [7], resource_tag_ids: [12], permissions: ['insights.usage.read'] })
+})
+
+test('built-in administrator policy stays read-only', async ({ page }) => {
+  await mockAdmin(page)
+  const systemPolicy = {
+    id: 1, name: '全局管理员权限', description: '拥有全部平台管理权限', effect: 'allow', enabled: true,
+    created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00',
+    user_tag_ids: [-3], resource_tag_ids: [], permissions: ['*'], system_key: 'administrator', is_system: true,
+  }
+  await page.route(url => url.pathname.startsWith('/api/access/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/access/policies' && request.method() === 'GET') {
+      return route.fulfill({ json: { items: [systemPolicy], sync: emptySync, permission_catalog: permissionCatalog } })
+    }
+    if (path === '/api/access/user-tags') return route.fulfill({ json: { items: userTags, sync: emptySync } })
+    if (path === '/api/access/resource-tags') return route.fulfill({ json: { items: resourceTags, sync: emptySync } })
+    return route.fulfill({ json: { items: [], sync: emptySync } })
+  })
+
+  await page.goto('/admin/access-policies')
+  const row = page.locator('tbody tr').filter({ hasText: '全局管理员权限' })
+  await expect(row).toContainText('内置')
+  await expect(row).toContainText('全部权限')
+  await expect(row.getByRole('switch')).toBeDisabled()
+  await expect(row.getByRole('button')).toHaveCount(0)
+  await expect(row).toContainText('只读')
 })
 
 test('user editor saves user tag membership through tag_ids', async ({ page }) => {

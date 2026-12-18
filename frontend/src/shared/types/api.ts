@@ -7,7 +7,6 @@ export interface UserTagSummary {
   description: string
   system_key: string
   is_system: boolean
-  permissions: string[]
 }
 
 export interface AuthUser {
@@ -22,10 +21,9 @@ export interface AuthUser {
   oidc_bound: boolean
   can_change_password: boolean
   must_change_password: boolean
-  can_view_account_status: boolean
-  can_view_usage_history: boolean
   tags: UserTagSummary[]
   permissions: string[]
+  denied_permissions: string[]
 }
 
 export interface PermissionDefinition {
@@ -95,8 +93,6 @@ export interface SettingsResponse extends BrandingResponse {
   batch_size: number
   poll_interval_seconds: number
   retry_interval_seconds: number
-  allow_user_account_status: boolean
-  allow_user_usage_history: boolean
   usage_detail_retention_days: number
   cas_enabled: boolean
   cas_default_login: boolean
@@ -134,8 +130,6 @@ export interface SettingsUpdatePayload {
   batch_size?: number
   poll_interval_seconds?: number
   retry_interval_seconds?: number
-  allow_user_account_status?: boolean
-  allow_user_usage_history?: boolean
   usage_detail_retention_days?: number
   cas_enabled?: boolean
   cas_default_login?: boolean
@@ -504,7 +498,7 @@ export interface CodexKeeperBulkDeleteResponse {
 }
 
 export interface UsageFilters {
-  scope?: 'admin' | 'account' | 'shared' | undefined
+  scope?: 'admin' | 'account' | undefined
   start?: string | undefined
   end?: string | undefined
   user_id?: number | undefined

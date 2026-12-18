@@ -107,8 +107,6 @@ const settingsForm = reactive({
   batch_size: 100,
   poll_interval_seconds: 2,
   retry_interval_seconds: 10,
-  allow_user_account_status: false,
-  allow_user_usage_history: false,
   usage_detail_retention_days: 90,
   cas_enabled: false,
   sso_default_login: '' as SSODefaultLogin,
@@ -205,8 +203,6 @@ async function loadSystemSettings() {
     settingsForm.batch_size = settings.batch_size
     settingsForm.poll_interval_seconds = settings.poll_interval_seconds
     settingsForm.retry_interval_seconds = settings.retry_interval_seconds
-    settingsForm.allow_user_account_status = settings.allow_user_account_status
-    settingsForm.allow_user_usage_history = settings.allow_user_usage_history
     settingsForm.usage_detail_retention_days = settings.usage_detail_retention_days
     settingsForm.cas_enabled = settings.cas_enabled
     settingsForm.sso_default_login = settings.sso_default_login ?? (settings.cas_default_login ? 'cas' : '')
@@ -283,8 +279,6 @@ async function saveSystemSettings() {
     batch_size: settingsForm.batch_size,
     poll_interval_seconds: settingsForm.poll_interval_seconds,
     retry_interval_seconds: settingsForm.retry_interval_seconds,
-    allow_user_account_status: settingsForm.allow_user_account_status,
-    allow_user_usage_history: settingsForm.allow_user_usage_history,
     usage_detail_retention_days: settingsForm.usage_detail_retention_days,
     cas_enabled: settingsForm.cas_enabled,
     sso_default_login: settingsForm.sso_default_login,
@@ -536,20 +530,6 @@ onMounted(() => {
                         </InputGroupAddon>
                       </InputGroup>
                       <FieldDescription>{{ t('用于访问 CLIProxyAPI 管理接口。', 'Used to access CLIProxyAPI management APIs.') }}</FieldDescription>
-                    </Field>
-                  </FieldGroup>
-                </FieldSet>
-
-                <FieldSet class="settings-section">
-                  <FieldLegend>{{ t('访问配置', 'Access control') }}</FieldLegend>
-                  <FieldGroup class="settings-switch-list">
-                    <Field orientation="horizontal" class="settings-switch">
-                      <FieldContent><FieldTitle>{{ t('允许普通用户查看凭证状态', 'Allow standard users to view credential status') }}</FieldTitle><FieldDescription>{{ t('普通用户仅能只读查看凭证状态。', 'Standard users receive read-only credential status access.') }}</FieldDescription></FieldContent>
-                      <Switch v-model="settingsForm.allow_user_account_status" />
-                    </Field>
-                    <Field orientation="horizontal" class="settings-switch">
-                      <FieldContent><FieldTitle>{{ t('允许用户查看历史用量', 'Allow users to view usage history') }}</FieldTitle><FieldDescription>{{ t('开放只读历史用量面板，不提供请求明细跳转。', 'Expose the read-only usage history dashboard without record links.') }}</FieldDescription></FieldContent>
-                      <Switch v-model="settingsForm.allow_user_usage_history" />
                     </Field>
                   </FieldGroup>
                 </FieldSet>

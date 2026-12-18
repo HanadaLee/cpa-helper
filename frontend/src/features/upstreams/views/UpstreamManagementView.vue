@@ -219,6 +219,7 @@ const mutatingKey = ref('')
 const loadError = ref('')
 const apiVersion = ref(0)
 const configRevision = ref('')
+const usageSourceKeys = ref<Partial<Record<UpstreamSection, string[][]>>>({})
 const usageResponse = ref<UpstreamUsageResponse | null>(null)
 const usageLoading = ref(false)
 const usageError = ref('')
@@ -469,11 +470,23 @@ function usageForRow(row: UpstreamTableRow): UpstreamUsageRow | null {
   return usageResponse.value?.sections[row.section]?.[row.index] ?? null
 }
 
+function sourceKeysForRow(row: UpstreamTableRow): string[] {
+  const configured = usageSourceKeys.value[row.section]?.[row.index]
+  if (Array.isArray(configured) && configured.length) {
+    return configured.filter((key): key is string => typeof key === 'string' && key.length > 0)
+  }
+  const usage = usageForRow(row)
+  if (Array.isArray(usage?.source_keys) && usage.source_keys.length) {
+    return usage.source_keys.filter((key): key is string => typeof key === 'string' && key.length > 0)
+  }
+  return usage?.source_key ? [usage.source_key] : []
+}
+
 function openInsightShortcut(path: '/admin/usage' | '/admin/billing' | '/admin/records', row: UpstreamTableRow) {
   const query: Record<string, string> = {}
-  const sourceKey = usageForRow(row)?.source_key
-  if (sourceKey) {
-    query.source_key = sourceKey
+  const sourceKeys = sourceKeysForRow(row)
+  if (sourceKeys.length) {
+    query.source_key = sourceKeys.join(',')
     query.source_label = upstreamTitle(row.section, row.item, row.index)
   }
   void router.push({ path, query })
@@ -561,6 +574,7 @@ async function loadUpstreams(showSuccess = false) {
     const next = await listUpstreamSections()
     const previousRevision = configRevision.value
     for (const name of upstreamSectionNames) sections[name] = next.sections[name]
+    usageSourceKeys.value = next.usageSourceKeys
     apiVersion.value = next.apiVersion
     configRevision.value = next.revision
     if (previousRevision !== next.revision) invalidateUsage()
@@ -1690,7 +1704,7 @@ void loadTagMemberships()
                             <span>{{ t('编辑', 'Edit') }}</span>
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
-                        <template v-if="hasInsightShortcuts && usageForRow(row)?.source_key">
+                        <template v-if="hasInsightShortcuts && sourceKeysForRow(row).length">
                           <DropdownMenuSeparator />
                           <DropdownMenuGroup>
                             <DropdownMenuItem v-if="canViewUsageInsights" @select="openInsightShortcut('/admin/usage', row)">

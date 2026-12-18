@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from '@lucide/vue'
+import { Lock, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -39,8 +39,18 @@ import {
 } from '@/features/access/api/accessApi'
 import { accessTagDescription, accessTagName, isSystemAccessTag, orderAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
+import type { PermissionDefinition } from '@/shared/types/api'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatDateTime } from '@/shared/utils/format'
+
+const PERMISSION_GROUP_ORDER = ['insights', 'credentials', 'access', 'resources', 'system'] as const
+const PERMISSION_GROUP_LABELS: Record<string, [string, string]> = {
+  insights: ['洞察', 'Insights'],
+  credentials: ['凭证与资源分配', 'Credentials and assignment'],
+  access: ['访问控制', 'Access control'],
+  resources: ['网关资源', 'Gateway resources'],
+  system: ['系统', 'System'],
+}
 
 const { errorText, t } = useI18n()
 const confirm = useConfirmDialog()
@@ -61,11 +71,31 @@ const formEffect = ref<'allow' | 'deny'>('allow')
 const formEnabled = ref(true)
 const selectedUserTagIds = ref<number[]>([])
 const selectedResourceTagIds = ref<number[]>([])
+const selectedPermissionKeys = ref<string[]>([])
+const permissionCatalog = ref<PermissionDefinition[]>([])
 
 const userTagById = computed(() => new Map(userTags.value.map(tag => [tag.id, tag])))
 const resourceTagById = computed(() => new Map(resourceTags.value.map(tag => [tag.id, tag])))
+const permissionByKey = computed(() => new Map(permissionCatalog.value.map(item => [item.key, item])))
 const orderedUserTags = computed(() => orderAccessTags(userTags.value))
 const orderedResourceTags = computed(() => orderAccessTags(resourceTags.value))
+const permissionGroups = computed(() => {
+  const grouped = new Map<string, PermissionDefinition[]>()
+  for (const permission of permissionCatalog.value) {
+    const group = grouped.get(permission.group) ?? []
+    group.push(permission)
+    grouped.set(permission.group, group)
+  }
+  const ordered = [...PERMISSION_GROUP_ORDER, ...grouped.keys()].filter((group, index, values) => values.indexOf(group) === index)
+  return ordered.flatMap((group) => {
+    const items = grouped.get(group)
+    return items?.length ? [{ key: group, items }] : []
+  })
+})
+const allPermissionsSelected = computed(() => (
+  permissionCatalog.value.length > 0
+  && permissionCatalog.value.every(item => selectedPermissionKeys.value.includes(item.key))
+))
 const filteredPolicies = computed(() => {
   const query = search.value.trim().toLowerCase()
   if (!query) return policies.value
@@ -84,6 +114,7 @@ function policyPayload(policy: AccessPolicy, enabled = policy.enabled): AccessPo
     enabled,
     user_tag_ids: [...policy.user_tag_ids],
     resource_tag_ids: [...policy.resource_tag_ids],
+    permissions: [...(policy.permissions ?? [])],
   }
 }
 
@@ -96,6 +127,29 @@ function tagNames(ids: number[], lookup: Map<number, AccessUserTag | AccessResou
   return names.length <= 3 ? names.join('、') : `${names.slice(0, 3).join('、')} +${names.length - 3}`
 }
 
+function permissionLabel(permission: PermissionDefinition): string {
+  return t(permission.label, permission.label_en)
+}
+
+function permissionDescription(permission: PermissionDefinition): string {
+  return t(permission.description, permission.description_en)
+}
+
+function permissionGroupLabel(group: string): string {
+  const label = PERMISSION_GROUP_LABELS[group]
+  return label ? t(label[0], label[1]) : group
+}
+
+function permissionNames(keys: string[]): string {
+  if (!keys.length) return '—'
+  if (keys.includes('*')) return t('全部权限', 'All permissions')
+  const names = keys.map(key => {
+    const permission = permissionByKey.value.get(key)
+    return permission ? permissionLabel(permission) : key
+  })
+  return names.length <= 2 ? names.join('、') : `${names.slice(0, 2).join('、')} +${names.length - 2}`
+}
+
 async function load() {
   loading.value = true
   try {
@@ -106,6 +160,7 @@ async function load() {
     sync.value = policyResponse.sync
     userTags.value = Array.isArray(userTagResponse.items) ? userTagResponse.items : []
     resourceTags.value = Array.isArray(resourceTagResponse.items) ? resourceTagResponse.items : []
+    permissionCatalog.value = Array.isArray(policyResponse.permission_catalog) ? policyResponse.permission_catalog : []
   } catch (error) {
     toast.error(errorText(error, '加载授权策略失败', 'Failed to load authorization policies'))
   } finally {
@@ -139,10 +194,12 @@ function openCreate() {
   formEnabled.value = true
   selectedUserTagIds.value = []
   selectedResourceTagIds.value = []
+  selectedPermissionKeys.value = []
   editorOpen.value = true
 }
 
 function openEdit(policy: AccessPolicy) {
+  if (policy.is_system) return
   editingId.value = policy.id
   formName.value = policy.name
   formDescription.value = policy.description
@@ -150,6 +207,7 @@ function openEdit(policy: AccessPolicy) {
   formEnabled.value = policy.enabled
   selectedUserTagIds.value = [...policy.user_tag_ids]
   selectedResourceTagIds.value = [...policy.resource_tag_ids]
+  selectedPermissionKeys.value = (policy.permissions ?? []).filter(permission => permission !== '*')
   editorOpen.value = true
 }
 
@@ -162,14 +220,26 @@ function toggleId(target: number[], id: number, checked: boolean | 'indeterminat
   }
 }
 
+function togglePermission(key: string, checked: boolean | 'indeterminate') {
+  if (checked === true) {
+    if (!selectedPermissionKeys.value.includes(key)) selectedPermissionKeys.value.push(key)
+  } else {
+    selectedPermissionKeys.value = selectedPermissionKeys.value.filter(item => item !== key)
+  }
+}
+
+function toggleAllPermissions(checked: boolean | 'indeterminate') {
+  selectedPermissionKeys.value = checked === true ? permissionCatalog.value.map(item => item.key) : []
+}
+
 async function savePolicy() {
   const name = formName.value.trim()
   if (!name) {
     toast.error(t('请输入策略名称', 'Policy name is required'))
     return
   }
-  if (!selectedUserTagIds.value.length || !selectedResourceTagIds.value.length) {
-    toast.error(t('请至少选择一个用户标签和一个资源标签', 'Select at least one user tag and one resource tag'))
+  if (!selectedUserTagIds.value.length || (!selectedResourceTagIds.value.length && !selectedPermissionKeys.value.length)) {
+    toast.error(t('请至少选择一个用户标签，并选择资源标签或权限类型之一', 'Select at least one user tag and either a resource tag or permission type'))
     return
   }
   if (saving.value) return
@@ -182,6 +252,7 @@ async function savePolicy() {
       enabled: formEnabled.value,
       user_tag_ids: [...selectedUserTagIds.value],
       resource_tag_ids: [...selectedResourceTagIds.value],
+      permissions: [...selectedPermissionKeys.value],
     }
     const response = editingId.value === null
       ? await createAccessPolicy(payload)
@@ -201,6 +272,7 @@ async function savePolicy() {
 }
 
 async function togglePolicy(policy: AccessPolicy, enabled: boolean) {
+  if (policy.is_system) return
   if (togglingId.value !== null) return
   togglingId.value = policy.id
   try {
@@ -221,9 +293,10 @@ async function togglePolicy(policy: AccessPolicy, enabled: boolean) {
 }
 
 function removePolicy(policy: AccessPolicy) {
+  if (policy.is_system) return
   confirm.warning({
     title: t(`删除策略「${policy.name}」`, `Delete policy ${policy.name}`),
-    content: t('删除后，该策略授予或拒绝的访问权限会立即从 CPA Core 同步更新。', 'Deleting this policy immediately updates permissions synchronized to CPA Core.'),
+    content: t('删除后，该策略授予或拒绝的平台权限与资源访问会立即生效，相关网关资源授权会同步到 CPA Core。', 'Deleting this policy immediately changes platform permissions and resource access; related gateway authorization is synchronized to CPA Core.'),
     positiveText: t('删除', 'Delete'),
     onPositiveClick: async () => {
       try {
@@ -272,31 +345,35 @@ onMounted(load)
         </InputGroup>
         <Badge variant="secondary" class="ml-auto tabular-nums">{{ policies.length }}</Badge>
       </div>
-      <Table class="min-w-[940px]">
+      <Table class="min-w-[1080px]">
         <TableHeader>
           <TableRow>
-            <TableHead class="w-[21%]">{{ t('策略', 'Policy') }}</TableHead>
-            <TableHead class="w-[8%]">{{ t('效果', 'Effect') }}</TableHead>
-            <TableHead class="w-[21%]">{{ t('用户标签', 'User tags') }}</TableHead>
-            <TableHead class="w-[21%]">{{ t('资源标签', 'Resource tags') }}</TableHead>
-            <TableHead class="w-[9%]">{{ t('状态', 'Status') }}</TableHead>
-            <TableHead class="w-[12%]">{{ t('更新时间', 'Updated') }}</TableHead>
+            <TableHead class="w-[18%]">{{ t('策略', 'Policy') }}</TableHead>
+            <TableHead class="w-[7%]">{{ t('效果', 'Effect') }}</TableHead>
+            <TableHead class="w-[16%]">{{ t('用户标签', 'User tags') }}</TableHead>
+            <TableHead class="w-[16%]">{{ t('资源标签', 'Resource tags') }}</TableHead>
+            <TableHead class="w-[18%]">{{ t('权限类型', 'Permission types') }}</TableHead>
+            <TableHead class="w-[7%]">{{ t('状态', 'Status') }}</TableHead>
+            <TableHead class="w-[10%]">{{ t('更新时间', 'Updated') }}</TableHead>
             <TableHead class="w-20"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           <template v-if="loading && !policies.length">
             <TableRow v-for="rowIndex in 4" :key="rowIndex">
-              <TableCell v-for="columnIndex in 7" :key="columnIndex"><Skeleton class="h-4 w-full" /></TableCell>
+              <TableCell v-for="columnIndex in 8" :key="columnIndex"><Skeleton class="h-4 w-full" /></TableCell>
             </TableRow>
           </template>
-          <TableEmpty v-else-if="!filteredPolicies.length" :colspan="7">
+          <TableEmpty v-else-if="!filteredPolicies.length" :colspan="8">
             {{ search.trim() ? t('没有匹配的授权策略', 'No matching authorization policies') : t('暂无授权策略', 'No authorization policies yet') }}
           </TableEmpty>
           <TableRow v-for="policy in filteredPolicies" v-else :key="policy.id">
             <TableCell>
               <div class="flex min-w-0 flex-col gap-0.5">
-                <span class="truncate font-medium" :title="policy.name">{{ policy.name }}</span>
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <span class="truncate font-medium" :title="policy.name">{{ policy.name }}</span>
+                  <Badge v-if="policy.is_system" variant="outline" class="shrink-0">{{ t('内置', 'Built-in') }}</Badge>
+                </span>
                 <span class="max-w-52 truncate text-xs text-muted-foreground" :title="policy.description">{{ policy.description || '—' }}</span>
               </div>
             </TableCell>
@@ -307,10 +384,11 @@ onMounted(load)
             </TableCell>
             <TableCell><span class="block max-w-52 truncate text-muted-foreground" :title="tagNames(policy.user_tag_ids, userTagById)">{{ tagNames(policy.user_tag_ids, userTagById) }}</span></TableCell>
             <TableCell><span class="block max-w-52 truncate text-muted-foreground" :title="tagNames(policy.resource_tag_ids, resourceTagById)">{{ tagNames(policy.resource_tag_ids, resourceTagById) }}</span></TableCell>
+            <TableCell><span class="block max-w-52 truncate text-muted-foreground" :title="permissionNames(policy.permissions ?? [])">{{ permissionNames(policy.permissions ?? []) }}</span></TableCell>
             <TableCell>
               <Switch
                 :model-value="policy.enabled"
-                :disabled="togglingId !== null"
+                :disabled="policy.is_system || togglingId !== null"
                 :aria-busy="togglingId === policy.id"
                 :aria-label="t(`${policy.enabled ? '停用' : '启用'} ${policy.name}`, `${policy.enabled ? 'Disable' : 'Enable'} ${policy.name}`)"
                 @update:model-value="togglePolicy(policy, $event)"
@@ -318,8 +396,13 @@ onMounted(load)
             </TableCell>
             <TableCell><span class="text-xs text-muted-foreground">{{ formatDateTime(policy.updated_at) }}</span></TableCell>
             <TableCell class="text-right">
-              <Button variant="ghost" size="icon-sm" :aria-label="t(`编辑 ${policy.name}`, `Edit ${policy.name}`)" @click="openEdit(policy)"><Pencil /></Button>
-              <Button variant="ghost" size="icon-sm" :aria-label="t(`删除 ${policy.name}`, `Delete ${policy.name}`)" @click="removePolicy(policy)"><Trash2 /></Button>
+              <span v-if="policy.is_system" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Lock class="size-3" aria-hidden="true" />{{ t('只读', 'Read-only') }}
+              </span>
+              <template v-else>
+                <Button variant="ghost" size="icon-sm" :aria-label="t(`编辑 ${policy.name}`, `Edit ${policy.name}`)" @click="openEdit(policy)"><Pencil /></Button>
+                <Button variant="ghost" size="icon-sm" :aria-label="t(`删除 ${policy.name}`, `Delete ${policy.name}`)" @click="removePolicy(policy)"><Trash2 /></Button>
+              </template>
             </TableCell>
           </TableRow>
         </TableBody>
@@ -330,7 +413,7 @@ onMounted(load)
       <DialogContent class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>{{ editingId === null ? t('新建授权策略', 'New authorization policy') : t('编辑授权策略', 'Edit authorization policy') }}</DialogTitle>
-          <DialogDescription>{{ t('选择命中的用户标签与资源标签，并指定允许或拒绝访问。', 'Match user tags with resource tags and allow or deny access.') }}</DialogDescription>
+          <DialogDescription>{{ t('选择命中的用户标签，并按需配置资源标签与权限类型。权限类型按用户标签全局生效，资源标签控制凭证与上游访问。', 'Select user tags and optionally configure resource tags and permission types. Permissions apply globally to the selected user tags, while resource tags control credential and upstream access.') }}</DialogDescription>
         </DialogHeader>
         <form class="flex flex-col gap-4" @submit.prevent="savePolicy">
           <FieldGroup>
@@ -345,8 +428,8 @@ onMounted(load)
                   <SelectTrigger id="policy-effect" class="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value="allow">{{ t('允许访问', 'Allow access') }}</SelectItem>
-                      <SelectItem value="deny">{{ t('拒绝访问', 'Deny access') }}</SelectItem>
+                      <SelectItem value="allow">{{ t('允许', 'Allow') }}</SelectItem>
+                      <SelectItem value="deny">{{ t('拒绝', 'Deny') }}</SelectItem>
                     </SelectGroup>
                   </SelectContent>
                 </Select>
@@ -359,19 +442,19 @@ onMounted(load)
             <Field orientation="horizontal" class="rounded-lg border border-border px-3 py-2.5">
               <FieldContent>
                 <FieldLabel for="policy-enabled">{{ t('启用策略', 'Enable policy') }}</FieldLabel>
-                <FieldDescription>{{ t('停用后保留配置，但不会参与资源授权判定。', 'Keep the configuration without applying it to access decisions.') }}</FieldDescription>
+                <FieldDescription>{{ t('停用后保留配置，但不会参与资源或权限判定。', 'Keep the configuration without applying it to resource or permission decisions.') }}</FieldDescription>
               </FieldContent>
               <Switch id="policy-enabled" v-model="formEnabled" :disabled="saving" />
             </Field>
           </FieldGroup>
 
-          <div class="grid gap-3 md:grid-cols-2">
+          <div class="flex flex-col gap-3">
             <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border" data-access-panel="user-tags">
               <div class="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
                 <span class="text-sm font-medium">{{ t('用户标签', 'User tags') }}</span>
                 <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedUserTagIds.length }} / {{ orderedUserTags.length }}</Badge>
               </div>
-              <div class="h-52 space-y-1 overflow-y-auto p-2">
+              <div class="grid max-h-48 gap-1 overflow-y-auto p-2 sm:grid-cols-2">
                 <label v-for="tag in orderedUserTags" :key="tag.id" class="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60">
                   <Checkbox class="mt-0.5" :model-value="selectedUserTagIds.includes(tag.id)" :disabled="saving" @update:model-value="toggleId(selectedUserTagIds, tag.id, $event)" />
                   <span class="min-w-0 flex-1">
@@ -386,30 +469,72 @@ onMounted(load)
               </div>
             </section>
 
-            <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border" data-access-panel="resource-tags">
-              <div class="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
-                <span class="text-sm font-medium">{{ t('资源标签', 'Resource tags') }}</span>
-                <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedResourceTagIds.length }} / {{ orderedResourceTags.length }}</Badge>
-              </div>
-              <div class="h-52 space-y-1 overflow-y-auto p-2">
-                <label v-for="tag in orderedResourceTags" :key="tag.id" class="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60">
-                  <Checkbox class="mt-0.5" :model-value="selectedResourceTagIds.includes(tag.id)" :disabled="saving" @update:model-value="toggleId(selectedResourceTagIds, tag.id, $event)" />
-                  <span class="min-w-0 flex-1">
-                    <span class="flex min-w-0 items-center gap-1.5">
-                      <span class="truncate text-sm font-medium">{{ accessTagName(tag, t) }}</span>
-                      <Badge v-if="isSystemAccessTag(tag)" variant="outline" class="shrink-0">{{ t('内置', 'Built-in') }}</Badge>
+            <p class="text-xs text-muted-foreground">{{ t('资源标签仅控制凭证和上游访问；权限类型按选中的用户标签全局生效。', 'Resource tags only control credential and upstream access; permission types apply globally to the selected user tags.') }}</p>
+
+            <div class="grid gap-3 md:grid-cols-2">
+              <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border" data-access-panel="resource-tags">
+                <div class="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
+                  <span class="text-sm font-medium">{{ t('资源标签', 'Resource tags') }}</span>
+                  <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedResourceTagIds.length }} / {{ orderedResourceTags.length }}</Badge>
+                </div>
+                <div class="h-64 space-y-1 overflow-y-auto p-2">
+                  <label v-for="tag in orderedResourceTags" :key="tag.id" class="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60">
+                    <Checkbox class="mt-0.5" :model-value="selectedResourceTagIds.includes(tag.id)" :disabled="saving" @update:model-value="toggleId(selectedResourceTagIds, tag.id, $event)" />
+                    <span class="min-w-0 flex-1">
+                      <span class="flex min-w-0 items-center gap-1.5">
+                        <span class="truncate text-sm font-medium">{{ accessTagName(tag, t) }}</span>
+                        <Badge v-if="isSystemAccessTag(tag)" variant="outline" class="shrink-0">{{ t('内置', 'Built-in') }}</Badge>
+                      </span>
+                      <span class="block truncate text-xs text-muted-foreground">{{ accessTagDescription(tag, t) || '—' }}</span>
                     </span>
-                    <span class="block truncate text-xs text-muted-foreground">{{ accessTagDescription(tag, t) || '—' }}</span>
-                  </span>
-                </label>
-                <div v-if="!orderedResourceTags.length" class="flex h-40 items-center justify-center px-3 text-center text-sm text-muted-foreground">{{ t('请先在「标签管理」中创建资源标签。', 'Create a resource tag in Tag Management first.') }}</div>
-              </div>
-            </section>
+                  </label>
+                  <div v-if="!orderedResourceTags.length" class="flex h-48 items-center justify-center px-3 text-center text-sm text-muted-foreground">{{ t('请先在「标签管理」中创建资源标签。', 'Create a resource tag in Tag Management first.') }}</div>
+                </div>
+              </section>
+
+              <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border" data-access-panel="permissions">
+                <div class="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
+                  <span class="text-sm font-medium">{{ t('权限类型', 'Permission types') }}</span>
+                  <Badge variant="secondary" class="ml-auto tabular-nums">{{ selectedPermissionKeys.length }} / {{ permissionCatalog.length }}</Badge>
+                  <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                    <Checkbox
+                      :model-value="allPermissionsSelected"
+                      :disabled="saving || !permissionCatalog.length"
+                      :aria-label="t('选择全部权限类型', 'Select all permission types')"
+                      @update:model-value="toggleAllPermissions"
+                    />
+                    {{ t('全选', 'All') }}
+                  </label>
+                </div>
+                <div class="h-64 overflow-y-auto p-2">
+                  <div v-if="permissionGroups.length" class="permission-groups">
+                    <section v-for="group in permissionGroups" :key="group.key" class="permission-group">
+                      <h3>{{ permissionGroupLabel(group.key) }}</h3>
+                      <div class="grid gap-2">
+                        <label v-for="permission in group.items" :key="permission.key" class="permission-row">
+                          <Checkbox
+                            :model-value="selectedPermissionKeys.includes(permission.key)"
+                            :disabled="saving"
+                            :aria-label="permissionLabel(permission)"
+                            @update:model-value="togglePermission(permission.key, $event)"
+                          />
+                          <span class="min-w-0 flex-1">
+                            <strong>{{ permissionLabel(permission) }}</strong>
+                            <small>{{ permissionDescription(permission) }}</small>
+                          </span>
+                        </label>
+                      </div>
+                    </section>
+                  </div>
+                  <p v-else class="px-2 py-8 text-center text-sm text-muted-foreground">{{ t('没有可配置的权限类型。', 'No permission types are available.') }}</p>
+                </div>
+              </section>
+            </div>
           </div>
 
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="editorOpen = false">{{ t('取消', 'Cancel') }}</Button>
-            <Button type="submit" :disabled="saving || !formName.trim() || !selectedUserTagIds.length || !selectedResourceTagIds.length">
+            <Button type="submit" :disabled="saving || !formName.trim() || !selectedUserTagIds.length || (!selectedResourceTagIds.length && !selectedPermissionKeys.length)">
               <Spinner v-if="saving" data-icon="inline-start" />{{ editingId === null ? t('创建', 'Create') : t('保存', 'Save') }}
             </Button>
           </DialogFooter>
@@ -418,3 +543,55 @@ onMounted(load)
     </Dialog>
   </section>
 </template>
+
+<style scoped>
+.permission-groups {
+  display: grid;
+  gap: 10px;
+}
+
+.permission-group {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in oklch, var(--muted) 25%, transparent);
+}
+
+.permission-group h3 {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.permission-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background);
+  cursor: pointer;
+}
+
+.permission-row strong,
+.permission-row small {
+  display: block;
+}
+
+.permission-row strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.permission-row small {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.4;
+}
+</style>

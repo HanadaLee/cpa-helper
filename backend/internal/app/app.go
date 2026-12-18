@@ -629,8 +629,6 @@ type AppConfig struct {
 	BrandNameEN                string                      `json:"brand_name_en"`
 	BrandSubtitleZH            string                      `json:"brand_subtitle_zh"`
 	BrandSubtitleEN            string                      `json:"brand_subtitle_en"`
-	AllowUserAccountStatus     bool                        `json:"allow_user_account_status"`
-	AllowUserUsageHistory      bool                        `json:"allow_user_usage_history"`
 	UsageDetailRetentionDays   int                         `json:"usage_detail_retention_days"`
 	CAS                        CASConfig                   `json:"cas"`
 	OIDC                       OIDCConfig                  `json:"oidc"`
@@ -708,15 +706,15 @@ func (a *App) loadConfig(ctx context.Context) (AppConfig, error) {
 		       poll_interval_seconds, retry_interval_seconds, codex_keeper_settings,
 		       codex_keeper_priority_rules, litellm_proxy_enabled, litellm_proxy_url,
 		       model_request_url, model_request_extra_endpoints, cpamc_url,
-		       brand_name_zh, brand_name_en, brand_subtitle_zh, brand_subtitle_en, allow_user_account_status,
-		       allow_user_usage_history, usage_detail_retention_days,
+		       brand_name_zh, brand_name_en, brand_subtitle_zh, brand_subtitle_en,
+		       usage_detail_retention_days,
 		       cas_enabled, cas_default_login, cas_base_url, cas_validation_url, cas_validation_host,
 		       cas_public_url, cas_auto_create_users,
 		       new_user_quota_unlimited, new_user_quota_daily_usd, new_user_quota_weekly_usd,
 		       session_secret, oidc_settings, sso_default_login
 		FROM app_settings WHERE id = 1
 	`)
-	var collectorEnabled, litellmProxyEnabled, allowUserAccountStatus, allowUserUsageHistory bool
+	var collectorEnabled, litellmProxyEnabled bool
 	var casEnabled, casDefaultLogin, casAutoCreateUsers, newUserQuotaUnlimited bool
 	var cliaproxyURL, managementKey, queueName, keeperJSON, rulesJSON, litellmProxyURL, modelRequestURL, modelRequestExtraEndpointsJSON, cpamcURL, brandNameZH, brandNameEN, brandSubtitleZH, brandSubtitleEN, sessionSecret string
 	var casBaseURL, casValidationURL, casValidationHost, casPublicURL string
@@ -724,7 +722,7 @@ func (a *App) loadConfig(ctx context.Context) (AppConfig, error) {
 	var batchSize, usageDetailRetentionDays int
 	var pollInterval, retryInterval float64
 	var newUserQuotaDailyUSD, newUserQuotaWeeklyUSD float64
-	if err := row.Scan(&collectorEnabled, &cliaproxyURL, &managementKey, &queueName, &batchSize, &pollInterval, &retryInterval, &keeperJSON, &rulesJSON, &litellmProxyEnabled, &litellmProxyURL, &modelRequestURL, &modelRequestExtraEndpointsJSON, &cpamcURL, &brandNameZH, &brandNameEN, &brandSubtitleZH, &brandSubtitleEN, &allowUserAccountStatus, &allowUserUsageHistory, &usageDetailRetentionDays, &casEnabled, &casDefaultLogin, &casBaseURL, &casValidationURL, &casValidationHost, &casPublicURL, &casAutoCreateUsers, &newUserQuotaUnlimited, &newUserQuotaDailyUSD, &newUserQuotaWeeklyUSD, &sessionSecret, &oidcJSON, &ssoDefaultLogin); err != nil {
+	if err := row.Scan(&collectorEnabled, &cliaproxyURL, &managementKey, &queueName, &batchSize, &pollInterval, &retryInterval, &keeperJSON, &rulesJSON, &litellmProxyEnabled, &litellmProxyURL, &modelRequestURL, &modelRequestExtraEndpointsJSON, &cpamcURL, &brandNameZH, &brandNameEN, &brandSubtitleZH, &brandSubtitleEN, &usageDetailRetentionDays, &casEnabled, &casDefaultLogin, &casBaseURL, &casValidationURL, &casValidationHost, &casPublicURL, &casAutoCreateUsers, &newUserQuotaUnlimited, &newUserQuotaDailyUSD, &newUserQuotaWeeklyUSD, &sessionSecret, &oidcJSON, &ssoDefaultLogin); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return AppConfig{}, fmt.Errorf("%w: app_settings id=1 is missing; run `cpa-helper migrate`", ErrAppSettingsMissing)
 		}
@@ -775,8 +773,6 @@ func (a *App) loadConfig(ctx context.Context) (AppConfig, error) {
 	cfg.BrandNameEN = nonBlank(strings.TrimSpace(brandNameEN), defaultBrandNameEN)
 	cfg.BrandSubtitleZH = nonBlank(strings.TrimSpace(brandSubtitleZH), defaultBrandSubtitleZH)
 	cfg.BrandSubtitleEN = nonBlank(strings.TrimSpace(brandSubtitleEN), defaultBrandSubtitleEN)
-	cfg.AllowUserAccountStatus = allowUserAccountStatus
-	cfg.AllowUserUsageHistory = allowUserUsageHistory
 	cfg.UsageDetailRetentionDays = maxInt(usageDetailRetentionDays, minimumUsageRetentionDays, defaultUsageRetentionDays)
 	cfg.CAS = CASConfig{
 		Enabled:         casEnabled,
@@ -865,15 +861,15 @@ func (a *App) saveConfig(ctx context.Context, cfg AppConfig) error {
 		    codex_keeper_settings = ?, codex_keeper_priority_rules = ?,
 		    litellm_proxy_enabled = ?, litellm_proxy_url = ?,
 		    model_request_url = ?, model_request_extra_endpoints = ?, cpamc_url = ?,
-		    brand_name_zh = ?, brand_name_en = ?, brand_subtitle_zh = ?, brand_subtitle_en = ?, allow_user_account_status = ?,
-		    allow_user_usage_history = ?, usage_detail_retention_days = ?,
+		    brand_name_zh = ?, brand_name_en = ?, brand_subtitle_zh = ?, brand_subtitle_en = ?,
+		    usage_detail_retention_days = ?,
 		    cas_enabled = ?, cas_default_login = ?, cas_base_url = ?, cas_validation_url = ?, cas_validation_host = ?,
 		    cas_public_url = ?, cas_auto_create_users = ?,
 		    oidc_settings = ?, sso_default_login = ?,
 		    new_user_quota_unlimited = ?, new_user_quota_daily_usd = ?, new_user_quota_weekly_usd = ?,
 		    new_user_quota_monthly_usd = 0, new_user_quota_lifetime_usd = 0, session_secret = ?, updated_at = ?
 		WHERE id = 1
-	`, cfg.Collector.Enabled, strings.TrimRight(strings.TrimSpace(cfg.Collector.CLIProxyURL), "/"), strings.TrimSpace(cfg.Collector.ManagementKey), strings.TrimSpace(cfg.Collector.QueueName), cfg.Collector.BatchSize, cfg.Collector.PollIntervalSeconds, cfg.Collector.RetryIntervalSeconds, string(keeperBytes), string(rulesBytes), cfg.PricingSyncProxy.Enabled, strings.TrimSpace(cfg.PricingSyncProxy.ProxyURL), strings.TrimRight(strings.TrimSpace(cfg.ModelRequestURL), "/"), string(extraEndpointBytes), strings.TrimSpace(cfg.CPAMCURL), nonBlank(strings.TrimSpace(cfg.BrandNameZH), defaultBrandNameZH), nonBlank(strings.TrimSpace(cfg.BrandNameEN), defaultBrandNameEN), nonBlank(strings.TrimSpace(cfg.BrandSubtitleZH), defaultBrandSubtitleZH), nonBlank(strings.TrimSpace(cfg.BrandSubtitleEN), defaultBrandSubtitleEN), cfg.AllowUserAccountStatus, cfg.AllowUserUsageHistory, cfg.UsageDetailRetentionDays, cfg.CAS.Enabled, cfg.CAS.DefaultLogin, strings.TrimSpace(cfg.CAS.BaseURL), strings.TrimSpace(cfg.CAS.ValidationURL), strings.TrimSpace(cfg.CAS.ValidationHost), strings.TrimSpace(cfg.CAS.PublicURL), cfg.CAS.AutoCreateUsers, string(oidcBytes), defaultSSOLogin(cfg), cfg.NewUserQuota.Unlimited, cfg.NewUserQuota.DailyUSD, cfg.NewUserQuota.WeeklyUSD, cfg.SessionSecret, dbTime(time.Now()))
+	`, cfg.Collector.Enabled, strings.TrimRight(strings.TrimSpace(cfg.Collector.CLIProxyURL), "/"), strings.TrimSpace(cfg.Collector.ManagementKey), strings.TrimSpace(cfg.Collector.QueueName), cfg.Collector.BatchSize, cfg.Collector.PollIntervalSeconds, cfg.Collector.RetryIntervalSeconds, string(keeperBytes), string(rulesBytes), cfg.PricingSyncProxy.Enabled, strings.TrimSpace(cfg.PricingSyncProxy.ProxyURL), strings.TrimRight(strings.TrimSpace(cfg.ModelRequestURL), "/"), string(extraEndpointBytes), strings.TrimSpace(cfg.CPAMCURL), nonBlank(strings.TrimSpace(cfg.BrandNameZH), defaultBrandNameZH), nonBlank(strings.TrimSpace(cfg.BrandNameEN), defaultBrandNameEN), nonBlank(strings.TrimSpace(cfg.BrandSubtitleZH), defaultBrandSubtitleZH), nonBlank(strings.TrimSpace(cfg.BrandSubtitleEN), defaultBrandSubtitleEN), cfg.UsageDetailRetentionDays, cfg.CAS.Enabled, cfg.CAS.DefaultLogin, strings.TrimSpace(cfg.CAS.BaseURL), strings.TrimSpace(cfg.CAS.ValidationURL), strings.TrimSpace(cfg.CAS.ValidationHost), strings.TrimSpace(cfg.CAS.PublicURL), cfg.CAS.AutoCreateUsers, string(oidcBytes), defaultSSOLogin(cfg), cfg.NewUserQuota.Unlimited, cfg.NewUserQuota.DailyUSD, cfg.NewUserQuota.WeeklyUSD, cfg.SessionSecret, dbTime(time.Now()))
 	return err
 }
 
@@ -1162,27 +1158,24 @@ func readSessionToken(token, secret string) (*security.Identity, bool) {
 }
 
 type AuthUser struct {
-	ID                   int              `json:"id"`
-	Username             string           `json:"username"`
-	Nickname             string           `json:"nickname"`
-	Email                string           `json:"email"`
-	Avatar               string           `json:"avatar"`
-	CreatedAt            string           `json:"created_at"`
-	IsAdmin              bool             `json:"is_admin"`
-	CASBound             bool             `json:"cas_bound"`
-	OIDCBound            bool             `json:"oidc_bound"`
-	CanChangePassword    bool             `json:"can_change_password"`
-	MustChangePassword   bool             `json:"must_change_password"`
-	CanViewAccountStatus bool             `json:"can_view_account_status"`
-	CanViewUsageHistory  bool             `json:"can_view_usage_history"`
-	Tags                 []UserTagSummary `json:"tags"`
-	Permissions          []string         `json:"permissions"`
+	ID                 int              `json:"id"`
+	Username           string           `json:"username"`
+	Nickname           string           `json:"nickname"`
+	Email              string           `json:"email"`
+	Avatar             string           `json:"avatar"`
+	CreatedAt          string           `json:"created_at"`
+	IsAdmin            bool             `json:"is_admin"`
+	CASBound           bool             `json:"cas_bound"`
+	OIDCBound          bool             `json:"oidc_bound"`
+	CanChangePassword  bool             `json:"can_change_password"`
+	MustChangePassword bool             `json:"must_change_password"`
+	Tags               []UserTagSummary `json:"tags"`
+	Permissions        []string         `json:"permissions"`
+	DeniedPermissions  []string         `json:"denied_permissions"`
 }
 
 func applyAuthUserConfig(user *AuthUser, cfg AppConfig, hasLocalPassword bool) {
 	user.CanChangePassword = hasLocalPassword && defaultSSOLogin(cfg) == ""
-	user.CanViewAccountStatus = user.HasPermission(permissionCredentialsView) || cfg.AllowUserAccountStatus
-	user.CanViewUsageHistory = user.HasPermission(permissionInsightsUsageRead) || cfg.AllowUserUsageHistory
 }
 
 func (a *App) currentUser(ctx context.Context, r *http.Request) (*AuthUser, error) {

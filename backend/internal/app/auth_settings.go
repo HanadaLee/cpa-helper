@@ -336,8 +336,6 @@ type settingsUpdateRequest struct {
 	BatchSize                  *int                         `json:"batch_size"`
 	PollIntervalSeconds        *float64                     `json:"poll_interval_seconds"`
 	RetryIntervalSeconds       *float64                     `json:"retry_interval_seconds"`
-	AllowUserAccountStatus     *bool                        `json:"allow_user_account_status"`
-	AllowUserUsageHistory      *bool                        `json:"allow_user_usage_history"`
 	UsageDetailRetentionDays   *int                         `json:"usage_detail_retention_days"`
 	CASEnabled                 *bool                        `json:"cas_enabled"`
 	CASDefaultLogin            *bool                        `json:"cas_default_login"`
@@ -551,12 +549,6 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
 			}
 			cfg.Collector.RetryIntervalSeconds = *payload.RetryIntervalSeconds
 		}
-		if payload.AllowUserAccountStatus != nil {
-			cfg.AllowUserAccountStatus = *payload.AllowUserAccountStatus
-		}
-		if payload.AllowUserUsageHistory != nil {
-			cfg.AllowUserUsageHistory = *payload.AllowUserUsageHistory
-		}
 		if payload.UsageDetailRetentionDays != nil {
 			if *payload.UsageDetailRetentionDays < minimumUsageRetentionDays {
 				return validationError(fmt.Sprintf("用量明细保留天数不能少于 %d 天", minimumUsageRetentionDays))
@@ -676,8 +668,6 @@ func settingsResponse(cfg AppConfig) map[string]any {
 		"batch_size":                    collector.BatchSize,
 		"poll_interval_seconds":         collector.PollIntervalSeconds,
 		"retry_interval_seconds":        collector.RetryIntervalSeconds,
-		"allow_user_account_status":     cfg.AllowUserAccountStatus,
-		"allow_user_usage_history":      cfg.AllowUserUsageHistory,
 		"usage_detail_retention_days":   cfg.UsageDetailRetentionDays,
 		"cas_enabled":                   cfg.CAS.Enabled,
 		"cas_default_login":             cfg.CAS.DefaultLogin,

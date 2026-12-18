@@ -33,18 +33,8 @@ import {
 } from '@/features/access/api/accessApi'
 import { accessTagDescription, accessTagName, isSystemAccessTag, orderAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
-import type { PermissionDefinition } from '@/shared/types/api'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatDateTime } from '@/shared/utils/format'
-
-const PERMISSION_GROUP_ORDER = ['insights', 'credentials', 'access', 'resources', 'system'] as const
-const PERMISSION_GROUP_LABELS: Record<string, [string, string]> = {
-  insights: ['洞察', 'Insights'],
-  credentials: ['凭证与资源分配', 'Credentials and assignment'],
-  access: ['访问控制', 'Access control'],
-  resources: ['网关资源', 'Gateway resources'],
-  system: ['系统', 'System'],
-}
 
 const emit = defineEmits<{ changed: [] }>()
 const { errorText, t } = useI18n()
@@ -60,8 +50,6 @@ const editingId = ref<number | null>(null)
 const formName = ref('')
 const formDescription = ref('')
 const selectedUserIds = ref<number[]>([])
-const selectedPermissions = ref<string[]>([])
-const permissionCatalog = ref<PermissionDefinition[]>([])
 const memberSearch = ref('')
 
 const userById = computed(() => new Map(users.value.map(user => [user.id, user])))
@@ -75,24 +63,6 @@ const filteredUsers = computed(() => {
   if (!query) return users.value
   return users.value.filter(user => `${user.username} ${user.nickname}`.toLowerCase().includes(query))
 })
-const permissionGroups = computed(() => {
-  const grouped = new Map<string, PermissionDefinition[]>()
-  for (const permission of permissionCatalog.value) {
-    const group = grouped.get(permission.group) ?? []
-    group.push(permission)
-    grouped.set(permission.group, group)
-  }
-  const ordered = [...PERMISSION_GROUP_ORDER, ...grouped.keys()].filter((group, index, values) => values.indexOf(group) === index)
-  return ordered.flatMap((group) => {
-    const items = grouped.get(group)
-    return items?.length ? [{ key: group, items }] : []
-  })
-})
-const allPermissionsSelected = computed(() => (
-  permissionCatalog.value.length > 0
-  && permissionCatalog.value.every(item => selectedPermissions.value.includes(item.key))
-))
-
 function userLabel(user: AccessUserRow): string {
   return user.nickname.trim() || user.username
 }
@@ -103,32 +73,12 @@ function tagMembers(tag: AccessUserTag): string {
   return names.length <= 3 ? names.join('、') : `${names.slice(0, 3).join('、')} +${names.length - 3}`
 }
 
-function permissionSummary(tag: AccessUserTag): string {
-  if (tag.permissions.includes('*')) return t('全部权限', 'All permissions')
-  if (!tag.permissions.length) return t('无管理权限', 'No management access')
-  return t(`${tag.permissions.length} 项权限`, `${tag.permissions.length} permissions`)
-}
-
-function permissionLabel(permission: PermissionDefinition): string {
-  return t(permission.label, permission.label_en)
-}
-
-function permissionDescription(permission: PermissionDefinition): string {
-  return t(permission.description, permission.description_en)
-}
-
-function permissionGroupLabel(group: string): string {
-  const label = PERMISSION_GROUP_LABELS[group]
-  return label ? t(label[0], label[1]) : group
-}
-
 async function load() {
   loading.value = true
   try {
     const [tagResponse, userResponse] = await Promise.all([listUserTags(), listAccessUsers()])
     tags.value = Array.isArray(tagResponse.items) ? orderAccessTags(tagResponse.items) : []
     sync.value = tagResponse.sync
-    permissionCatalog.value = Array.isArray(tagResponse.permission_catalog) ? tagResponse.permission_catalog : []
     users.value = Array.isArray(userResponse.items) ? userResponse.items : []
   } catch (error) {
     toast.error(errorText(error, '加载用户标签失败', 'Failed to load user tags'))
@@ -142,7 +92,6 @@ function openCreate() {
   formName.value = ''
   formDescription.value = ''
   selectedUserIds.value = []
-  selectedPermissions.value = []
   memberSearch.value = ''
   editorOpen.value = true
   void listAccessUsers().then(response => { users.value = response.items }).catch(() => undefined)
@@ -154,7 +103,6 @@ function openEdit(tag: AccessUserTag) {
   formName.value = tag.name
   formDescription.value = tag.description
   selectedUserIds.value = [...tag.user_ids]
-  selectedPermissions.value = tag.permissions.filter(permission => permission !== '*')
   memberSearch.value = ''
   editorOpen.value = true
 }
@@ -165,18 +113,6 @@ function toggleUser(userId: number, checked: boolean | 'indeterminate') {
   } else {
     selectedUserIds.value = selectedUserIds.value.filter(id => id !== userId)
   }
-}
-
-function togglePermission(key: string, checked: boolean | 'indeterminate') {
-  if (checked === true) {
-    if (!selectedPermissions.value.includes(key)) selectedPermissions.value.push(key)
-  } else {
-    selectedPermissions.value = selectedPermissions.value.filter(item => item !== key)
-  }
-}
-
-function toggleAllPermissions(checked: boolean | 'indeterminate') {
-  selectedPermissions.value = checked === true ? permissionCatalog.value.map(item => item.key) : []
 }
 
 async function save() {
@@ -192,7 +128,6 @@ async function save() {
       name,
       description: formDescription.value.trim(),
       user_ids: [...selectedUserIds.value],
-      permissions: [...selectedPermissions.value],
     }
     const response = editingId.value === null
       ? await createUserTag(payload)
@@ -262,7 +197,6 @@ onMounted(load)
           <TableRow>
             <TableHead class="w-[20%]">{{ t('标签', 'Tag') }}</TableHead>
             <TableHead>{{ t('描述', 'Description') }}</TableHead>
-            <TableHead class="w-32">{{ t('管理权限', 'Management access') }}</TableHead>
             <TableHead>{{ t('用户', 'Users') }}</TableHead>
             <TableHead class="w-40">{{ t('更新时间', 'Updated') }}</TableHead>
             <TableHead class="w-20"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
@@ -271,10 +205,10 @@ onMounted(load)
         <TableBody>
           <template v-if="loading && !tags.length">
             <TableRow v-for="rowIndex in 4" :key="rowIndex">
-              <TableCell v-for="columnIndex in 6" :key="columnIndex"><Skeleton class="h-4 w-full" /></TableCell>
+              <TableCell v-for="columnIndex in 5" :key="columnIndex"><Skeleton class="h-4 w-full" /></TableCell>
             </TableRow>
           </template>
-          <TableEmpty v-else-if="!filteredTags.length" :colspan="6">
+          <TableEmpty v-else-if="!filteredTags.length" :colspan="5">
             {{ search.trim() ? t('没有匹配的用户标签', 'No matching user tags') : t('暂无用户标签', 'No user tags yet') }}
           </TableEmpty>
           <TableRow
@@ -293,7 +227,6 @@ onMounted(load)
               </div>
             </TableCell>
             <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="accessTagDescription(tag, t)">{{ accessTagDescription(tag, t) || '—' }}</span></TableCell>
-            <TableCell><Badge variant="secondary">{{ permissionSummary(tag) }}</Badge></TableCell>
             <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="tagMembers(tag)">{{ tagMembers(tag) }}</span></TableCell>
             <TableCell><span class="text-xs text-muted-foreground">{{ formatDateTime(tag.updated_at) }}</span></TableCell>
             <TableCell class="tag-actions text-right">
@@ -314,7 +247,7 @@ onMounted(load)
       <DialogContent class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{{ editingId === null ? t('新增用户标签', 'New user tag') : t('编辑用户标签', 'Edit user tag') }}</DialogTitle>
-          <DialogDescription>{{ t('标签同时决定用户的平台管理权限，并可通过授权策略控制其可访问的网关资源。', 'A tag grants platform management permissions and can also control gateway resource access through authorization policies.') }}</DialogDescription>
+          <DialogDescription>{{ t('标签用于用户分组；平台管理权限与网关资源访问由授权策略统一管理。', 'Tags group users; authorization policies manage platform permissions and gateway resource access.') }}</DialogDescription>
         </DialogHeader>
         <form class="flex flex-col gap-4" @submit.prevent="save">
           <FieldGroup>
@@ -325,43 +258,6 @@ onMounted(load)
             <Field>
               <FieldLabel for="user-tag-description">{{ t('描述', 'Description') }}</FieldLabel>
               <Textarea id="user-tag-description" v-model="formDescription" maxlength="500" :disabled="saving" rows="2" />
-            </Field>
-            <Field>
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <FieldLabel>{{ t('平台管理权限', 'Platform management permissions') }}</FieldLabel>
-                  <p class="mt-1 text-xs text-muted-foreground">{{ t('多个标签的权限取并集；不选择权限时仍可参与资源授权。', 'Permissions combine across a user’s tags. A tag without permissions can still participate in resource authorization.') }}</p>
-                </div>
-                <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox
-                    :model-value="allPermissionsSelected"
-                    :disabled="saving || !permissionCatalog.length"
-                    :aria-label="t('选择全部管理权限', 'Select all management permissions')"
-                    @update:model-value="toggleAllPermissions"
-                  />
-                  {{ t('全选', 'Select all') }}
-                </label>
-              </div>
-              <div v-if="permissionGroups.length" class="permission-groups">
-                <section v-for="group in permissionGroups" :key="group.key" class="permission-group">
-                  <h3>{{ permissionGroupLabel(group.key) }}</h3>
-                  <div class="grid gap-2">
-                    <label v-for="permission in group.items" :key="permission.key" class="permission-row">
-                      <Checkbox
-                        :model-value="selectedPermissions.includes(permission.key)"
-                        :disabled="saving"
-                        :aria-label="permissionLabel(permission)"
-                        @update:model-value="togglePermission(permission.key, $event)"
-                      />
-                      <span class="min-w-0 flex-1">
-                        <strong>{{ permissionLabel(permission) }}</strong>
-                        <small>{{ permissionDescription(permission) }}</small>
-                      </span>
-                    </label>
-                  </div>
-                </section>
-              </div>
-              <p v-else class="text-sm text-muted-foreground">{{ t('没有可配置的管理权限。', 'No management permissions are available.') }}</p>
             </Field>
             <Field>
               <FieldLabel>{{ t('关联用户', 'Users') }}</FieldLabel>
@@ -391,55 +287,3 @@ onMounted(load)
     </Dialog>
   </div>
 </template>
-
-<style scoped>
-.permission-groups {
-  display: grid;
-  gap: 12px;
-}
-
-.permission-group {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: color-mix(in oklch, var(--muted) 25%, transparent);
-}
-
-.permission-group h3 {
-  margin: 0;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.permission-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) - 2px);
-  background: var(--background);
-  cursor: pointer;
-}
-
-.permission-row strong,
-.permission-row small {
-  display: block;
-}
-
-.permission-row strong {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.permission-row small {
-  margin-top: 2px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 1.45;
-}
-</style>

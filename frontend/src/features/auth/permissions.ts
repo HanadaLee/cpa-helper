@@ -32,6 +32,7 @@ export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS]
 export interface PermissionCarrier {
   is_admin: boolean
   permissions: readonly string[]
+  denied_permissions?: readonly string[]
 }
 
 const IMPLIED_PERMISSIONS: Record<string, string[]> = {
@@ -50,8 +51,12 @@ const IMPLIED_PERMISSIONS: Record<string, string[]> = {
 
 export function hasPermission(user: PermissionCarrier | null | undefined, permission: string): boolean {
   if (!user) return false
-  if (user.is_admin || user.permissions.includes('*') || user.permissions.includes(permission)) return true
-  return user.permissions.some(granted => IMPLIED_PERMISSIONS[granted]?.includes(permission))
+  if (user.is_admin) return true
+  const denied = new Set(user.denied_permissions ?? [])
+  if (denied.has('*') || denied.has(permission)) return false
+  if (user.permissions.includes('*') && !denied.has('*')) return true
+  if (user.permissions.includes(permission)) return true
+  return user.permissions.some(granted => !denied.has(granted) && IMPLIED_PERMISSIONS[granted]?.includes(permission))
 }
 
 export function hasAnyPermission(user: PermissionCarrier | null | undefined, permissions: readonly string[]): boolean {

@@ -46,10 +46,4 @@ export const USAGE_FILTER_ORDER: Record<UsageFilterScope, readonly UsageFilterKe
     'endpoint',
     'failed',
   ],
-  shared: [
-    'user_id',
-    'model',
-    'endpoint',
-    'failed',
-  ],
 }

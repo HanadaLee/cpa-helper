@@ -13,7 +13,7 @@ test('user multiplier changes member rates, while history requires a fresh confi
     if (path === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', is_admin: true,
       email: '', avatar: '', created_at: '2026-12-01', cas_bound: false, can_change_password: true,
-      can_view_account_status: true, can_view_usage_history: true, must_change_password: false } })
+      must_change_password: false, permissions: ['*'], denied_permissions: [] } })
     if (path === '/api/model-prices') return route.fulfill({ json: [price] })
     if (path === '/api/model-prices/catalog' || path === '/api/account/models') return route.fulfill({ json: {
       has_api_keys: true, api_key_count: 1, queryable_api_key_count: 1, errors: [],
@@ -111,7 +111,7 @@ test('model lists delegate vertical scrolling to the page instead of the table c
     if (pathname === '/api/auth/me') return route.fulfill({ json: {
       id: 1, username: 'admin', nickname: 'Admin', is_admin: true, email: '', avatar: '',
       created_at: '2026-12-01', cas_bound: false, can_change_password: true,
-      can_view_account_status: true, can_view_usage_history: true, must_change_password: false,
+      must_change_password: false, permissions: ['*'], denied_permissions: [],
     } })
     if (pathname === '/api/model-prices') return route.fulfill({ json: models.map(model => model.price) })
     if (pathname === '/api/model-prices/catalog' || pathname === '/api/account/models') {
@@ -160,7 +160,7 @@ test('model management defaults to CPA, compares tiers and opens a read-only set
     if (req.method() === 'POST' || req.method() === 'PUT') writes.push(req.postDataJSON())
     if (pathname === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', is_admin: true,
       email: '', avatar: '', created_at: '2026-12-01', cas_bound: false, can_change_password: true,
-      can_view_account_status: true, can_view_usage_history: true, must_change_password: false } })
+      must_change_password: false, permissions: ['*'], denied_permissions: [] } })
     if (pathname === '/api/model-prices') return route.fulfill({ json: [price, { ...price, id: 2, model: 'only-local' }] })
     if (pathname === '/api/model-prices/catalog') return route.fulfill({ json: { has_api_keys: true, api_key_count: 1,
       queryable_api_key_count: 1, errors: [], models: [{ id: price.model, price }, { id: 'pending', price: null, suggested_provider: 'openai' }] } })

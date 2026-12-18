@@ -210,7 +210,7 @@ func usageObservabilityCacheKey(scope usageAccessScope, filters UsageFilters) st
 	return fmt.Sprintf(
 		"admin=%t|scope_user=%d|username=%s|filter_user=%d|start=%s|end=%s|key=%s|user_tag=%d|resource_tag=%d|model=%s|source=%s|endpoint=%s|failed=%v|request=%s",
 		scope.IsAdmin, scope.UserID, scope.Username, userID, timeValue(filters.Start), timeValue(filters.End),
-		value(filters.APIKeyDescription), usageOptionalInt(filters.UserTagID), usageOptionalInt(filters.ResourceTagID), value(filters.Model), value(filters.SourceKey),
+		value(filters.APIKeyDescription), usageOptionalInt(filters.UserTagID), usageOptionalInt(filters.ResourceTagID), value(filters.Model), strings.Join(effectiveUsageSourceKeys(filters), ","),
 		value(filters.Endpoint), filters.Failed, value(filters.RequestID),
 	)
 }

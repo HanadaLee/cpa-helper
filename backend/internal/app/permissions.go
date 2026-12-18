@@ -50,12 +50,11 @@ type PermissionDefinition struct {
 }
 
 type UserTagSummary struct {
-	ID          int64    `json:"id"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	SystemKey   string   `json:"system_key"`
-	IsSystem    bool     `json:"is_system"`
-	Permissions []string `json:"permissions"`
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	SystemKey   string `json:"system_key"`
+	IsSystem    bool   `json:"is_system"`
 }
 
 func accessPermissionDefinitions() []PermissionDefinition {
@@ -71,7 +70,7 @@ func accessPermissionDefinitions() []PermissionDefinition {
 		{Key: permissionUsersView, Group: "access", Label: "查看用户管理", LabelEN: "View user management", Description: "查看用户列表、标签、今日用量和配额状态", DescriptionEN: "View user lists, tags, today's usage, and quota status"},
 		{Key: permissionUsersManage, Group: "access", Label: "管理用户账号", LabelEN: "Manage user accounts", Description: "创建、编辑、启禁用户并维护密码和已绑定 API Key", DescriptionEN: "Create, edit, enable, disable users, and manage passwords and bound API keys"},
 		{Key: permissionQuotasManage, Group: "access", Label: "管理用户配额", LabelEN: "Manage user quotas", Description: "修改日/周配额，发放、吊销额度卡和重置卡，以及重置用户配额", DescriptionEN: "Manage daily/weekly quotas, issue or revoke quota cards and reset cards, and reset user quotas"},
-		{Key: permissionUserTagsManage, Group: "access", Label: "管理用户标签", LabelEN: "Manage user tags", Description: "维护用户标签、成员关系、标签管理权限以及用户标签分配", DescriptionEN: "Manage user tags, membership, tag permissions, and user tag assignments"},
+		{Key: permissionUserTagsManage, Group: "access", Label: "管理用户标签", LabelEN: "Manage user tags", Description: "维护用户标签、成员关系与用户标签分配", DescriptionEN: "Manage user tags, membership, and user tag assignments"},
 		{Key: permissionResourceTagsManage, Group: "access", Label: "管理资源标签", LabelEN: "Manage resource tags", Description: "维护资源标签名称、描述及凭证/上游成员", DescriptionEN: "Manage resource tag names, descriptions, credential and upstream membership"},
 		{Key: permissionPoliciesManage, Group: "access", Label: "管理授权策略", LabelEN: "Manage authorization policies", Description: "维护允许/拒绝授权策略并同步到网关", DescriptionEN: "Manage allow and deny authorization policies and synchronize them to the gateway"},
 		{Key: permissionModelsView, Group: "resources", Label: "查看模型管理", LabelEN: "View model management", Description: "查看模型列表、价格档位和同步状态", DescriptionEN: "View models, price tiers, and synchronization status"},
@@ -108,7 +107,17 @@ func (u *AuthUser) HasPermission(permission string) bool {
 	if u.IsAdmin {
 		return true
 	}
+	deniedSet := map[string]bool{}
+	for _, denied := range u.DeniedPermissions {
+		deniedSet[denied] = true
+	}
+	if deniedSet[permissionWildcard] || deniedSet[permission] {
+		return false
+	}
 	for _, granted := range u.Permissions {
+		if deniedSet[granted] {
+			continue
+		}
 		if permissionImplies(granted, permission) {
 			return true
 		}
@@ -195,58 +204,108 @@ func (a *App) populateAuthUserPermissions(ctx context.Context, user *AuthUser) e
 	}
 	user.Tags = []UserTagSummary{}
 	user.Permissions = []string{}
+	user.DeniedPermissions = []string{}
 	rows, err := a.db.QueryContext(ctx, `
-		SELECT t.id, t.name, t.description, COALESCE(p.permission_key, '')
+		SELECT t.id, t.name, t.description
 		FROM user_tag_members m
 		JOIN user_tags t ON t.id = m.tag_id
-		LEFT JOIN user_tag_permissions p ON p.tag_id = t.id
 		WHERE m.user_id = ?
-		ORDER BY CASE t.id WHEN -3 THEN 0 WHEN -4 THEN 1 ELSE 2 END, lower(t.name), t.id, p.permission_key
+		ORDER BY CASE t.id WHEN -3 THEN 0 ELSE 1 END, lower(t.name), t.id
 	`, user.ID)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	indexByTag := map[int64]int{}
-	permissionSet := map[string]bool{}
-	hasWildcard := false
+	directTags := map[int]bool{}
+	grouped := false
 	for rows.Next() {
 		var tag UserTagSummary
-		var permission sql.NullString
-		if err := rows.Scan(&tag.ID, &tag.Name, &tag.Description, &permission); err != nil {
+		if err := rows.Scan(&tag.ID, &tag.Name, &tag.Description); err != nil {
+			rows.Close()
 			return err
 		}
 		decorateAuthUserTag(&tag)
-		index, ok := indexByTag[tag.ID]
-		if !ok {
-			tag.Permissions = []string{}
-			user.Tags = append(user.Tags, tag)
-			index = len(user.Tags) - 1
-			indexByTag[tag.ID] = index
-		}
-		if permission.Valid && strings.TrimSpace(permission.String) != "" {
-			key := strings.TrimSpace(permission.String)
-			user.Tags[index].Permissions = append(user.Tags[index].Permissions, key)
-			permissionSet[key] = true
-			if key == permissionWildcard {
-				hasWildcard = true
-			}
+		user.Tags = append(user.Tags, tag)
+		directTags[int(tag.ID)] = true
+		if tag.ID > 0 || tag.ID == accessSystemUserAdministratorTagID {
+			grouped = true
 		}
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return err
 	}
+	rows.Close()
+
+	effectiveSet := map[int]bool{int(accessSystemUserAllTagID): true}
+	if !grouped {
+		effectiveSet[int(accessSystemUserUngroupedTagID)] = true
+	}
+	for tagID := range directTags {
+		if tagID != int(accessSystemUserAllTagID) && tagID != int(accessSystemUserUngroupedTagID) {
+			effectiveSet[tagID] = true
+		}
+	}
+	effectiveIDs := make([]int, 0, len(effectiveSet))
+	for tagID := range effectiveSet {
+		effectiveIDs = append(effectiveIDs, tagID)
+	}
+	sort.Ints(effectiveIDs)
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(effectiveIDs)), ",")
+	args := make([]any, 0, len(effectiveIDs))
+	for _, tagID := range effectiveIDs {
+		args = append(args, tagID)
+	}
+	permissionRows, err := a.db.QueryContext(ctx, `
+		SELECT policies.effect, permissions.permission_key
+		FROM authorization_policies policies
+		JOIN authorization_policy_user_tags user_tags ON user_tags.policy_id = policies.id
+		JOIN authorization_policy_permissions permissions ON permissions.policy_id = policies.id
+		WHERE policies.enabled = 1 AND user_tags.user_tag_id IN (`+placeholders+`)
+		ORDER BY policies.effect, permissions.permission_key
+	`, args...)
+	if err != nil {
+		return err
+	}
+	allowSet := map[string]bool{}
+	denySet := map[string]bool{}
+	for permissionRows.Next() {
+		var effect, permission string
+		if err := permissionRows.Scan(&effect, &permission); err != nil {
+			permissionRows.Close()
+			return err
+		}
+		permission = strings.TrimSpace(permission)
+		if permission == "" {
+			continue
+		}
+		if effect == "deny" {
+			denySet[permission] = true
+		} else {
+			allowSet[permission] = true
+		}
+	}
+	if err := permissionRows.Err(); err != nil {
+		permissionRows.Close()
+		return err
+	}
+	permissionRows.Close()
 	if user.IsAdmin {
-		permissionSet[permissionWildcard] = true
-		hasWildcard = true
+		allowSet[permissionWildcard] = true
 	}
-	if hasWildcard {
+	if allowSet[permissionWildcard] {
 		user.IsAdmin = true
+		user.Permissions = []string{permissionWildcard}
+		user.DeniedPermissions = []string{}
+		return nil
 	}
-	for permission := range permissionSet {
+	for permission := range allowSet {
 		user.Permissions = append(user.Permissions, permission)
 	}
+	for permission := range denySet {
+		user.DeniedPermissions = append(user.DeniedPermissions, permission)
+	}
 	sort.Strings(user.Permissions)
+	sort.Strings(user.DeniedPermissions)
 	return nil
 }
 
@@ -264,7 +323,7 @@ func (a *App) assignUserTagByID(ctx context.Context, exec permissionExecer, user
 	return err
 }
 
-func normalizeUserTagPermissions(values []string) ([]string, error) {
+func normalizePolicyPermissions(values []string) ([]string, error) {
 	seen := map[string]bool{}
 	permissions := []string{}
 	for _, value := range values {
@@ -273,7 +332,7 @@ func normalizeUserTagPermissions(values []string) ([]string, error) {
 			continue
 		}
 		if key == permissionWildcard {
-			return nil, validationError("自定义标签不能包含通配符权限")
+			return nil, validationError("普通授权策略不能包含通配符权限")
 		}
 		if _, ok := findPermissionDefinition(key); !ok {
 			return nil, validationError(fmt.Sprintf("未知权限：%s", key))
@@ -288,10 +347,8 @@ func normalizeUserTagPermissions(values []string) ([]string, error) {
 func (a *App) syncUserAdminFlagTx(ctx context.Context, exec permissionExecer, userID int) error {
 	var count int
 	if err := exec.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM user_tag_members m
-		JOIN user_tag_permissions p ON p.tag_id = m.tag_id
-		WHERE m.user_id = ? AND p.permission_key = '*'
-	`, userID).Scan(&count); err != nil {
+		SELECT COUNT(*) FROM user_tag_members WHERE user_id = ? AND tag_id = ?
+	`, userID, accessSystemUserAdministratorTagID).Scan(&count); err != nil {
 		return err
 	}
 	_, err := exec.ExecContext(ctx, `UPDATE users SET is_admin = ?, updated_at = ? WHERE id = ?`, count > 0, dbTime(time.Now()), userID)
@@ -309,11 +366,10 @@ func (a *App) activeAdministratorCountWith(ctx context.Context, queryer permissi
 		WHERE u.disabled_at IS NULL AND (
 			u.is_admin = 1 OR EXISTS (
 				SELECT 1 FROM user_tag_members m
-				JOIN user_tag_permissions p ON p.tag_id = m.tag_id
-				WHERE m.user_id = u.id AND p.permission_key = '*'
+				WHERE m.user_id = u.id AND m.tag_id = ?
 			)
 		)
-	`).Scan(&count)
+	`, accessSystemUserAdministratorTagID).Scan(&count)
 	return count, err
 }
 
@@ -322,10 +378,9 @@ func (a *App) userIsAdministrator(ctx context.Context, userID int) (bool, error)
 	err := a.db.QueryRowContext(ctx, `
 		SELECT CASE WHEN u.is_admin = 1 OR EXISTS (
 			SELECT 1 FROM user_tag_members m
-			JOIN user_tag_permissions p ON p.tag_id = m.tag_id
-			WHERE m.user_id = u.id AND p.permission_key = '*'
+			WHERE m.user_id = u.id AND m.tag_id = ?
 		) THEN 1 ELSE 0 END
 		FROM users u WHERE u.id = ?
-	`, userID).Scan(&isAdmin)
+	`, accessSystemUserAdministratorTagID, userID).Scan(&isAdmin)
 	return isAdmin != 0, err
 }

@@ -21,7 +21,7 @@ async function mockAPI(page: Page, admin = true, language = 'zh', currency?: 'US
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: {
       id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '', created_at: '2026-10-01T00:00:00+08:00',
       is_admin: admin, cas_bound: false, oidc_bound: false, can_change_password: true,
-      must_change_password: false, can_view_account_status: false, can_view_usage_history: true,
+      must_change_password: false, permissions: admin ? ['*'] : [], denied_permissions: [],
     } })
     if (url.pathname === '/api/branding') return route.fulfill({ json: {
       brand_name_zh: 'AI Gateway', brand_name_en: 'AI Gateway', brand_subtitle_zh: '边缘 AI 平台', brand_subtitle_en: 'Edge AI Platform',

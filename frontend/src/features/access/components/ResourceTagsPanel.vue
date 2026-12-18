@@ -298,7 +298,7 @@ function remove(tag: AccessResourceTag) {
   if (isSystemAccessTag(tag)) return
   confirm.warning({
     title: t(`删除标签「${tag.name}」`, `Delete tag ${tag.name}`),
-    content: t('系统会自动解除关联，并删除不再包含资源标签的策略。不再匹配允许策略的资源会继续保持无访问权限。', 'The tag will be unlinked automatically. Policies left without resource tags will be deleted. Resources that no longer match an allow policy remain denied.'),
+    content: t('系统会自动解除关联；失去最后一个资源标签且没有权限类型的策略会被删除，仅保留权限类型的策略继续生效。不再匹配允许策略的资源会继续保持无访问权限。', 'The tag will be unlinked automatically. Policies that lose their last resource tag and have no permission types are deleted; permission-only policies remain active. Resources that no longer match an allow policy remain denied.'),
     positiveText: t('删除', 'Delete'),
     onPositiveClick: async () => {
       try {

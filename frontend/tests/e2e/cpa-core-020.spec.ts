@@ -22,7 +22,7 @@ async function mockCore(
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/auth/me') return route.fulfill({ json: { id: isAdmin ? 1 : 2, username: isAdmin ? 'admin' : 'reader', nickname: isAdmin ? 'Admin' : 'Reader', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: isAdmin, cas_bound: false, can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true } })
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: isAdmin ? 1 : 2, username: isAdmin ? 'admin' : 'reader', nickname: isAdmin ? 'Admin' : 'Reader', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: isAdmin, cas_bound: false, can_change_password: true, must_change_password: false, tags: [], permissions: isAdmin ? ['*'] : ['credentials.view'], denied_permissions: [] } })
     if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway', brand_subtitle_zh: '测试', brand_subtitle_en: 'Test' } })
     if (path === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (path === '/api/codex-keeper/accounts') return route.fulfill({ json: { items: accounts, priority_rules: [], degraded: false, window_usage_status: windowStatus } })
@@ -74,10 +74,11 @@ test('admin credential row menus navigate to usage pages', async ({ page }) => {
   }
 })
 
-test('read-only credential status does not expose admin shortcuts', async ({ page }) => {
+test('read-only credential permission redirects the legacy status path without exposing actions', async ({ page }) => {
   await mockCore(page, undefined, [account], false)
   await page.goto('/account/credential-status')
-  await expect(page.getByRole('heading', { name: '凭证状态', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/admin\/credential-mgmt$/)
+  await expect(page.getByRole('heading', { name: '凭证管理', exact: true })).toBeVisible()
   const shortcuts = page.locator('.account-page-header .header-actions')
   await expect(shortcuts.getByRole('button', { name: '重新加载', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true })).toHaveCount(0)

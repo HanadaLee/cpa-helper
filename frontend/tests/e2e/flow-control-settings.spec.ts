@@ -50,7 +50,7 @@ test('flow control settings send only the isolated policy with its revision', as
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: true, cas_bound: false, can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true } })
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: true, cas_bound: false, can_change_password: true, must_change_password: false, tags: [], permissions: ['*'], denied_permissions: [] } })
     if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway', brand_subtitle_zh: '测试', brand_subtitle_en: 'Test' } })
     if (path === '/api/settings') return route.fulfill({ json: {
       cliaproxy_url: 'http://127.0.0.1:8317', management_key: 'synthetic-key', model_request_url: '', model_request_extra_endpoints: [],
@@ -76,6 +76,8 @@ test('flow control settings send only the isolated policy with its revision', as
   })
 
   await page.goto('/admin/settings')
+  await expect(page.getByText('访问配置', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('允许普通用户查看凭证状态', { exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: '流控配置', exact: true }).click()
   await expect(page.getByText('CPA 流控配置', { exact: true })).toBeVisible()
   await expect(page.getByRole('switch', { name: '启用流控执行', exact: true })).not.toBeChecked()
@@ -113,7 +115,7 @@ test('unsupported CPA hides write controls in flow control settings', async ({ p
   await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: true, cas_bound: false, can_change_password: true, must_change_password: false, can_view_account_status: true, can_view_usage_history: true } })
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, username: 'admin', nickname: 'Admin', email: '', avatar: '', created_at: '2026-11-13T00:00:00+08:00', is_admin: true, cas_bound: false, can_change_password: true, must_change_password: false, tags: [], permissions: ['*'], denied_permissions: [] } })
     if (path === '/api/branding') return route.fulfill({ json: { brand_name_zh: 'Gateway', brand_name_en: 'Gateway', brand_subtitle_zh: '测试', brand_subtitle_en: 'Test' } })
     if (path === '/api/settings') return route.fulfill({ json: {
       cliaproxy_url: 'http://127.0.0.1:8317', management_key: 'synthetic-key', model_request_url: '', model_request_extra_endpoints: [],
@@ -141,9 +143,9 @@ test('flow control managers do not call system settings or full CPA config APIs'
   const user = {
     id: 3, username: 'flow-operator', nickname: 'Flow Operator', email: '', avatar: '',
     created_at: '2026-12-17T00:00:00+08:00', is_admin: false, cas_bound: false, oidc_bound: false,
-    can_change_password: true, must_change_password: false, can_view_account_status: false, can_view_usage_history: false,
-    tags: [{ id: 9, name: '流控管理员', description: '', system_key: '', is_system: false, permissions }],
-    permissions,
+    can_change_password: true, must_change_password: false,
+    tags: [{ id: 9, name: '流控管理员', description: '', system_key: '', is_system: false }],
+    permissions, denied_permissions: [],
   }
   let systemSettingsCalls = 0
   let cpaConfigCalls = 0

@@ -46,6 +46,7 @@ type upstreamUsageRow struct {
 	UnpricedRecords int64                `json:"unpriced_records"`
 	Ambiguous       bool                 `json:"ambiguous"`
 	SourceKey       string               `json:"source_key,omitempty"`
+	SourceKeys      []string             `json:"source_keys"`
 	Trends          []upstreamUsageTrend `json:"trends"`
 	Models          []upstreamUsageModel `json:"models"`
 }
@@ -265,6 +266,7 @@ func newUpstreamUsageCatalog(snapshot upstreamSectionsSnapshot) *upstreamUsageCa
 		items := snapshot.Sections[section]
 		rows := make([]upstreamUsageRow, len(items))
 		for i := range rows {
+			rows[i].SourceKeys = []string{}
 			rows[i].Trends = []upstreamUsageTrend{}
 			rows[i].Models = []upstreamUsageModel{}
 			acc := &upstreamUsageAccumulator{
@@ -278,10 +280,9 @@ func newUpstreamUsageCatalog(snapshot upstreamSectionsSnapshot) *upstreamUsageCa
 				continue
 			}
 			sourceKeys := upstreamUsageSourceKeys(section, item)
-			if len(sourceKeys) == 1 {
-				for sourceKey := range sourceKeys {
-					rows[i].SourceKey = sourceKey
-				}
+			rows[i].SourceKeys = sortedUpstreamUsageKeys(sourceKeys)
+			if len(rows[i].SourceKeys) == 1 {
+				rows[i].SourceKey = rows[i].SourceKeys[0]
 			}
 
 			authIndexes := map[string]struct{}{}

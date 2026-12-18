@@ -973,13 +973,8 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 	if len(parts) == 0 {
 		return notFoundError("Not Found")
 	}
-	readOnlyStatusRequest := r.Method == http.MethodGet && len(parts) == 1 && (parts[0] == "status" || parts[0] == "accounts")
 	requiredPermission := keeperEndpointPermission(parts, r.Method)
-	if requiredPermission == permissionCredentialsView {
-		if !user.HasPermission(permissionCredentialsView) && (!user.CanViewAccountStatus || !readOnlyStatusRequest) {
-			return forbiddenError(permissionRequiredMessage(permissionCredentialsView))
-		}
-	} else if !user.HasPermission(requiredPermission) {
+	if !user.HasPermission(requiredPermission) {
 		return forbiddenError(permissionRequiredMessage(requiredPermission))
 	}
 	switch {

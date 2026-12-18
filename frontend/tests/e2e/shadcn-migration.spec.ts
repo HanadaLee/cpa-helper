@@ -260,8 +260,9 @@ test('standard users open the renamed credential status route in read-only mode'
         cas_bound: false,
         can_change_password: true,
         must_change_password: false,
-        can_view_account_status: true,
-        can_view_usage_history: false,
+        tags: [],
+        permissions: ['credentials.view'],
+        denied_permissions: [],
       },
     })
   })
@@ -296,9 +297,9 @@ test('standard users open the renamed credential status route in read-only mode'
 
   await page.goto('/account/credential-status')
 
-  await expect(page).toHaveURL(/\/account\/credential-status$/)
-  await expect(page.locator('[data-page-title]')).toHaveText(/凭证状态|Credential Status/)
-  await expect(page.getByRole('button', { name: /凭证状态|Credential Status/ })).toBeVisible()
+  await expect(page).toHaveURL(/\/admin\/credential-mgmt$/)
+  await expect(page.locator('[data-page-title]')).toHaveText(/凭证管理|Credential Management/)
+  await expect(page.getByRole('button', { name: /重新加载|Reload/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /上传文件|Upload Files/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Codex 巡检|Inspect Codex/ })).toHaveCount(0)
 })
@@ -870,7 +871,7 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.getByRole('button', { name: /打开 .*操作菜单|Open actions for/ })).toHaveCount(0)
   await page.getByRole('button', { name: /增加用户|Add user/ }).click()
   await expect(page.getByText(/增加用户|Add user/, { exact: true }).last()).toBeVisible()
-  const adminTagCheckbox = page.getByRole('checkbox', { name: /为用户分配 管理员 标签|Assign Administrator tag/ })
+  const adminTagCheckbox = page.getByRole('checkbox', { name: /为用户分配 全局管理员 标签|Assign Global administrator tag/ })
   await expect(adminTagCheckbox).toBeVisible()
   await expect(adminTagCheckbox).not.toBeChecked()
   await page.getByRole('button', { name: /取消|Cancel/ }).click()
@@ -1032,8 +1033,7 @@ test('all migrated routes render and core controls remain interactive', async ({
   const brandingSection = page.locator('.settings-section').filter({ hasText: /界面品牌|Interface branding/ })
   const accessSection = page.locator('.settings-section').filter({ hasText: /访问配置|Access control/ })
   const collectionSection = page.locator('.settings-section').filter({ hasText: /采集与保留参数|Collection and retention/ })
-  await expect(accessSection).toBeVisible()
-  await expect(accessSection.getByText(/开启本地采集|Enable local collection/)).toHaveCount(0)
+  await expect(accessSection).toHaveCount(0)
   await page.getByRole('tab', { name: /采集与保留|Collection & Retention/i }).click()
   await expect(collectionSection.getByText(/开启本地采集|Enable local collection/)).toBeVisible()
   await expect(collectionSection.getByText(/用量明细保留天数|Usage detail retention days/)).toBeVisible()

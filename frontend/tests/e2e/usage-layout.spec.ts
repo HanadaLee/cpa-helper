@@ -255,8 +255,7 @@ async function mockLayoutApis(page: Page) {
       return route.fulfill({ json: {
         id: 1, username: 'admin', nickname: 'Alice', email: '', avatar: '', is_admin: true,
         created_at: '2026-12-01T00:00:00+08:00', cas_bound: false, oidc_bound: false,
-        can_change_password: true, must_change_password: false, can_view_account_status: true,
-        can_view_usage_history: true,
+        can_change_password: true, must_change_password: false, permissions: ['*'], denied_permissions: [],
       } })
     }
     if (pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })

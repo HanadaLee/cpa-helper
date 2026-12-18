@@ -150,9 +150,7 @@ export const router = createRouter({
         {
           path: 'account/history',
           name: 'account-usage-history',
-          component: () => import('@/features/usage/views/UsageHistoryView.vue'),
-          props: { scope: 'shared' },
-          meta: { requiresUsageHistory: true },
+          redirect: to => ({ path: '/admin/usage', query: to.query }),
         },
         {
           path: 'account/records',
@@ -178,8 +176,7 @@ export const router = createRouter({
         {
           path: 'account/credential-status',
           name: 'account-credential-status',
-          component: () => import('@/features/codex-keeper/views/CodexKeeperStatusView.vue'),
-          meta: { requiresAccountStatus: true },
+          redirect: to => ({ path: '/admin/credential-mgmt', query: to.query }),
         },
         {
           path: 'account/profile',
@@ -267,12 +264,6 @@ router.beforeEach(async (to) => {
     if (requiredPermissions.length > 0 && !hasAnyPermission(user, requiredPermissions)) {
       return { path: homePath(user) }
     }
-    if (to.meta.requiresAccountStatus && !user.can_view_account_status) {
-      return { path: '/account/usage' }
-    }
-    if (to.meta.requiresUsageHistory && !user.can_view_usage_history) {
-      return { path: '/account/usage' }
-    }
     return true
   } catch (error) {
     if (isUnauthorizedApiError(error)) {
@@ -311,13 +302,6 @@ router.afterEach((to) => {
     if (requiredPermissions.length > 0 && !hasAnyPermission(user, requiredPermissions)) {
       void router.replace(homePath(user))
       return
-    }
-    if (to.meta.requiresAccountStatus && !user.can_view_account_status) {
-      void router.replace('/account/usage')
-      return
-    }
-    if (to.meta.requiresUsageHistory && !user.can_view_usage_history) {
-      void router.replace('/account/usage')
     }
   }).catch((error) => {
     if (!isUnauthorizedApiError(error)) {

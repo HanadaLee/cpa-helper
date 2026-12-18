@@ -85,11 +85,14 @@ func billingWorkbook(bill usageBillingResponse, filters UsageFilters, english bo
 	}{
 		{text("模型", "Model"), filters.Model},
 		{text("接口", "Endpoint"), filters.Endpoint}, {text("KEY 描述", "Key description"), filters.APIKeyDescription},
-		{text("来源", "Source"), filters.SourceKey}, {text("请求 ID", "Request ID"), filters.RequestID},
+		{text("请求 ID", "Request ID"), filters.RequestID},
 	} {
 		if field.value != nil {
 			filterLabels = append(filterLabels, field.label+": "+*field.value)
 		}
+	}
+	if sourceKeys := effectiveUsageSourceKeys(filters); len(sourceKeys) > 0 {
+		filterLabels = append(filterLabels, text("来源", "Source")+": "+strings.Join(sourceKeys, ","))
 	}
 	if filters.Failed != nil {
 		result := text("成功", "Success")

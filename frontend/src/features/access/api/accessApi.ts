@@ -22,7 +22,6 @@ export interface AccessUserTag {
   user_ids: number[]
   system_key: string
   is_system: boolean
-  permissions: string[]
 }
 
 export interface AccessResourceTag {
@@ -47,6 +46,9 @@ export interface AccessPolicy {
   updated_at: string
   user_tag_ids: number[]
   resource_tag_ids: number[]
+  permissions: string[]
+  system_key: string
+  is_system: boolean
 }
 
 export interface AccessUserRow {
@@ -99,7 +101,9 @@ export interface AccessListResponse<T> {
   sync: AccessSyncMeta
 }
 
-export interface AccessUserTagsResponse extends AccessListResponse<AccessUserTag> {
+export type AccessUserTagsResponse = AccessListResponse<AccessUserTag>
+
+export interface AccessPoliciesResponse extends AccessListResponse<AccessPolicy> {
   permission_catalog?: PermissionDefinition[]
 }
 
@@ -112,7 +116,6 @@ export interface AccessUserTagPayload {
   name: string
   description: string
   user_ids: number[]
-  permissions: string[]
 }
 
 export interface AccessResourceTagPayload {
@@ -129,6 +132,7 @@ export interface AccessPolicyPayload {
   enabled: boolean
   user_tag_ids: number[]
   resource_tag_ids: number[]
+  permissions: string[]
 }
 
 export function listAccessUsers(): Promise<AccessUserListResponse> {
@@ -183,8 +187,8 @@ export function deleteResourceTag(id: number): Promise<{ sync: AccessSyncMeta }>
   return apiClient.delete(`/access/resource-tags/${id}`)
 }
 
-export function listAccessPolicies(): Promise<AccessListResponse<AccessPolicy>> {
-  return apiClient.get<AccessListResponse<AccessPolicy>>('/access/policies')
+export function listAccessPolicies(): Promise<AccessPoliciesResponse> {
+  return apiClient.get<AccessPoliciesResponse>('/access/policies')
 }
 
 export function createAccessPolicy(payload: AccessPolicyPayload): Promise<AccessSaveResponse<AccessPolicy>> {

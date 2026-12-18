@@ -11,6 +11,7 @@ import (
 func deleteSystemAccessTags(t *testing.T, a *App) {
 	t.Helper()
 	for _, statement := range []string{
+		`DELETE FROM authorization_policies`,
 		`DELETE FROM user_tags WHERE id < 0`,
 		`DELETE FROM resource_tags WHERE id < 0`,
 	} {
@@ -43,8 +44,8 @@ func TestAccessSystemTagBootstrapUpgradeFallbackIsIdempotent(t *testing.T) {
 		}
 	}
 
-	var systemUserTags, systemResourceTags, policies, userLinks, resourceLinks, permissionRows int
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_tags WHERE id IN (?, ?, ?, ?)`, accessSystemUserAllTagID, accessSystemUserUngroupedTagID, accessSystemUserAdministratorTagID, accessSystemUserCredentialOperatorTagID).Scan(&systemUserTags); err != nil {
+	var systemUserTags, systemResourceTags, policies, userLinks, resourceLinks, permissionRows, administratorPolicies int
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_tags WHERE id IN (?, ?, ?)`, accessSystemUserAllTagID, accessSystemUserUngroupedTagID, accessSystemUserAdministratorTagID).Scan(&systemUserTags); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resource_tags WHERE id IN (?, ?)`, accessSystemResourceAllTagID, accessSystemResourceUngroupedTagID).Scan(&systemResourceTags); err != nil {
@@ -59,19 +60,21 @@ func TestAccessSystemTagBootstrapUpgradeFallbackIsIdempotent(t *testing.T) {
 	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policy_resource_tags WHERE resource_tag_id = ?`, accessSystemResourceAllTagID).Scan(&resourceLinks); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_tag_permissions WHERE tag_id IN (?, ?)`, accessSystemUserAdministratorTagID, accessSystemUserCredentialOperatorTagID).Scan(&permissionRows); err != nil {
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policy_permissions permissions JOIN authorization_policies policies ON policies.id = permissions.policy_id WHERE policies.system_key = ? AND permissions.permission_key = '*'`, accessSystemAdministratorPolicyKey).Scan(&permissionRows); err != nil {
 		t.Fatal(err)
 	}
-	expectedPermissionRows := 1 + len(credentialOperatorPermissionKeys())
-	if systemUserTags != 4 || systemResourceTags != 2 || policies != 1 || userLinks != 1 || resourceLinks != 1 || permissionRows != expectedPermissionRows {
-		t.Fatalf("bootstrap rows: userTags=%d resourceTags=%d policies=%d userLinks=%d resourceLinks=%d permissionRows=%d", systemUserTags, systemResourceTags, policies, userLinks, resourceLinks, permissionRows)
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies WHERE system_key = ?`, accessSystemAdministratorPolicyKey).Scan(&administratorPolicies); err != nil {
+		t.Fatal(err)
+	}
+	if systemUserTags != 3 || systemResourceTags != 2 || policies != 1 || userLinks != 1 || resourceLinks != 1 || permissionRows != 1 || administratorPolicies != 1 {
+		t.Fatalf("bootstrap rows: userTags=%d resourceTags=%d policies=%d userLinks=%d resourceLinks=%d permissionRows=%d administratorPolicies=%d", systemUserTags, systemResourceTags, policies, userLinks, resourceLinks, permissionRows, administratorPolicies)
 	}
 
 	state, err := a.loadAccessState(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.UserTags) != 4 || state.UserTags[0].SystemKey != accessSystemAllUsersKey || state.UserTags[1].SystemKey != accessSystemUngroupedUsersKey || state.UserTags[2].SystemKey != accessSystemAdministratorKey || state.UserTags[3].SystemKey != accessSystemCredentialOperatorKey {
+	if len(state.UserTags) != 3 || state.UserTags[0].SystemKey != accessSystemAllUsersKey || state.UserTags[1].SystemKey != accessSystemUngroupedUsersKey || state.UserTags[2].SystemKey != accessSystemAdministratorKey {
 		t.Fatalf("user tag order = %+v", state.UserTags)
 	}
 	if len(state.ResourceTags) != 2 || state.ResourceTags[0].SystemKey != accessSystemAllCredentialsKey || state.ResourceTags[1].SystemKey != accessSystemUngroupedCredentialsKey {
@@ -87,12 +90,15 @@ func TestAccessSystemTagBootstrapKeepsFreshDenyDefaultAndPreservesExistingInstan
 		if err := a.ensureAccessControlBootstrap(ctx); err != nil {
 			t.Fatal(err)
 		}
-		var policies int
-		if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies`).Scan(&policies); err != nil {
+		var fallbackPolicies, administratorPolicies int
+		if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies WHERE system_key = ''`).Scan(&fallbackPolicies); err != nil {
 			t.Fatal(err)
 		}
-		if policies != 0 {
-			t.Fatalf("fresh database received %d fallback policies", policies)
+		if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies WHERE system_key = ?`, accessSystemAdministratorPolicyKey).Scan(&administratorPolicies); err != nil {
+			t.Fatal(err)
+		}
+		if fallbackPolicies != 0 || administratorPolicies != 1 {
+			t.Fatalf("fresh database policies: fallback=%d administrator=%d", fallbackPolicies, administratorPolicies)
 		}
 	})
 
@@ -114,15 +120,18 @@ func TestAccessSystemTagBootstrapKeepsFreshDenyDefaultAndPreservesExistingInstan
 		if err := a.ensureAccessControlBootstrap(ctx); err != nil {
 			t.Fatal(err)
 		}
-		var policies, fallback int
+		var policies, fallback, administrator int
 		if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies`).Scan(&policies); err != nil {
 			t.Fatal(err)
 		}
 		if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies WHERE lower(name) = lower(?) AND effect = 'allow' AND enabled = 1`, accessFallbackPolicyName).Scan(&fallback); err != nil {
 			t.Fatal(err)
 		}
-		if policies != 2 || fallback != 1 {
-			t.Fatalf("existing policies were not preserved alongside the one-time fallback: policies=%d fallback=%d", policies, fallback)
+		if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies WHERE system_key = ?`, accessSystemAdministratorPolicyKey).Scan(&administrator); err != nil {
+			t.Fatal(err)
+		}
+		if policies != 3 || fallback != 1 || administrator != 1 {
+			t.Fatalf("existing policies were not preserved alongside the one-time fallback: policies=%d fallback=%d administrator=%d", policies, fallback, administrator)
 		}
 	})
 }
@@ -178,7 +187,7 @@ func TestAccessSystemTagEvaluationSemantics(t *testing.T) {
 			{ID: accessSystemUserAllTagID, IsSystem: true, SystemKey: accessSystemAllUsersKey},
 			{ID: accessSystemUserUngroupedTagID, IsSystem: true, SystemKey: accessSystemUngroupedUsersKey},
 			{ID: accessSystemUserAdministratorTagID, IsSystem: true, SystemKey: accessSystemAdministratorKey, UserIDs: []int{2}},
-			{ID: accessSystemUserCredentialOperatorTagID, IsSystem: true, SystemKey: accessSystemCredentialOperatorKey, UserIDs: []int{3}},
+			{ID: 8, UserIDs: []int{3}},
 		},
 		RefsByUser: refs,
 	}
@@ -186,10 +195,6 @@ func TestAccessSystemTagEvaluationSemantics(t *testing.T) {
 	permissionTags.Policies = []accessPolicy{{Enabled: true, Effect: "allow", UserTagIDs: []int{int(accessSystemUserAdministratorTagID)}, ResourceTagIDs: []int{int(accessSystemResourceAllTagID)}}}
 	if got := accessAllowedRefs(permissionTags, groupedResource); !reflect.DeepEqual(got, refs[2]) {
 		t.Fatalf("administrator tag refs = %v", got)
-	}
-	permissionTags.Policies = []accessPolicy{{Enabled: true, Effect: "allow", UserTagIDs: []int{int(accessSystemUserCredentialOperatorTagID)}, ResourceTagIDs: []int{int(accessSystemResourceAllTagID)}}}
-	if got := accessAllowedRefs(permissionTags, groupedResource); !reflect.DeepEqual(got, refs[3]) {
-		t.Fatalf("credential operator tag refs = %v", got)
 	}
 	permissionTags.Policies = []accessPolicy{{Enabled: true, Effect: "allow", UserTagIDs: []int{int(accessSystemUserUngroupedTagID)}, ResourceTagIDs: []int{int(accessSystemResourceAllTagID)}}}
 	if got := accessAllowedRefs(permissionTags, groupedResource); !reflect.DeepEqual(got, refs[1]) {

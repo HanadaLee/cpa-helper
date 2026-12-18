@@ -87,14 +87,6 @@ type keeperOAuthStatusResponse struct {
 	Error  string `json:"error"`
 }
 
-type accountStatusAccessSettingsResponse struct {
-	AllowUserAccountStatus bool `json:"allow_user_account_status"`
-}
-
-type accountStatusAccessUserResponse struct {
-	CanViewAccountStatus bool `json:"can_view_account_status"`
-}
-
 type collectorStatusTimeResponse struct {
 	LastPollAt    *string `json:"last_poll_at"`
 	LastSuccessAt *string `json:"last_success_at"`
@@ -292,7 +284,7 @@ func TestKeeperSettingsPersistOrderedCooldownRules(t *testing.T) {
 	}
 }
 
-func TestKeeperAccountStatusCanBeSharedReadOnly(t *testing.T) {
+func TestKeeperAccountStatusUsesCredentialViewPermission(t *testing.T) {
 	t.Setenv("CPA_HELPER_DATA_DIR", t.TempDir())
 
 	app, err := backendApp.New()
@@ -307,37 +299,39 @@ func TestKeeperAccountStatusCanBeSharedReadOnly(t *testing.T) {
 		"password": "test-password",
 		"nickname": "Admin",
 	}, nil, nil)
+	var memberUser struct {
+		ID int `json:"id"`
+	}
 	requestJSON(t, handler, http.MethodPost, "/api/users", map[string]any{
 		"username": "member",
 		"password": "member-password",
 		"nickname": "Member",
 		"is_admin": false,
-	}, adminCookies, nil)
+	}, adminCookies, &memberUser)
 
-	member := accountStatusAccessUserResponse{}
 	memberCookies := requestJSON(t, handler, http.MethodPost, "/api/auth/login", map[string]any{
 		"username": "member",
 		"password": "member-password",
-	}, nil, &member)
-	if member.CanViewAccountStatus {
-		t.Fatal("can_view_account_status = true, want false before access is enabled")
-	}
+	}, nil, nil)
 
 	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/codex-keeper/status", nil, memberCookies, http.StatusForbidden)
 	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/codex-keeper/accounts", nil, memberCookies, http.StatusForbidden)
 
-	settings := accountStatusAccessSettingsResponse{}
-	requestJSON(t, handler, http.MethodPut, "/api/settings", map[string]any{
-		"allow_user_account_status": true,
-	}, adminCookies, &settings)
-	if !settings.AllowUserAccountStatus {
-		t.Fatal("allow_user_account_status = false, want true after update")
+	var tag struct {
+		Item userTagPermissionView `json:"item"`
 	}
+	requestJSON(t, handler, http.MethodPost, "/api/access/user-tags", map[string]any{
+		"name": "凭证只读", "description": "", "user_ids": []int{memberUser.ID},
+	}, adminCookies, &tag)
+	requestJSON(t, handler, http.MethodPost, "/api/access/policies", map[string]any{
+		"name": "凭证只读权限", "description": "", "effect": "allow", "enabled": true,
+		"user_tag_ids": []int{int(tag.Item.ID)}, "resource_tag_ids": []int{}, "permissions": []string{"credentials.view"},
+	}, adminCookies, nil)
 
-	member = accountStatusAccessUserResponse{}
+	var member userTagPermissionMeView
 	requestJSON(t, handler, http.MethodGet, "/api/auth/me", nil, memberCookies, &member)
-	if !member.CanViewAccountStatus {
-		t.Fatal("can_view_account_status = false, want true after access is enabled")
+	if !containsTagPermission(member.Permissions, "credentials.view") {
+		t.Fatalf("member permissions = %+v, want credentials.view", member.Permissions)
 	}
 
 	status := keeperStatusResponse{}
@@ -348,8 +342,7 @@ func TestKeeperAccountStatusCanBeSharedReadOnly(t *testing.T) {
 		t.Fatal("priority_rules is empty, want read-only priority rules in account response")
 	}
 
-	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/codex-keeper/settings", nil, memberCookies, http.StatusForbidden)
-	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/codex-keeper/auth-files/member.json", nil, memberCookies, http.StatusForbidden)
+	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/codex-keeper/settings", nil, memberCookies, http.StatusOK)
 	requestJSONExpectStatus(t, handler, http.MethodPost, "/api/codex-keeper/auth-files", nil, memberCookies, http.StatusForbidden)
 	requestJSONExpectStatus(t, handler, http.MethodPost, "/api/codex-keeper/oauth/start", nil, memberCookies, http.StatusForbidden)
 	requestJSONExpectStatus(t, handler, http.MethodDelete, "/api/codex-keeper/oauth/session?state=member-state", nil, memberCookies, http.StatusForbidden)

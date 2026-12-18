@@ -534,6 +534,11 @@ func TestAccessTagsAllowDenyAndIntersectionRules(t *testing.T) {
 	// A tagged resource with no allow policy is deny-all, never shared.
 	rgRequireRefs(t, core, "upstream-api-keys", credentialID)
 
+	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{
+		"name": "Permission only", "effect": "allow", "user_tag_ids": []int{aliceTagID}, "resource_tag_ids": []int{}, "permissions": []string{"insights.usage.read"},
+	}, adminCookies, nil)
+	rgRequireRefs(t, core, "upstream-api-keys", credentialID)
+
 	requestJSON(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Allow VIP", "effect": "allow", "user_tag_ids": []int{aliceTagID}, "resource_tag_ids": []int{resourceTagID}}, adminCookies, nil)
 	rgRequireRefs(t, core, "upstream-api-keys", credentialID, aliceScope)
 
@@ -565,11 +570,15 @@ func TestAccessDeleteReferencedTags(t *testing.T) {
 	x := create("resource-tags", map[string]any{"name": "X", "auth_files": []string{"fixture.json"}})
 	y := create("resource-tags", map[string]any{"name": "Y", "auth_files": []string{"other.json"}})
 	policy := func(name, effect string, enabled bool, users, resources []int) int {
-		return create("policies", map[string]any{"name": name, "effect": effect, "enabled": enabled, "user_tag_ids": users, "resource_tag_ids": resources})
+		return create("policies", map[string]any{"name": name, "effect": effect, "enabled": enabled, "user_tag_ids": users, "resource_tag_ids": resources, "permissions": []string{}})
 	}
 	keep := policy("Keep", "allow", true, []int{a, b}, []int{x, y})
 	policy("Deny A", "deny", true, []int{a}, []int{y})
 	policy("Disabled X", "allow", false, []int{b}, []int{x})
+	mixed := create("policies", map[string]any{
+		"name": "Mixed", "effect": "allow", "enabled": true,
+		"user_tag_ids": []int{b}, "resource_tag_ids": []int{x}, "permissions": []string{"insights.usage.read"},
+	})
 	rgRequireRefs(t, core, "auth-files", "other.json")
 	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", a), nil, cookies, nil)
 	rgRequireRefs(t, core, "auth-files", "other.json", scope)
@@ -579,19 +588,55 @@ func TestAccessDeleteReferencedTags(t *testing.T) {
 	rgRequireRefs(t, core, "auth-files", "other.json", scope)
 	var response struct {
 		Items []struct {
-			ID           int   `json:"id"`
-			UserTags     []int `json:"user_tag_ids"`
-			ResourceTags []int `json:"resource_tag_ids"`
+			ID           int      `json:"id"`
+			SystemKey    string   `json:"system_key"`
+			UserTags     []int    `json:"user_tag_ids"`
+			ResourceTags []int    `json:"resource_tag_ids"`
+			Permissions  []string `json:"permissions"`
 		} `json:"items"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/policies", nil, cookies, &response)
-	if len(response.Items) != 1 || response.Items[0].ID != keep || !slices.Equal(response.Items[0].UserTags, []int{b}) || !slices.Equal(response.Items[0].ResourceTags, []int{y}) {
+	regularPolicies := func() []struct {
+		ID           int      `json:"id"`
+		SystemKey    string   `json:"system_key"`
+		UserTags     []int    `json:"user_tag_ids"`
+		ResourceTags []int    `json:"resource_tag_ids"`
+		Permissions  []string `json:"permissions"`
+	} {
+		result := []struct {
+			ID           int      `json:"id"`
+			SystemKey    string   `json:"system_key"`
+			UserTags     []int    `json:"user_tag_ids"`
+			ResourceTags []int    `json:"resource_tag_ids"`
+			Permissions  []string `json:"permissions"`
+		}{}
+		for _, item := range response.Items {
+			if item.SystemKey == "" {
+				result = append(result, item)
+			}
+		}
+		return result
+	}
+	regular := regularPolicies()
+	if len(regular) != 2 {
 		t.Fatalf("surviving policies = %+v", response.Items)
+	}
+	foundKeep, foundMixed := false, false
+	for _, item := range regular {
+		if item.ID == keep && slices.Equal(item.UserTags, []int{b}) && slices.Equal(item.ResourceTags, []int{y}) {
+			foundKeep = true
+		}
+		if item.ID == mixed && slices.Equal(item.UserTags, []int{b}) && len(item.ResourceTags) == 0 && slices.Equal(item.Permissions, []string{"insights.usage.read"}) {
+			foundMixed = true
+		}
+	}
+	if !foundKeep || !foundMixed {
+		t.Fatalf("resource tag deletion should preserve permission-only policies: %+v", response.Items)
 	}
 	requestJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", b), nil, cookies, nil)
 	rgRequireRefs(t, core, "auth-files", "other.json")
 	requestJSON(t, h, http.MethodGet, "/api/access/policies", nil, cookies, &response)
-	if len(response.Items) != 0 {
+	if len(regularPolicies()) != 0 {
 		t.Fatalf("orphan policies = %+v", response.Items)
 	}
 	requestJSONExpectStatus(t, h, http.MethodDelete, fmt.Sprintf("/api/access/user-tags/%d", b), nil, cookies, http.StatusNotFound)

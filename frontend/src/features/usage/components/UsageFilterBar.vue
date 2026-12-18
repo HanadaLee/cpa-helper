@@ -148,8 +148,7 @@ const orderedFilters = computed(() =>
   min-width: 0;
 }
 
-.usage-filter-fields.is-account,
-.usage-filter-fields.is-shared {
+.usage-filter-fields.is-account {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
@@ -179,8 +178,7 @@ const orderedFilters = computed(() =>
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .usage-filter-fields.is-account,
-  .usage-filter-fields.is-shared {
+  .usage-filter-fields.is-account {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -201,8 +199,7 @@ const orderedFilters = computed(() =>
 
 @media (max-width: 520px) {
   .usage-filter-fields.is-admin,
-  .usage-filter-fields.is-account,
-  .usage-filter-fields.is-shared {
+  .usage-filter-fields.is-account {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

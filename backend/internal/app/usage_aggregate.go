@@ -537,7 +537,12 @@ func usageRollupWhere(filters UsageFilters) (string, []any) {
 	appendValue("usage_username", filters.UsageUsername)
 	appendValue("api_key_description", filters.APIKeyDescription)
 	appendValue("model", filters.Model)
-	appendValue("source_key", filters.SourceKey)
+	if sourceKeys := effectiveUsageSourceKeys(filters); len(sourceKeys) > 0 {
+		clauses = append(clauses, "source_key IN ("+usagePlaceholders(len(sourceKeys))+")")
+		for _, key := range sourceKeys {
+			args = append(args, key)
+		}
+	}
 	appendValue("endpoint", filters.Endpoint)
 	if filters.Failed != nil {
 		clauses = append(clauses, "failed = ?")

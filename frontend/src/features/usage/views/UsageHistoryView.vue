@@ -67,7 +67,7 @@ import { useI18n } from '@/shared/i18n'
 
 type FailedFilter = 'all' | 'success' | 'failed'
 type QuickRangeKey = 'today' | 'yesterday' | 'last24h' | 'last3d' | 'last7d' | 'last30d'
-type UsageScope = 'admin' | 'account' | 'shared'
+type UsageScope = 'admin' | 'account'
 type RankingSort = 'tokens' | 'cost'
 type TrendSeriesKey = 'requests' | 'tokens' | 'failed'
 

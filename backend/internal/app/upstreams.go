@@ -426,7 +426,23 @@ func (a *App) listUpstreamSections(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	response := map[string]any{"sections": snapshot.Sections, "revision": snapshot.Revision}
+	usageSourceKeys := make(map[string][][]string, len(upstreamSectionNames))
+	for _, name := range upstreamSectionNames {
+		items := snapshot.Sections[name]
+		rows := make([][]string, len(items))
+		for index, raw := range items {
+			rows[index] = []string{}
+			if item, ok := raw.(map[string]any); ok {
+				rows[index] = sortedUpstreamUsageKeys(upstreamUsageSourceKeys(name, item))
+			}
+		}
+		usageSourceKeys[name] = rows
+	}
+	response := map[string]any{
+		"sections":          snapshot.Sections,
+		"revision":          snapshot.Revision,
+		"usage_source_keys": usageSourceKeys,
+	}
 	if snapshot.APIVersion == 8 {
 		response["api_version"] = 8
 	}

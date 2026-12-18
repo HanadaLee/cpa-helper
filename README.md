@@ -45,7 +45,7 @@ For clarity, model requests initiated by an Agent are still sent directly from t
 - **Usage analytics and cost estimation**: Track requests, tokens, success rate, latency, model distribution and estimated cost from global, per-user and current-account views.
 - **Upstream usage**: Administrators can review requests, failures, token usage, trends and model costs for each configured upstream within the detail retention period. Costs exclude the user quota multiplier. The dashboard combines hourly summaries updated every minute with new requests and partial hours. Ambiguous requests are not assigned to multiple upstreams.
 - **Request record tracing**: Admins can filter global request events by time, user, user tag, resource tag, API key description, model, endpoint and failure state; regular users inspect only their own account records.
-- **User-tag access control**: Platform management permissions and gateway resource authorization are both attached to user tags. Built-in dynamic All users and Ungrouped users tags and built-in Administrator and Credential Operator permission tags work alongside custom tags. Users may hold multiple tags whose permissions are combined; System settings permission also covers CPAMC access, and the Credential Operator tag grants credential management and read-only site-wide insights without user, tag, settings, model, upstream or proxy management.
+- **User-tag access control**: User tags group users and resource tags identify upstreams and credentials; authorization policies grant or deny platform management permissions and resource access for selected user tags. Built-in All users, Ungrouped users and Global administrator tags are available. Users may hold multiple tags; enabled allow policies combine and matching deny policies take precedence. System settings permission also covers CPAMC access.
 - **User balances and automatic key pause**: Users are unlimited by default; admins can configure monthly balance and lifetime balance, usage is priced in USD with current model prices, monthly balance is consumed first, and exhausted users only have their CPA API keys paused.
 - **API key lifecycle management**: Each user can independently create, edit, copy and delete their own API keys and synchronize them to CPA, with usage counted per user and per-key request guidance plus live request testing.
 - **Model pricing maintenance**: Maintain token-model input, output and cache prices in USD per million tokens; models whose name contains `image` are charged by a fixed USD price per successful request, with CPA model comparison for quickly filling models.dev / manual prices.
@@ -87,15 +87,15 @@ Administrators can filter the Usage Dashboard, Cost Accounting and Request Recor
 
 **User management**
 
-Admins can manage users and user tags, and review daily usage, daily and weekly quotas, and credit card balances. Tags determine both platform management permissions and gateway resource access. The built-in Credential Operator tag can manage credentials and inspect site-wide analytics without receiving user, tag, settings, model, upstream or proxy-management permissions.
+Admins can manage users and user tags, and review daily usage, daily and weekly quotas, and credit card balances. User tags group accounts; authorization policies manage platform permissions and resource access.
 
 ![User management](pictures/用户管理.png)
 
 **Tags and authorization policies**
 
-Under Access Control, manage user tags separately from resource tags. Resource tags identify upstreams and credentials and can be edited from either Tag Management or the Upstream and Credential editors. Authorization policies connect the two types of tags and apply to all API keys belonging to the same user. All credentials and upstream API keys are denied unless an enabled allow policy grants access; enabled allow rules combine, and matching deny rules take precedence. Policy editors also provide built-in All users, Ungrouped users, All credentials and Ungrouped credentials tags for dynamic coverage of current and future objects.
+Under Access Control, manage user tags separately from resource tags. Resource tags identify upstreams and credentials and can be edited from either Tag Management or the Upstream and Credential editors. Authorization policies combine user tags with optional resource tags and optional permission types: permissions apply globally to the selected user tags, while resource tags control credential and upstream access. Policies apply to all API keys belonging to the same user. All credentials and upstream API keys are denied unless an enabled allow policy grants access; enabled allow rules combine, and matching deny rules take precedence. Policy editors also provide built-in All users, Ungrouped users, All credentials and Ungrouped credentials tags for dynamic coverage of current and future objects.
 
-Deleting a tag removes its associations without deleting users, upstreams, or credentials. Policies that lose their last user tag or resource tag are deleted. Other policies keep their remaining tags.
+Deleting a tag removes its associations without deleting users, upstreams, or credentials. Policies that lose their last user tag are deleted. Policies that lose their last resource tag but still contain permission types remain as permission-only policies; other policies keep their remaining associations.
 
 **Model Management**
 

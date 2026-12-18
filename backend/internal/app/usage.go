@@ -27,6 +27,7 @@ type UsageFilters struct {
 	APIKeyDescription *string
 	Model             *string
 	SourceKey         *string
+	SourceKeys        []string
 	Endpoint          *string
 	Failed            *bool
 	RequestID         *string
@@ -115,14 +116,6 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if filters.Scope == "shared" {
-		if !user.CanViewUsageHistory {
-			return forbiddenError("未开启历史用量查看权限")
-		}
-		if parts[0] == "records" {
-			return forbiddenError("历史用量共享不包含请求明细")
-		}
-	}
 	switch parts[0] {
 	case "billing":
 		if len(parts) == 2 && parts[1] == "reprice" {
@@ -199,7 +192,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) error {
 func parseUsageFilters(r *http.Request) (UsageFilters, error) {
 	query := r.URL.Query()
 	filters := UsageFilters{Scope: query.Get("scope")}
-	if filters.Scope != "" && filters.Scope != "admin" && filters.Scope != "account" && filters.Scope != "shared" {
+	if filters.Scope != "" && filters.Scope != "admin" && filters.Scope != "account" {
 		return filters, validationError("scope 参数无效")
 	}
 	if value := strings.TrimSpace(query.Get("start")); value != "" {
@@ -226,6 +219,7 @@ func parseUsageFilters(r *http.Request) (UsageFilters, error) {
 	filters.APIKeyDescription = stringPtrFromQuery(query.Get("api_key_description"))
 	filters.Model = stringPtrFromQuery(query.Get("model"))
 	filters.SourceKey = stringPtrFromQuery(query.Get("source_key"))
+	filters.SourceKeys = splitUsageSourceKeys(filters.SourceKey)
 	filters.Endpoint = stringPtrFromQuery(query.Get("endpoint"))
 	filters.RequestID = stringPtrFromQuery(query.Get("request_id"))
 	for _, field := range []struct {
@@ -265,6 +259,34 @@ func stringPtrFromQuery(value string) *string {
 		return nil
 	}
 	return &normalized
+}
+
+func splitUsageSourceKeys(value *string) []string {
+	if value == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	keys := []string{}
+	for _, raw := range strings.Split(*value, ",") {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+		if len(keys) >= 200 {
+			break
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func effectiveUsageSourceKeys(filters UsageFilters) []string {
+	if len(filters.SourceKeys) > 0 {
+		return filters.SourceKeys
+	}
+	return splitUsageSourceKeys(filters.SourceKey)
 }
 
 func defaultTodayRange() (time.Time, time.Time) {
@@ -316,9 +338,8 @@ func accessScopeWithPermission(user *AuthUser, requested string, permission stri
 }
 
 func accessScopeWithAnyPermission(user *AuthUser, requested string, permissions ...string) usageAccessScope {
-	sharedScope := requested == "shared" && user.CanViewUsageHistory
-	globalAllowed := sharedScope
-	if requested == "admin" && !globalAllowed {
+	globalAllowed := false
+	if requested == "admin" {
 		for _, permission := range permissions {
 			if user.HasPermission(permission) {
 				globalAllowed = true
@@ -326,7 +347,7 @@ func accessScopeWithAnyPermission(user *AuthUser, requested string, permissions 
 			}
 		}
 	}
-	accountScoped := requested == "account" || (!globalAllowed && !sharedScope)
+	accountScoped := requested == "account" || !globalAllowed
 	return usageAccessScope{
 		UserID:   user.ID,
 		Username: user.Username,
@@ -339,6 +360,7 @@ func (a *App) scopedFilters(ctx context.Context, filters UsageFilters, scope usa
 		filters.UsageUsername = &scope.Username
 		filters.UserID = &scope.UserID
 		filters.SourceKey = nil
+		filters.SourceKeys = nil
 		clearUsageTagFilters(&filters)
 		return filters, nil
 	}
@@ -873,9 +895,11 @@ func usageWhere(filters UsageFilters) (string, []any) {
 		clauses = append(clauses, "model = ?")
 		args = append(args, *filters.Model)
 	}
-	if filters.SourceKey != nil {
-		clauses = append(clauses, "source_key = ?")
-		args = append(args, *filters.SourceKey)
+	if sourceKeys := effectiveUsageSourceKeys(filters); len(sourceKeys) > 0 {
+		clauses = append(clauses, "source_key IN ("+usagePlaceholders(len(sourceKeys))+")")
+		for _, key := range sourceKeys {
+			args = append(args, key)
+		}
 	}
 	if filters.Endpoint != nil {
 		clauses = append(clauses, "endpoint = ?")

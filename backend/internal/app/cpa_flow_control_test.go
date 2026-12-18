@@ -241,8 +241,12 @@ func TestCPAFlowControlPolicyReadAndIsolatedUpdate(t *testing.T) {
 		Item userTagPermissionView `json:"item"`
 	}
 	requestJSON(t, handler, http.MethodPost, "/api/access/user-tags", map[string]any{
-		"name": "流控管理员", "description": "", "user_ids": []int{}, "permissions": []string{"cpa.flow_control.manage"},
+		"name": "流控管理员", "description": "", "user_ids": []int{},
 	}, adminCookies, &tag)
+	requestJSON(t, handler, http.MethodPost, "/api/access/policies", map[string]any{
+		"name": "流控管理员权限", "description": "", "effect": "allow", "enabled": true,
+		"user_tag_ids": []int{int(tag.Item.ID)}, "resource_tag_ids": []int{}, "permissions": []string{"cpa.flow_control.manage"},
+	}, adminCookies, nil)
 	requestJSON(t, handler, http.MethodPost, "/api/users", map[string]any{
 		"username": "flow-operator", "password": "flow-operator-password", "nickname": "Flow Operator", "tag_ids": []int{int(tag.Item.ID)},
 	}, adminCookies, nil)

@@ -121,25 +121,17 @@ function userLabel(row: UserSummary): string {
 }
 
 function assignedTagName(tag: { id: number; name: string }): string {
-  if (tag.id === -3) return t('管理员', 'Administrator')
-  if (tag.id === -4) return t('凭证运维', 'Credential Operator')
+  if (tag.id === -3) return t('全局管理员', 'Global administrator')
   return tag.name
 }
 
 function assignedTagDescription(tagId: number): string {
   if (tagId === -3) return t('拥有全部平台管理权限', 'Full access to all platform management permissions')
-  if (tagId === -4) return t('管理凭证并查看全站洞察数据', 'Manage credentials and view site-wide insights')
   return ''
 }
 
 function tagDescription(tag: AccessUserTag): string {
-  const description = accessTagDescription(tag, t)
-  const permissions = tag.permissions.includes('*')
-    ? t('全部管理权限', 'Full management access')
-    : tag.permissions.length
-      ? t(`管理权限 ${tag.permissions.length} 项`, `${tag.permissions.length} management permissions`)
-      : t('无管理权限', 'No management access')
-  return description ? `${description} · ${permissions}` : permissions
+  return accessTagDescription(tag, t) || t('已分配标签', 'Assigned tag')
 }
 
 function tagOptionDescription(tag: { description: string }): string {
@@ -150,7 +142,7 @@ function tagAssignmentLocked(tagId: number): boolean {
   if (!canAssignUserTags.value) return true
   const tag = userTags.value.find(item => item.id === tagId)
   if (!tag) return true
-  return tag.permissions.some(permission => !hasPermission(currentUser.value, permission))
+  return tag.system_key === 'administrator' && !currentUser.value?.is_admin
 }
 
 function quotaDetail(row: UserSummary): string | null {
@@ -658,7 +650,7 @@ onMounted(refresh)
               <FieldLegend>{{ t('用户标签', 'User tags') }}</FieldLegend>
               <FieldDescription>
                 {{ canAssignUserTags
-                  ? t('标签同时决定平台管理权限和可用资源；多个标签的管理权限取并集。', 'Tags determine both platform management permissions and available resources; management permissions combine across tags.')
+                  ? t('标签决定用户的授权策略归属；平台权限与资源访问由授权策略管理。', 'Tags determine which authorization policies apply; policies manage platform permissions and resource access.')
                   : t('当前账号没有分配用户标签的权限，仅可查看该用户已有标签。', 'This account cannot assign user tags and can only view the user’s current tags.') }}
               </FieldDescription>
               <div v-if="editorTagOptions.length" class="grid gap-2 sm:grid-cols-2">

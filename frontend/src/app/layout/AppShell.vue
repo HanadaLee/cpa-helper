@@ -58,7 +58,7 @@ import {
 } from '@lucide/vue'
 
 import { getMe, logout, normalizeAuthUser } from '@/features/auth/api/authApi'
-import { hasAnyPermission, hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { hasAnyPermission, PERMISSIONS } from '@/features/auth/permissions'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import { accessTagName } from '@/features/access/accessTags'
 import { usageFilterNavigationQuery } from '@/features/usage/utils/filterNavigation'
@@ -172,36 +172,19 @@ const adminNavigationSections = computed<NavigationSection[]>(() => [
   items: section.items.filter(item => !item.permissions?.length || hasAnyPermission(currentUser.value, item.permissions)),
 })).filter(section => section.items.length > 0))
 
-const showAccountStatusForUser = computed(
-  () => currentUser.value
-    ? !hasPermission(currentUser.value, PERMISSIONS.credentialsView) && currentUser.value.can_view_account_status
-    : false,
-)
-const showUsageHistoryForUser = computed(
-  () => currentUser.value
-    ? !hasPermission(currentUser.value, PERMISSIONS.insightsUsageRead) && currentUser.value.can_view_usage_history
-    : false,
-)
-
 const accountMenuItems = computed<NavigationItem[]>(() => [
-  ...(showUsageHistoryForUser.value
-    ? [{ label: t('用量分析', 'Usage Analytics'), key: '/account/history', icon: BarChart3 }]
-    : []),
   { label: t('我的用量', 'My Usage'), key: '/account/usage', icon: BarChart3 },
   { label: t('我的明细', 'My Records'), key: '/account/records', icon: List },
   { label: t('我的配额', 'My Quota'), key: '/account/quota', icon: DollarSign },
   { label: t('API 密钥', 'API Keys'), key: '/account/keys', icon: KeyRound },
   { label: t('可用模型', 'Available Models'), key: '/account/models', icon: Cpu },
-  ...(showAccountStatusForUser.value
-    ? [{ label: t('凭证状态', 'Credential Status'), key: '/account/credential-status', icon: ListChecks }]
-    : []),
 ])
 
 const userTagText = computed(() => {
   if (currentUser.value) {
     const tags = currentUser.value.tags ?? []
     if (tags.length) return tags.map(tag => accessTagName(tag, t)).join(' / ')
-    return currentUser.value.is_admin ? t('管理员', 'Administrator') : t('普通用户', 'Standard user')
+    return currentUser.value.is_admin ? t('全局管理员', 'Global administrator') : t('普通用户', 'Standard user')
   }
   if (!hasLoadedUser.value && route.path.startsWith('/admin')) return t('管理员', 'Administrator')
   return t('普通用户', 'Standard user')

@@ -561,7 +561,14 @@ func (a *App) loadResourceGroupPreviousState(ctx context.Context) (map[string]re
 
 func (a *App) resourceGroupHasActiveState(ctx context.Context) bool {
 	var policies, state, memberships, authMemberships int
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_policies`).Scan(&policies); err != nil {
+	if err := a.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM authorization_policies policy
+		WHERE EXISTS (
+			SELECT 1 FROM authorization_policy_resource_tags resource_tags
+			WHERE resource_tags.policy_id = policy.id
+		)
+	`).Scan(&policies); err != nil {
 		return false
 	}
 	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authorization_sync_state`).Scan(&state); err != nil {

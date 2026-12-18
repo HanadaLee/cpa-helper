@@ -16,12 +16,11 @@ import (
 )
 
 type accessUserTagView struct {
-	ID          int64    `json:"id"`
-	Name        string   `json:"name"`
-	UserIDs     []int    `json:"user_ids"`
-	Permissions []string `json:"permissions"`
-	SystemKey   string   `json:"system_key"`
-	IsSystem    bool     `json:"is_system"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	UserIDs   []int  `json:"user_ids"`
+	SystemKey string `json:"system_key"`
+	IsSystem  bool   `json:"is_system"`
 }
 
 type accessResourceTagView struct {
@@ -79,11 +78,8 @@ func TestAccessBuiltInTagsAPIAndEditingProtection(t *testing.T) {
 		Items []accessUserTagView `json:"items"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/user-tags", nil, cookies, &userTags)
-	if len(userTags.Items) != 5 || userTags.Items[0].ID != -1 || userTags.Items[0].SystemKey != "all_users" || !userTags.Items[0].IsSystem || userTags.Items[0].Name != "所有用户" || userTags.Items[1].ID != -2 || userTags.Items[1].SystemKey != "ungrouped_users" || userTags.Items[2].ID != -3 || userTags.Items[2].SystemKey != "administrator" || userTags.Items[2].Name != "管理员" || !userTags.Items[3].IsSystem || userTags.Items[3].ID != -4 || userTags.Items[3].SystemKey != "credential_operator" || userTags.Items[3].Name != "凭证运维" || userTags.Items[4].IsSystem {
+	if len(userTags.Items) != 4 || userTags.Items[0].ID != -1 || userTags.Items[0].SystemKey != "all_users" || !userTags.Items[0].IsSystem || userTags.Items[0].Name != "所有用户" || userTags.Items[1].ID != -2 || userTags.Items[1].SystemKey != "ungrouped_users" || userTags.Items[2].ID != -3 || userTags.Items[2].SystemKey != "administrator" || userTags.Items[2].Name != "全局管理员" || !userTags.Items[2].IsSystem || userTags.Items[3].IsSystem {
 		t.Fatalf("user tags = %+v", userTags.Items)
-	}
-	if fmt.Sprint(userTags.Items[2].Permissions) != "[*]" || !accessTestContainsString(userTags.Items[3].Permissions, "credentials.manage") || !accessTestContainsString(userTags.Items[3].Permissions, "insights.usage.read") {
-		t.Fatalf("built-in tag permissions = %+v / %+v", userTags.Items[2].Permissions, userTags.Items[3].Permissions)
 	}
 	if fmt.Sprint(userTags.Items[0].UserIDs) != fmt.Sprintf("[1 %d]", bob.ID) || fmt.Sprint(userTags.Items[1].UserIDs) != fmt.Sprintf("[%d]", bob.ID) {
 		t.Fatalf("dynamic built-in user memberships = %+v", userTags.Items)
@@ -108,7 +104,7 @@ func TestAccessBuiltInTagsAPIAndEditingProtection(t *testing.T) {
 		t.Fatalf("user memberships = %+v", users.Items)
 	}
 
-	for _, path := range []string{"/api/access/user-tags/-1", "/api/access/user-tags/-2", "/api/access/user-tags/-3", "/api/access/user-tags/-4", "/api/access/resource-tags/-1", "/api/access/resource-tags/-2"} {
+	for _, path := range []string{"/api/access/user-tags/-1", "/api/access/user-tags/-2", "/api/access/user-tags/-3", "/api/access/resource-tags/-1", "/api/access/resource-tags/-2"} {
 		requestJSONExpectStatus(t, h, http.MethodPut, path, map[string]any{"name": "Changed"}, cookies, http.StatusUnprocessableEntity)
 		requestJSONExpectStatus(t, h, http.MethodDelete, path, nil, cookies, http.StatusUnprocessableEntity)
 	}
@@ -254,7 +250,7 @@ func TestStartupUpgradeFallbackAndAuthorizationSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range []string{`DELETE FROM user_tags WHERE id < 0`, `DELETE FROM resource_tags WHERE id < 0`} {
+	for _, statement := range []string{`DELETE FROM authorization_policies`, `DELETE FROM user_tags WHERE id < 0`, `DELETE FROM resource_tags WHERE id < 0`} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			db.Close()
 			t.Fatal(err)
@@ -280,8 +276,14 @@ func TestStartupUpgradeFallbackAndAuthorizationSync(t *testing.T) {
 		} `json:"items"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/policies", nil, adminCookies, &policies)
-	if len(policies.Items) != 1 || policies.Items[0].Name != "存量访问兜底" || policies.Items[0].Effect != "allow" || !policies.Items[0].Enabled || fmt.Sprint(policies.Items[0].UserTagIDs) != "[-1]" || fmt.Sprint(policies.Items[0].ResourceTagIDs) != "[-1]" {
-		t.Fatalf("upgrade fallback policy = %+v", policies.Items)
+	foundFallback := false
+	for _, policy := range policies.Items {
+		if policy.Name == "存量访问兜底" && policy.Effect == "allow" && policy.Enabled && fmt.Sprint(policy.UserTagIDs) == "[-1]" && fmt.Sprint(policy.ResourceTagIDs) == "[-1]" {
+			foundFallback = true
+		}
+	}
+	if len(policies.Items) != 2 || !foundFallback {
+		t.Fatalf("upgrade fallback policies = %+v", policies.Items)
 	}
 
 	deadline := time.Now().Add(10 * time.Second)

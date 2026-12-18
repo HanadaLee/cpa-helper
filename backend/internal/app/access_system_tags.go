@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"cpa-helper/backend/internal/platform/database"
@@ -31,7 +32,6 @@ type accessSystemTagSpec struct {
 	DisplayName  string
 	Description  string
 	InternalName string
-	Permissions  []string
 }
 
 var accessSystemUserTags = []accessSystemTagSpec{
@@ -47,15 +47,8 @@ var accessSystemUserTags = []accessSystemTagSpec{
 	},
 	{
 		ID: accessSystemUserAdministratorTagID, Order: 2, Key: accessSystemAdministratorKey,
-		DisplayName: "管理员", Description: "拥有全部平台管理权限",
+		DisplayName: "全局管理员", Description: "拥有全部平台管理权限",
 		InternalName: "__cpa_helper_system_user_administrator",
-		Permissions:  []string{permissionWildcard},
-	},
-	{
-		ID: accessSystemUserCredentialOperatorTagID, Order: 3, Key: accessSystemCredentialOperatorKey,
-		DisplayName: "凭证运维", Description: "管理凭证、OAuth 登录与 Codex 巡检，并查看全站洞察数据",
-		InternalName: "__cpa_helper_system_user_credential_operator",
-		Permissions:  credentialOperatorPermissionKeys(),
 	},
 }
 
@@ -97,7 +90,7 @@ func isSystemAccessUserTagID(id int64) bool {
 
 func isAssignableAccessUserTagID(id int64) bool {
 	if id <= 0 {
-		return id == accessSystemUserAdministratorTagID || id == accessSystemUserCredentialOperatorTagID
+		return id == accessSystemUserAdministratorTagID
 	}
 	return true
 }
@@ -120,9 +113,9 @@ func (a *App) ensureAccessControlBootstrap(ctx context.Context) error {
 	var existing int
 	if err := a.db.QueryRowContext(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM user_tags WHERE id IN (?, ?, ?, ?)) +
+			(SELECT COUNT(*) FROM user_tags WHERE id IN (?, ?, ?)) +
 			(SELECT COUNT(*) FROM resource_tags WHERE id IN (?, ?))
-	`, accessSystemUserAllTagID, accessSystemUserUngroupedTagID, accessSystemUserAdministratorTagID, accessSystemUserCredentialOperatorTagID, accessSystemResourceAllTagID, accessSystemResourceUngroupedTagID).Scan(&existing); err != nil {
+	`, accessSystemUserAllTagID, accessSystemUserUngroupedTagID, accessSystemUserAdministratorTagID, accessSystemResourceAllTagID, accessSystemResourceUngroupedTagID).Scan(&existing); err != nil {
 		return err
 	}
 	if existing != len(accessSystemUserTags)+len(accessSystemResourceTags) {
@@ -178,20 +171,36 @@ func (a *App) ensureAccessControlBootstrap(ctx context.Context) error {
 			return err
 		}
 	}
-	return a.ensureSystemAccessTagPermissions(ctx)
+	return a.ensureSystemAccessPolicies(ctx)
 }
 
-func (a *App) ensureSystemAccessTagPermissions(ctx context.Context) error {
-	for _, spec := range accessSystemUserTags {
-		for _, permission := range spec.Permissions {
-			if _, err := a.db.ExecContext(ctx, `
-				INSERT INTO user_tag_permissions(tag_id, permission_key)
-				VALUES (?, ?)
-				ON CONFLICT DO NOTHING
-			`, spec.ID, permission); err != nil {
-				return err
-			}
-		}
+func (a *App) ensureSystemAccessPolicies(ctx context.Context) error {
+	now := dbTime(time.Now())
+	if _, err := a.db.ExecContext(ctx, `
+		INSERT INTO authorization_policies(name, description, effect, enabled, system_key, created_at, updated_at)
+		SELECT ?, '', 'allow', 1, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM authorization_policies WHERE system_key = ?)
+		ON CONFLICT DO NOTHING
+	`, accessSystemAdministratorPolicyName, accessSystemAdministratorPolicyKey, now, now, accessSystemAdministratorPolicyKey); err != nil {
+		return err
+	}
+	var policyID int64
+	if err := a.db.QueryRowContext(ctx, `SELECT id FROM authorization_policies WHERE system_key = ?`, accessSystemAdministratorPolicyKey).Scan(&policyID); err != nil {
+		return err
+	}
+	if _, err := a.db.ExecContext(ctx, `
+		INSERT INTO authorization_policy_user_tags(policy_id, user_tag_id)
+		VALUES (?, ?)
+		ON CONFLICT DO NOTHING
+	`, policyID, accessSystemUserAdministratorTagID); err != nil {
+		return err
+	}
+	if _, err := a.db.ExecContext(ctx, `
+		INSERT INTO authorization_policy_permissions(policy_id, permission_key)
+		VALUES (?, ?)
+		ON CONFLICT DO NOTHING
+	`, policyID, permissionWildcard); err != nil {
+		return err
 	}
 	return nil
 }
@@ -241,6 +250,50 @@ func decorateAccessResourceTag(record *accessResourceTag) {
 	}
 }
 
+func decorateAccessPolicy(record *accessPolicy, userTags map[int64]*accessUserTag) {
+	if record.SystemKey == accessSystemAdministratorPolicyKey {
+		record.Name = "全局管理员权限"
+		record.Description = "拥有全部平台管理权限"
+		record.IsSystem = true
+		return
+	}
+	switch record.Name {
+	case accessSettingCredentialsViewPolicyName:
+		record.Name = "凭证状态只读（所有用户）"
+		if strings.TrimSpace(record.Description) == "" {
+			record.Description = "允许所有用户只读查看凭证状态"
+		}
+		return
+	case accessSettingInsightsUsageReadPolicyName:
+		record.Name = "历史用量查看（所有用户）"
+		if strings.TrimSpace(record.Description) == "" {
+			record.Description = "允许所有用户查看全站用量分析"
+		}
+		return
+	}
+	if !strings.HasPrefix(record.Name, accessMigratedTagPermissionPolicyPrefix) {
+		return
+	}
+	tagID, err := strconv.ParseInt(strings.TrimPrefix(record.Name, accessMigratedTagPermissionPolicyPrefix), 10, 64)
+	if err != nil {
+		return
+	}
+	name := ""
+	if tag := userTags[tagID]; tag != nil {
+		name = tag.Name
+	}
+	if spec, ok := accessSystemUserTagSpecByID(tagID); ok {
+		name = spec.DisplayName
+	}
+	if name == "" {
+		return
+	}
+	record.Name = "标签权限 · " + name
+	if strings.TrimSpace(record.Description) == "" {
+		record.Description = accessMigratedTagPermissionPolicyDescription
+	}
+}
+
 func orderAccessUserTags(tags []accessUserTag) {
 	sort.SliceStable(tags, func(i, j int) bool {
 		if tags[i].IsSystem != tags[j].IsSystem {
@@ -273,10 +326,8 @@ func accessSystemTagOrder(key string) int {
 		return 1
 	case accessSystemAdministratorKey:
 		return 2
-	case accessSystemCredentialOperatorKey:
-		return 3
 	default:
-		return 4
+		return 3
 	}
 }
 
@@ -428,6 +479,9 @@ func accessRefsForSelectedUserTags(state accessState, selected map[int]bool) []s
 }
 
 func accessPolicyMatchesResource(policy accessPolicy, resourceTagIDs []int) bool {
+	if len(policy.ResourceTagIDs) == 0 {
+		return false
+	}
 	wanted := map[int]bool{}
 	for _, tagID := range resourceTagIDs {
 		wanted[tagID] = true

@@ -102,10 +102,6 @@ type optimizedUsageOverviewResponse struct {
 	Options                    *usageOptionsTestResponse `json:"options"`
 }
 
-type usageHistoryAccessUserResponse struct {
-	CanViewUsageHistory bool `json:"can_view_usage_history"`
-}
-
 type usageHistoryOverviewResponse struct {
 	Summary struct {
 		TotalRecords int `json:"total_records"`
@@ -155,6 +151,39 @@ func TestUsageRecordsReturnBeijingOffsetTimes(t *testing.T) {
 	requestJSON(t, handler, http.MethodGet, summaryPath, nil, cookies, &summary)
 	if summary.Start != "2026-05-16T00:00:00+08:00" || summary.End != "2026-05-17T00:00:00+08:00" {
 		t.Fatalf("summary range = %q - %q, want Beijing offset range", summary.Start, summary.End)
+	}
+}
+
+func TestUsageSourceKeyFilterSupportsMultipleSources(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("CPA_HELPER_DATA_DIR", dataDir)
+	app, err := backendApp.New()
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	defer app.Close()
+	handler := app.Routes()
+	cookies := requestJSON(t, handler, http.MethodPost, "/api/auth/setup", map[string]any{
+		"username": "admin", "password": "test-password", "nickname": "Admin",
+	}, nil, nil)
+	for index, source := range []string{"source-a", "source-b", "source-c"} {
+		seedUsageRecordWithValues(t, dataDir, usageRecordSeed{
+			Timestamp: "2026-05-16T16:37:00+08:00", Username: "admin", Source: source,
+			RequestID: "multi-source-" + source, Auth: "api_key", DedupeKey: "multi-source-" + source,
+			RawJSON: `{}`, InputTokens: 10 + index, OutputTokens: 2, TotalTokens: 12 + index,
+		})
+	}
+	combined := url.QueryEscape(sourceKeyForTest("source-a") + "," + sourceKeyForTest("source-b"))
+	rangeQuery := "scope=admin&start=2026-05-16T00:00:00&end=2026-05-17T00:00:00&source_key=" + combined
+	var records usageRecordsResponse
+	requestJSON(t, handler, http.MethodGet, "/api/usage/records?"+rangeQuery, nil, cookies, &records)
+	if len(records.Items) != 2 {
+		t.Fatalf("multi-source records = %d, want 2", len(records.Items))
+	}
+	var summary usageSummaryResponse
+	requestJSON(t, handler, http.MethodGet, "/api/usage/summary?"+rangeQuery, nil, cookies, &summary)
+	if summary.TotalRecords != 2 || summary.TotalTokens != 25 {
+		t.Fatalf("multi-source summary = %+v, want records=2 tokens=25", summary)
 	}
 }
 
@@ -484,7 +513,7 @@ func TestUsageOptionsRespectDateRange(t *testing.T) {
 	assertStringSlice(t, overview.Options.Endpoints, []string{"/v1/chat/completions"})
 }
 
-func TestSharedUsageHistoryRequiresSettingAndExcludesRecords(t *testing.T) {
+func TestUsageHistoryPermissionAllowsSiteWideOverviewAndScopesRecords(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("CPA_HELPER_DATA_DIR", dataDir)
 
@@ -500,20 +529,19 @@ func TestSharedUsageHistoryRequiresSettingAndExcludesRecords(t *testing.T) {
 		"password": "test-password",
 		"nickname": "Admin",
 	}, nil, nil)
+	var memberUser struct {
+		ID int `json:"id"`
+	}
 	requestJSON(t, handler, http.MethodPost, "/api/users", map[string]any{
 		"username": "member",
 		"password": "member-password",
 		"nickname": "Member",
 		"is_admin": false,
-	}, adminCookies, nil)
-	member := usageHistoryAccessUserResponse{}
+	}, adminCookies, &memberUser)
 	memberCookies := requestJSON(t, handler, http.MethodPost, "/api/auth/login", map[string]any{
 		"username": "member",
 		"password": "member-password",
-	}, nil, &member)
-	if member.CanViewUsageHistory {
-		t.Fatal("can_view_usage_history = true, want false before access is enabled")
-	}
+	}, nil, nil)
 
 	seedUsageRecordWithValues(t, dataDir, usageRecordSeed{
 		Timestamp:   "2026-05-16T10:00:00+08:00",
@@ -536,24 +564,40 @@ func TestSharedUsageHistoryRequiresSettingAndExcludesRecords(t *testing.T) {
 		TotalTokens: 20,
 	})
 
-	const overviewPath = "/api/usage/overview?scope=shared&start=2026-05-16T00:00:00&end=2026-05-17T00:00:00"
-	requestJSONExpectStatus(t, handler, http.MethodGet, overviewPath, nil, memberCookies, http.StatusForbidden)
-
-	requestJSON(t, handler, http.MethodPut, "/api/settings", map[string]any{
-		"allow_user_usage_history": true,
-	}, adminCookies, nil)
-	member = usageHistoryAccessUserResponse{}
+	const overviewPath = "/api/usage/overview?scope=admin&start=2026-05-16T00:00:00&end=2026-05-17T00:00:00"
+	var member userTagPermissionMeView
 	requestJSON(t, handler, http.MethodGet, "/api/auth/me", nil, memberCookies, &member)
-	if !member.CanViewUsageHistory {
-		t.Fatal("can_view_usage_history = false, want true after access is enabled")
+	if containsTagPermission(member.Permissions, "insights.usage.read") {
+		t.Fatalf("member unexpectedly has usage permission before policy: %+v", member.Permissions)
+	}
+
+	var tag struct {
+		Item userTagPermissionView `json:"item"`
+	}
+	requestJSON(t, handler, http.MethodPost, "/api/access/user-tags", map[string]any{
+		"name": "用量查看", "description": "", "user_ids": []int{memberUser.ID},
+	}, adminCookies, &tag)
+	requestJSON(t, handler, http.MethodPost, "/api/access/policies", map[string]any{
+		"name": "用量查看权限", "description": "", "effect": "allow", "enabled": true,
+		"user_tag_ids": []int{int(tag.Item.ID)}, "resource_tag_ids": []int{}, "permissions": []string{"insights.usage.read"},
+	}, adminCookies, nil)
+	requestJSON(t, handler, http.MethodGet, "/api/auth/me", nil, memberCookies, &member)
+	if !containsTagPermission(member.Permissions, "insights.usage.read") {
+		t.Fatalf("member permissions = %+v, want insights.usage.read", member.Permissions)
 	}
 
 	overview := usageHistoryOverviewResponse{}
 	requestJSON(t, handler, http.MethodGet, overviewPath, nil, memberCookies, &overview)
 	if overview.Summary.TotalRecords != 2 {
-		t.Fatalf("shared total_records = %d, want 2 across all users", overview.Summary.TotalRecords)
+		t.Fatalf("usage total_records = %d, want 2 across all users", overview.Summary.TotalRecords)
 	}
-	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/usage/records?scope=shared", nil, memberCookies, http.StatusForbidden)
+	var records struct {
+		Total int `json:"total"`
+	}
+	requestJSON(t, handler, http.MethodGet, "/api/usage/records?scope=admin&start=2026-05-16T00:00:00&end=2026-05-17T00:00:00&page=1&page_size=10", nil, memberCookies, &records)
+	if records.Total != 1 {
+		t.Fatalf("records total = %d, want member-scoped 1 without insights.records.read", records.Total)
+	}
 }
 
 func TestUsageRecordsFilterBySourceForAdmin(t *testing.T) {

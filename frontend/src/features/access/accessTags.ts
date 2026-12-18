@@ -13,8 +13,7 @@ const systemTagNames: Record<string, [string, string]> = {
   ungrouped_users: ['未分组用户', 'Ungrouped users'],
   all_credentials: ['所有凭证', 'All credentials'],
   ungrouped_credentials: ['未分组凭证', 'Ungrouped credentials'],
-  administrator: ['管理员', 'Administrator'],
-  credential_operator: ['凭证运维', 'Credential Operator'],
+  administrator: ['全局管理员', 'Global administrator'],
 }
 
 const systemTagDescriptions: Record<string, [string, string]> = {
@@ -23,7 +22,6 @@ const systemTagDescriptions: Record<string, [string, string]> = {
   all_credentials: ['全部认证凭证和上游 API Key', 'Every credential and upstream API key'],
   ungrouped_credentials: ['未加入任何普通资源标签的认证凭证和上游 API Key', 'Credentials and upstream API keys not assigned to any regular resource tag'],
   administrator: ['拥有全部平台管理权限', 'Full access to all platform management permissions'],
-  credential_operator: ['管理凭证并查看全站洞察数据', 'Manage credentials and view site-wide insights'],
 }
 
 export function isSystemAccessTag(tag: Pick<AccessTag, 'is_system' | 'system_key'>): boolean {
@@ -51,10 +49,8 @@ function systemTagOrder(tag: AccessTag): number {
       return 1
     case 'administrator':
       return 2
-    case 'credential_operator':
-      return 3
     default:
-      return 4
+      return 3
   }
 }
 
@@ -73,6 +69,5 @@ export function assignableAccessTags<T extends AccessTag>(tags: T[]): T[] {
   return tags.filter((tag) => (
     !tag.is_system
     || tag.system_key === 'administrator'
-    || tag.system_key === 'credential_operator'
   ))
 }

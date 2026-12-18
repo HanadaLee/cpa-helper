@@ -99,29 +99,6 @@ func TestPermissionImplicationsStayWithinCapabilityScopes(t *testing.T) {
 	}
 }
 
-func TestCredentialOperatorPermissionSet(t *testing.T) {
-	got := append([]string(nil), credentialOperatorPermissionKeys()...)
-	want := []string{
-		permissionCredentialsView,
-		permissionCredentialsManage,
-		permissionCredentialInspectionManage,
-		permissionProxiesUse,
-		permissionInsightsUsageRead,
-		permissionInsightsBillingRead,
-		permissionInsightsRecordsRead,
-	}
-	sort.Strings(got)
-	sort.Strings(want)
-	if len(got) != len(want) {
-		t.Fatalf("credential operator permissions = %v, want %v", got, want)
-	}
-	for index := range want {
-		if got[index] != want[index] {
-			t.Fatalf("credential operator permissions = %v, want %v", got, want)
-		}
-	}
-}
-
 func TestKeeperEndpointPermissionMapping(t *testing.T) {
 	cases := []struct {
 		name     string

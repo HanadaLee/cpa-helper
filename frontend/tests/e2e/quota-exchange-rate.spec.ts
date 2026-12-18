@@ -8,7 +8,7 @@ test('member quotas switch between USD and CNY while preserving unlimited period
     if (pathname === '/api/auth/me') return route.fulfill({ json: {
       id: 2, username: 'member', nickname: 'Member', is_admin: false, email: '', avatar: '',
       created_at: '2026-12-01T00:00:00+08:00', cas_bound: false, oidc_bound: false, can_change_password: true,
-      must_change_password: false, can_view_account_status: false, can_view_usage_history: true,
+      must_change_password: false, permissions: [], denied_permissions: [],
     } })
     if (pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
     if (pathname === '/api/account/quota') return route.fulfill({ json: {

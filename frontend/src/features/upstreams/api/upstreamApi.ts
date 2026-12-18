@@ -50,6 +50,7 @@ export interface UpstreamUsageModel {
 
 export interface UpstreamUsageRow {
   source_key?: string
+  source_keys?: string[]
   records: number
   failed_records: number
   input_tokens: number
@@ -76,6 +77,7 @@ interface UpstreamSectionsResponse {
   sections: Partial<Record<UpstreamSection, UpstreamItem[]>>
   api_version?: number
   revision?: string
+  usage_source_keys?: Partial<Record<UpstreamSection, string[][]>>
 }
 
 export async function listUpstreamSections() {
@@ -83,7 +85,12 @@ export async function listUpstreamSections() {
   const sections = Object.fromEntries(
     upstreamSectionNames.map((name) => [name, Array.isArray(response.sections[name]) ? response.sections[name] : []]),
   ) as Record<UpstreamSection, UpstreamItem[]>
-  return { sections, apiVersion: response.api_version ?? 0, revision: response.revision ?? '' }
+  return {
+    sections,
+    apiVersion: response.api_version ?? 0,
+    revision: response.revision ?? '',
+    usageSourceKeys: response.usage_source_keys ?? {},
+  }
 }
 
 export function replaceUpstreamSection(section: UpstreamSection, items: UpstreamItem[], apiVersion = 0, revision = '') {

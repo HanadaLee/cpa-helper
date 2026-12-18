@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"net/http"
+	"sort"
 	"testing"
 	"time"
 )
@@ -36,11 +38,25 @@ func TestUpstreamUsageSourceKeyOnlyForUniqueAPIKey(t *testing.T) {
 	if codexRows[0].SourceKey != wantUnique {
 		t.Fatalf("unique source_key = %q, want %q", codexRows[0].SourceKey, wantUnique)
 	}
+	if len(codexRows[0].SourceKeys) != 1 || codexRows[0].SourceKeys[0] != wantUnique {
+		t.Fatalf("unique source_keys = %v, want [%s]", codexRows[0].SourceKeys, wantUnique)
+	}
 	if codexRows[1].SourceKey != "" {
 		t.Fatalf("multi-key source_key = %q, want empty", codexRows[1].SourceKey)
 	}
+	wantMulti := []string{
+		*usageSourceKey(stringPtrForSourceTest("shared-key-a")),
+		*usageSourceKey(stringPtrForSourceTest("shared-key-b")),
+	}
+	sort.Strings(wantMulti)
+	if len(codexRows[1].SourceKeys) != 2 || codexRows[1].SourceKeys[0] != wantMulti[0] || codexRows[1].SourceKeys[1] != wantMulti[1] {
+		t.Fatalf("multi-key source_keys = %v, want %v", codexRows[1].SourceKeys, wantMulti)
+	}
 	if codexRows[2].SourceKey != "" {
 		t.Fatalf("missing-key source_key = %q, want empty", codexRows[2].SourceKey)
+	}
+	if len(codexRows[2].SourceKeys) != 0 {
+		t.Fatalf("missing-key source_keys = %v, want empty", codexRows[2].SourceKeys)
 	}
 
 	compatRows := catalog.rows["openai-compatibility"]
@@ -53,6 +69,37 @@ func TestUpstreamUsageSourceKeyOnlyForUniqueAPIKey(t *testing.T) {
 	}
 	if compatRows[1].SourceKey != "" {
 		t.Fatalf("multi compatibility source_key = %q, want empty", compatRows[1].SourceKey)
+	}
+	if len(compatRows[1].SourceKeys) != 2 {
+		t.Fatalf("multi compatibility source_keys = %v, want 2 entries", compatRows[1].SourceKeys)
+	}
+}
+
+func TestUpstreamListExposesUsageSourceKeysWithoutUsageRequest(t *testing.T) {
+	_, handler, cookies, _ := newUpstreamUsageTestEnvironment(t, "sqlite", map[string]any{
+		"codex": []any{
+			map[string]any{"name": "codex-one", "base-url": "https://one.example.test", "keys": []any{
+				map[string]any{"api-key": "unique-upstream-key"},
+			}},
+		},
+		"openai-compatibility": []any{
+			map[string]any{"name": "compat-many", "base-url": "https://many.example.test", "keys": []any{
+				map[string]any{"api-key": "compat-a"},
+				map[string]any{"api-key": "compat-b"},
+			}},
+		},
+	})
+	var response struct {
+		UsageSourceKeys map[string][][]string `json:"usage_source_keys"`
+	}
+	requestJSONForPricingTest(t, handler, http.MethodGet, "/api/upstreams", nil, cookies, &response)
+	codex := response.UsageSourceKeys["codex-api-key"]
+	if len(codex) != 1 || len(codex[0]) != 1 || codex[0][0] != *usageSourceKey(stringPtrForSourceTest("unique-upstream-key")) {
+		t.Fatalf("codex usage_source_keys = %v", codex)
+	}
+	compat := response.UsageSourceKeys["openai-compatibility"]
+	if len(compat) != 1 || len(compat[0]) != 2 {
+		t.Fatalf("compatibility usage_source_keys = %v", compat)
 	}
 }
 

@@ -129,11 +129,11 @@ func TestRunMigrationsCreatesGooseVersionAndFinalSchema(t *testing.T) {
 	if !testColumnExists(t, app.db, "app_settings", "cpamc_url") {
 		t.Fatal("app_settings.cpamc_url was not created")
 	}
-	if !testColumnExists(t, app.db, "app_settings", "allow_user_account_status") {
-		t.Fatal("app_settings.allow_user_account_status was not created")
+	if testColumnExists(t, app.db, "app_settings", "allow_user_account_status") {
+		t.Fatal("app_settings.allow_user_account_status should be removed")
 	}
-	if !testColumnExists(t, app.db, "app_settings", "allow_user_usage_history") {
-		t.Fatal("app_settings.allow_user_usage_history was not created")
+	if testColumnExists(t, app.db, "app_settings", "allow_user_usage_history") {
+		t.Fatal("app_settings.allow_user_usage_history should be removed")
 	}
 	if !testColumnExists(t, app.db, "app_settings", "usage_detail_retention_days") {
 		t.Fatal("app_settings.usage_detail_retention_days was not created")
@@ -171,20 +171,6 @@ func TestRunMigrationsCreatesGooseVersionAndFinalSchema(t *testing.T) {
 	}
 	if modelRequestExtraEndpoints != "[]" {
 		t.Fatalf("app_settings.model_request_extra_endpoints = %q, want []", modelRequestExtraEndpoints)
-	}
-	var allowUserAccountStatus, allowUserUsageHistory bool
-	if err := app.db.QueryRow(`
-		SELECT allow_user_account_status, allow_user_usage_history
-		FROM app_settings WHERE id = 1
-	`).Scan(&allowUserAccountStatus, &allowUserUsageHistory); err != nil {
-		t.Fatalf("query app_settings user view permissions: %v", err)
-	}
-	if allowUserAccountStatus || allowUserUsageHistory {
-		t.Fatalf(
-			"default user view permissions = account status %v, usage history %v; want both false",
-			allowUserAccountStatus,
-			allowUserUsageHistory,
-		)
 	}
 	var retentionDays int
 	if err := app.db.QueryRow(`SELECT usage_detail_retention_days FROM app_settings WHERE id = 1`).Scan(&retentionDays); err != nil {
@@ -263,8 +249,14 @@ func TestRunMigrationsCreatesGooseVersionAndFinalSchema(t *testing.T) {
 	if testColumnExists(t, app.db, "user_quota_charges", "total_deducted_usd") {
 		t.Fatal("old user_quota_charges.total_deducted_usd should not exist")
 	}
-	if !testTableExists(t, app.db, "user_tag_permissions") {
-		t.Fatal("user_tag_permissions was not created")
+	if testTableExists(t, app.db, "user_tag_permissions") {
+		t.Fatal("legacy user_tag_permissions should not exist")
+	}
+	if !testTableExists(t, app.db, "authorization_policy_permissions") {
+		t.Fatal("authorization_policy_permissions was not created")
+	}
+	if !testColumnExists(t, app.db, "authorization_policies", "system_key") {
+		t.Fatal("authorization_policies.system_key was not created")
 	}
 	for _, table := range []string{"roles", "role_permissions", "user_roles"} {
 		if testTableExists(t, app.db, table) {
@@ -431,11 +423,11 @@ func TestRunMigrationsRepairsOldPythonSchemaWithoutOldCode(t *testing.T) {
 	if !testColumnExists(t, app.db, "codex_keeper_auth_states", "auth_index") {
 		t.Fatal("old schema migration did not create codex_keeper_auth_states.auth_index")
 	}
-	if !testColumnExists(t, app.db, "app_settings", "allow_user_account_status") {
-		t.Fatal("old schema migration did not create app_settings.allow_user_account_status")
+	if testColumnExists(t, app.db, "app_settings", "allow_user_account_status") {
+		t.Fatal("old schema migration left app_settings.allow_user_account_status")
 	}
-	if !testColumnExists(t, app.db, "app_settings", "allow_user_usage_history") {
-		t.Fatal("old schema migration did not create app_settings.allow_user_usage_history")
+	if testColumnExists(t, app.db, "app_settings", "allow_user_usage_history") {
+		t.Fatal("old schema migration left app_settings.allow_user_usage_history")
 	}
 	if !testColumnExists(t, app.db, "app_settings", "model_request_extra_endpoints") {
 		t.Fatal("old schema migration did not create app_settings.model_request_extra_endpoints")
@@ -684,7 +676,7 @@ func TestAccessTagsMigrationPreservesLegacyGroupsWithIDGaps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if userTags != 4 || resourceTags != 2 || policies != 2 || policyUsers != 2 || policyResources != 2 || syncStates != 1 {
+	if userTags != 3 || resourceTags != 2 || policies != 3 || policyUsers != 3 || policyResources != 2 || syncStates != 1 {
 		t.Fatalf("migrated counts user/resources/policies/policy users/resources/sync = %d/%d/%d/%d/%d/%d", userTags, resourceTags, policies, policyUsers, policyResources, syncStates)
 	}
 	var pending string
@@ -731,22 +723,53 @@ func TestMergeRolesIntoUserTagsMigrationPreservesMemberships(t *testing.T) {
 		UNION ALL SELECT 3, id FROM roles WHERE role_key='member'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := goose.UpContext(ctx, db, "."); err != nil {
+	if err := goose.UpToContext(ctx, db, ".", 202612180002); err != nil {
 		t.Fatalf("migrate roles into user tags: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO authorization_policies(name, description, effect, enabled, created_at, updated_at)
+		VALUES ('Operator policy', '', 'allow', 1, ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO authorization_policy_user_tags(policy_id, user_tag_id)
+		SELECT id, -4 FROM authorization_policies WHERE name='Operator policy'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpContext(ctx, db, "."); err != nil {
+		t.Fatalf("remove built-in credential operator tag: %v", err)
 	}
 	for _, query := range []string{
 		`SELECT COUNT(*) FROM user_tag_members WHERE tag_id=-3 AND user_id=1`,
-		`SELECT COUNT(*) FROM user_tag_members WHERE tag_id=-4 AND user_id=2`,
-		`SELECT COUNT(*) FROM user_tag_permissions WHERE tag_id=-3 AND permission_key='*'`,
+		`SELECT COUNT(*) FROM authorization_policy_permissions WHERE policy_id=(SELECT id FROM authorization_policies WHERE system_key='administrator') AND permission_key='*'`,
 	} {
 		var count int
 		if err := db.QueryRow(query).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("migration check %q = %d, %v; want 1", query, count, err)
 		}
 	}
-	var operatorPermissions int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM user_tag_permissions WHERE tag_id=-4`).Scan(&operatorPermissions); err != nil || operatorPermissions != 7 {
+	var builtInOperator int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM user_tags WHERE id=-4`).Scan(&builtInOperator); err != nil || builtInOperator != 0 {
+		t.Fatalf("built-in credential operator rows = %d, %v; want 0", builtInOperator, err)
+	}
+	var convertedOperatorID int64
+	if err := db.QueryRow(`SELECT id FROM user_tags WHERE name='凭证运维' AND id > 0`).Scan(&convertedOperatorID); err != nil {
+		t.Fatalf("find converted credential operator tag: %v", err)
+	}
+	var convertedPolicyID int64
+	if err := db.QueryRow(`SELECT id FROM authorization_policies WHERE name=?`, accessMigratedTagPermissionPolicyPrefix+fmt.Sprintf("%d", convertedOperatorID)).Scan(&convertedPolicyID); err != nil {
+		t.Fatalf("find converted credential operator policy: %v", err)
+	}
+	var operatorPermissions, operatorMembers, operatorPolicyLinks, policyLinks int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM authorization_policy_permissions WHERE policy_id=?`, convertedPolicyID).Scan(&operatorPermissions); err != nil || operatorPermissions != 7 {
 		t.Fatalf("credential operator permissions = %d, %v; want 7", operatorPermissions, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM user_tag_members WHERE tag_id=? AND user_id=2`, convertedOperatorID).Scan(&operatorMembers); err != nil || operatorMembers != 1 {
+		t.Fatalf("credential operator membership = %d, %v; want 1", operatorMembers, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM authorization_policy_user_tags WHERE policy_id=? AND user_tag_id=?`, convertedPolicyID, convertedOperatorID).Scan(&operatorPolicyLinks); err != nil || operatorPolicyLinks != 1 {
+		t.Fatalf("credential operator migrated policy link = %d, %v; want 1", operatorPolicyLinks, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM authorization_policy_user_tags WHERE user_tag_id=?`, convertedOperatorID).Scan(&policyLinks); err != nil || policyLinks != 2 {
+		t.Fatalf("credential operator policy links = %d, %v; want 2", policyLinks, err)
 	}
 	var memberTags int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM user_tag_members WHERE user_id=3`).Scan(&memberTags); err != nil || memberTags != 0 {
@@ -764,6 +787,85 @@ func TestMergeRolesIntoUserTagsMigrationPreservesMemberships(t *testing.T) {
 		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("legacy role table %s still exists: %d, %v", table, count, err)
 		}
+	}
+	for _, table := range []string{"user_tag_permissions"} {
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("legacy table %s still exists: %d, %v", table, count, err)
+		}
+	}
+}
+
+func TestViewSettingMigrationCreatesAllUserPermissionPolicies(t *testing.T) {
+	ctx := context.Background()
+	for _, testCase := range []struct {
+		name          string
+		accountStatus bool
+		usageHistory  bool
+	}{
+		{name: "both-enabled", accountStatus: true, usageHistory: true},
+		{name: "credentials-only", accountStatus: true, usageHistory: false},
+		{name: "usage-only", accountStatus: false, usageHistory: true},
+		{name: "disabled", accountStatus: false, usageHistory: false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "view-settings.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			db.SetMaxOpenConns(1)
+			defer db.Close()
+			goose.SetBaseFS(backendMigrations.FS)
+			if err := goose.SetDialect("sqlite3"); err != nil {
+				t.Fatal(err)
+			}
+			if err := goose.UpToContext(ctx, db, ".", 202612180004); err != nil {
+				t.Fatalf("migrate to policy permissions: %v", err)
+			}
+			accountValue, usageValue := 0, 0
+			if testCase.accountStatus {
+				accountValue = 1
+			}
+			if testCase.usageHistory {
+				usageValue = 1
+			}
+			if _, err := db.Exec(`UPDATE app_settings SET allow_user_account_status=?, allow_user_usage_history=? WHERE id=1`, accountValue, usageValue); err != nil {
+				t.Fatal(err)
+			}
+			if err := goose.UpContext(ctx, db, "."); err != nil {
+				t.Fatalf("migrate view settings: %v", err)
+			}
+			if testColumnExists(t, db, "app_settings", "allow_user_account_status") || testColumnExists(t, db, "app_settings", "allow_user_usage_history") {
+				t.Fatal("legacy view setting columns should be removed")
+			}
+			for _, expected := range []struct {
+				enabled    bool
+				policyName string
+				permission string
+			}{
+				{enabled: testCase.accountStatus, policyName: accessSettingCredentialsViewPolicyName, permission: "credentials.view"},
+				{enabled: testCase.usageHistory, policyName: accessSettingInsightsUsageReadPolicyName, permission: "insights.usage.read"},
+			} {
+				var count int
+				if err := db.QueryRow(`
+					SELECT COUNT(*)
+					FROM authorization_policies policy
+					JOIN authorization_policy_user_tags links ON links.policy_id = policy.id
+					JOIN authorization_policy_permissions permissions ON permissions.policy_id = policy.id
+					WHERE policy.name = ? AND policy.effect = 'allow' AND policy.enabled = 1
+					  AND links.user_tag_id = -1 AND permissions.permission_key = ?
+				`, expected.policyName, expected.permission).Scan(&count); err != nil {
+					t.Fatal(err)
+				}
+				want := 0
+				if expected.enabled {
+					want = 1
+				}
+				if count != want {
+					t.Fatalf("migrated policy %s count = %d, want %d", expected.policyName, count, want)
+				}
+			}
+		})
 	}
 }
 

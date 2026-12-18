@@ -25,9 +25,6 @@ function normalizeUserTag(value: unknown): UserTagSummary | null {
     description: typeof record.description === 'string' ? record.description : '',
     system_key: typeof record.system_key === 'string' ? record.system_key : '',
     is_system: record.is_system,
-    permissions: Array.isArray(record.permissions)
-      ? record.permissions.filter((permission): permission is string => typeof permission === 'string')
-      : [],
   }
 }
 
@@ -46,9 +43,7 @@ export function normalizeAuthUser(value: unknown): AuthUser | null {
     typeof record.is_admin === 'boolean' &&
     typeof record.cas_bound === 'boolean' &&
     typeof record.can_change_password === 'boolean' &&
-    typeof record.must_change_password === 'boolean' &&
-    typeof record.can_view_account_status === 'boolean' &&
-    typeof record.can_view_usage_history === 'boolean'
+    typeof record.must_change_password === 'boolean'
   )) {
     return null
   }
@@ -58,21 +53,21 @@ export function normalizeAuthUser(value: unknown): AuthUser | null {
     : legacyAdmin
       ? [{
           id: -3,
-          name: '管理员',
+          name: '全局管理员',
           description: '拥有全部平台管理权限',
           system_key: 'administrator',
           is_system: true,
-          permissions: ['*'],
         }]
       : []
   const permissions = Array.isArray(record.permissions)
     ? record.permissions.filter((permission): permission is string => typeof permission === 'string')
     : legacyAdmin
       ? ['*']
-      : tags.flatMap(tag => tag.permissions)
-  const isAdmin = legacyAdmin
-    || permissions.includes('*')
-    || tags.some(tag => tag.permissions.includes('*') || tag.system_key === 'administrator')
+      : []
+  const deniedPermissions = Array.isArray(record.denied_permissions)
+    ? record.denied_permissions.filter((permission): permission is string => typeof permission === 'string')
+    : []
+  const isAdmin = legacyAdmin || permissions.includes('*') || tags.some(tag => tag.system_key === 'administrator')
   return {
     id: record.id,
     username: record.username,
@@ -85,10 +80,9 @@ export function normalizeAuthUser(value: unknown): AuthUser | null {
     oidc_bound: typeof record.oidc_bound === 'boolean' ? record.oidc_bound : false,
     can_change_password: record.can_change_password,
     must_change_password: record.must_change_password,
-    can_view_account_status: record.can_view_account_status,
-    can_view_usage_history: record.can_view_usage_history,
     tags,
     permissions,
+    denied_permissions: isAdmin ? [] : deniedPermissions,
   }
 }
 

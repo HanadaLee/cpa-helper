@@ -26,8 +26,14 @@ func TestGranularPermissionsAcrossPlatformCapabilities(t *testing.T) {
 			Item userTagPermissionView `json:"item"`
 		}
 		requestJSON(t, handler, http.MethodPost, "/api/access/user-tags", map[string]any{
-			"name": username + "-tag", "description": "", "user_ids": []int{}, "permissions": permissions,
+			"name": username + "-tag", "description": "", "user_ids": []int{},
 		}, adminCookies, &tag)
+		if len(permissions) > 0 {
+			requestJSON(t, handler, http.MethodPost, "/api/access/policies", map[string]any{
+				"name": username + "-policy", "description": "", "effect": "allow", "enabled": true,
+				"user_tag_ids": []int{int(tag.Item.ID)}, "resource_tag_ids": []int{}, "permissions": permissions,
+			}, adminCookies, nil)
+		}
 		requestJSON(t, handler, http.MethodPost, "/api/users", map[string]any{
 			"username": username, "password": username + "-password", "nickname": username,
 			"tag_ids": []int{int(tag.Item.ID)},

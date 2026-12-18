@@ -627,7 +627,7 @@ func TestAccessUploadAndOAuthUseResourceTags(t *testing.T) {
 	h, adminCookies := cpaManagementTestClient(t, core)
 	adminKey := rgCreateKey(t, h, adminCookies, "admin")
 	adminScope := rgCallerScope(adminKey.APIKey)
-	requestJSON(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{}}, adminCookies, nil)
+	requestJSON(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{-3}}, adminCookies, nil)
 	var userTag map[string]any
 	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "Admins", "user_ids": []int{1}}, adminCookies, &userTag)
 	var resourceTag map[string]any
@@ -734,7 +734,7 @@ func TestAccessRejectsLegacyGroupPayloadsAndEmptyPolicies(t *testing.T) {
 	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"group_ids": []int{1}}, adminCookies, http.StatusUnprocessableEntity)
 	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{}, adminCookies, http.StatusUnprocessableEntity)
 	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{0}}, adminCookies, http.StatusUnprocessableEntity)
-	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{-3}}, adminCookies, http.StatusUnprocessableEntity)
+	requestJSONExpectStatus(t, h, http.MethodPut, "/api/access/users/1", map[string]any{"tag_ids": []int{-1}}, adminCookies, http.StatusUnprocessableEntity)
 	requestJSONExpectStatus(t, h, http.MethodPost, "/api/access/policies", map[string]any{"name": "Empty", "effect": "allow"}, adminCookies, http.StatusUnprocessableEntity)
 	requestJSONExpectStatus(t, h, http.MethodPost, "/api/codex-keeper/oauth/start", map[string]any{"provider": "codex", "group_ids": []int{1}}, adminCookies, http.StatusUnprocessableEntity)
 	var userTag, resourceTag map[string]any

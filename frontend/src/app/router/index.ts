@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { getMe, getSetupState } from '@/features/auth/api/authApi'
-import { hasPermission, homePathForUser, PERMISSIONS } from '@/features/auth/permissions'
+import { hasAnyPermission, homePathForUser, PERMISSIONS } from '@/features/auth/permissions'
 import { getCurrentUser, setCurrentUser } from '@/features/auth/state/currentUser'
 import { isUnauthorizedApiError } from '@/shared/api/apiClient'
 import type { AuthUser } from '@/shared/types/api'
@@ -15,6 +15,12 @@ function homePath(user: AuthUser): string {
 function stringMeta(to: { meta: Record<string, unknown> }, key: string): string | null {
   const value = to.meta[key]
   return typeof value === 'string' ? value : null
+}
+
+function permissionsMeta(to: { meta: Record<string, unknown> }): string[] {
+  const value = to.meta.permission
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string')
+  return typeof value === 'string' ? [value] : []
 }
 
 function ssoLoginPath(method: 'cas' | 'oidc', redirect: unknown): string {
@@ -73,31 +79,29 @@ export const router = createRouter({
           path: 'admin/cpamc',
           name: 'admin-cpamc',
           component: () => import('@/features/cpamc/views/CpamcView.vue'),
-          meta: { permission: PERMISSIONS.cpamcAccess },
+          meta: { permission: PERMISSIONS.settingsManage },
         },
         {
           path: 'admin/users',
           name: 'admin-users',
           component: () => import('@/features/users/views/UserManagementView.vue'),
-          meta: { permission: PERMISSIONS.usersManage },
+          meta: { permission: [PERMISSIONS.accessUsersView, PERMISSIONS.accessUsersManage, PERMISSIONS.accessQuotasManage, PERMISSIONS.accessUserTagsManage] },
         },
         {
           path: 'admin/roles',
-          name: 'admin-roles',
-          component: () => import('@/features/rbac/views/RoleManagementView.vue'),
-          meta: { permission: PERMISSIONS.rbacManage },
+          redirect: to => ({ name: 'admin-tags', query: to.query }),
         },
         {
           path: 'admin/tags',
           name: 'admin-tags',
           component: () => import('@/features/access/views/AccessTagsView.vue'),
-          meta: { permission: PERMISSIONS.accessManage },
+          meta: { permission: [PERMISSIONS.accessUserTagsManage, PERMISSIONS.accessResourceTagsManage] },
         },
         {
           path: 'admin/access-policies',
           name: 'admin-access-policies',
           component: () => import('@/features/access/views/AccessPoliciesView.vue'),
-          meta: { permission: PERMISSIONS.accessManage },
+          meta: { permission: PERMISSIONS.accessPoliciesManage },
         },
         {
           path: 'admin/groups',
@@ -107,25 +111,25 @@ export const router = createRouter({
           path: 'admin/credential-mgmt',
           name: 'admin-credential-mgmt',
           component: () => import('@/features/codex-keeper/views/CodexKeeperStatusView.vue'),
-          meta: { permission: PERMISSIONS.credentialsManage },
+          meta: { permission: [PERMISSIONS.credentialsView, PERMISSIONS.credentialsManage] },
         },
         {
           path: 'admin/proxies',
           name: 'admin-proxies',
           component: () => import('@/features/proxies/ProxyManagementView.vue'),
-          meta: { permission: PERMISSIONS.proxiesManage },
+          meta: { permission: [PERMISSIONS.proxiesView, PERMISSIONS.proxiesManage] },
         },
         {
           path: 'admin/upstreams',
           name: 'admin-upstreams',
           component: () => import('@/features/upstreams/views/UpstreamManagementView.vue'),
-          meta: { permission: PERMISSIONS.upstreamsManage },
+          meta: { permission: [PERMISSIONS.upstreamsView, PERMISSIONS.upstreamsManage] },
         },
         {
           path: 'admin/models',
           name: 'admin-models',
           component: () => import('@/features/pricing/views/ModelManagementView.vue'),
-          meta: { permission: PERMISSIONS.modelsManage },
+          meta: { permission: [PERMISSIONS.modelsView, PERMISSIONS.modelsManage, PERMISSIONS.modelsSyncManage, PERMISSIONS.modelsRepricingManage] },
         },
         {
           path: 'admin/pricing',
@@ -135,7 +139,7 @@ export const router = createRouter({
           path: 'admin/settings',
           name: 'admin-settings',
           component: () => import('@/features/settings/views/SettingsView.vue'),
-          meta: { permission: PERMISSIONS.settingsManage },
+          meta: { permission: [PERMISSIONS.settingsManage, PERMISSIONS.cpaConfigManage, PERMISSIONS.cpaFlowControlManage, PERMISSIONS.tutorialsManage, PERMISSIONS.credentialsInspectionManage] },
         },
         {
           path: 'account/usage',
@@ -200,7 +204,7 @@ export const router = createRouter({
       path: '/users',
       name: 'legacy-users',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { permission: PERMISSIONS.usersManage, adminTarget: '/admin/users', accountTarget: '/account/usage' },
+      meta: { permission: [PERMISSIONS.accessUsersView, PERMISSIONS.accessUsersManage, PERMISSIONS.accessQuotasManage, PERMISSIONS.accessUserTagsManage], adminTarget: '/admin/users', accountTarget: '/account/usage' },
     },
     {
       path: '/keys',
@@ -212,13 +216,13 @@ export const router = createRouter({
       path: '/pricing',
       name: 'legacy-pricing',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { permission: PERMISSIONS.modelsManage, adminTarget: '/admin/models', accountTarget: '/account/usage' },
+      meta: { permission: [PERMISSIONS.modelsView, PERMISSIONS.modelsManage, PERMISSIONS.modelsSyncManage, PERMISSIONS.modelsRepricingManage], adminTarget: '/admin/models', accountTarget: '/account/usage' },
     },
     {
       path: '/settings',
       name: 'legacy-settings',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { permission: PERMISSIONS.settingsManage, adminTarget: '/admin/settings', accountTarget: '/account/usage' },
+      meta: { permission: [PERMISSIONS.settingsManage, PERMISSIONS.cpaConfigManage, PERMISSIONS.cpaFlowControlManage, PERMISSIONS.tutorialsManage, PERMISSIONS.credentialsInspectionManage], adminTarget: '/admin/settings', accountTarget: '/account/usage' },
     },
   ],
 })
@@ -253,14 +257,14 @@ router.beforeEach(async (to) => {
     if (!user.must_change_password && to.name === 'change-credentials') {
       return homePath(user)
     }
-    const requiredPermission = stringMeta(to, 'permission')
-    const target = requiredPermission && hasPermission(user, requiredPermission)
+    const requiredPermissions = permissionsMeta(to)
+    const target = requiredPermissions.length > 0 && hasAnyPermission(user, requiredPermissions)
       ? stringMeta(to, 'adminTarget')
       : stringMeta(to, 'accountTarget')
     if (target) {
       return { path: target, query: to.query }
     }
-    if (requiredPermission && !hasPermission(user, requiredPermission)) {
+    if (requiredPermissions.length > 0 && !hasAnyPermission(user, requiredPermissions)) {
       return { path: homePath(user) }
     }
     if (to.meta.requiresAccountStatus && !user.can_view_account_status) {
@@ -303,8 +307,8 @@ router.afterEach((to) => {
       void router.replace(homePath(user))
       return
     }
-    const requiredPermission = stringMeta(to, 'permission')
-    if (requiredPermission && !hasPermission(user, requiredPermission)) {
+    const requiredPermissions = permissionsMeta(to)
+    if (requiredPermissions.length > 0 && !hasAnyPermission(user, requiredPermissions)) {
       void router.replace(homePath(user))
       return
     }

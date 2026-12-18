@@ -163,3 +163,129 @@ func TestCPAFlowControlPreviewSurfacesCoreValidationError(t *testing.T) {
 		t.Fatalf("validation response = %s", recorder.Body.String())
 	}
 }
+
+func TestCPAFlowControlPolicyReadAndIsolatedUpdate(t *testing.T) {
+	revision := `"` + strings.Repeat("a", 64) + `"`
+	rawPolicy := map[string]any{
+		"version":     3,
+		"enabled":     false,
+		"custom-note": "keep-me",
+		"rules":       []any{},
+	}
+	policyExists := true
+	staleRevision := false
+	var receivedIfMatch string
+	var receivedPolicy map[string]any
+	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-management-key" {
+			http.Error(w, "missing authorization", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v0/management/flow-control":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"schema-version":     3,
+				"supported":          true,
+				"configured-enabled": false,
+				"configured-policy": map[string]any{
+					"version": 3,
+					"enabled": false,
+					"note":    "typed-status-drops-custom-note",
+					"rules":   []any{},
+				},
+				"policy": map[string]any{"version": 3, "enabled": false, "rules": []any{}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/flow-control":
+			if !policyExists {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("ETag", revision)
+			_ = json.NewEncoder(w).Encode(rawPolicy)
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml":
+			w.Header().Set("ETag", revision)
+			_, _ = io.WriteString(w, "server:\n  port: 18316\n")
+		case r.Method == http.MethodPut && r.URL.Path == "/v8/management/config/flow-control":
+			receivedIfMatch = r.Header.Get("If-Match")
+			if staleRevision {
+				http.Error(w, `{"error":"stale_revision"}`, http.StatusPreconditionFailed)
+				return
+			}
+			if err := json.NewDecoder(r.Body).Decode(&receivedPolicy); err != nil {
+				http.Error(w, `{"error":"invalid_body"}`, http.StatusBadRequest)
+				return
+			}
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpa.Close()
+
+	t.Setenv("CPA_HELPER_DATA_DIR", t.TempDir())
+	app, err := backendApp.New()
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	defer app.Close()
+	handler := app.Routes()
+	adminCookies := requestJSON(t, handler, http.MethodPost, "/api/auth/setup", map[string]any{
+		"username": "admin", "password": "test-password", "nickname": "Admin",
+	}, nil, nil)
+	requestJSON(t, handler, http.MethodPut, "/api/settings", map[string]any{
+		"cliaproxy_url": cpa.URL, "management_key": "test-management-key",
+	}, adminCookies, nil)
+
+	var tag struct {
+		Item userTagPermissionView `json:"item"`
+	}
+	requestJSON(t, handler, http.MethodPost, "/api/access/user-tags", map[string]any{
+		"name": "流控管理员", "description": "", "user_ids": []int{}, "permissions": []string{"cpa.flow_control.manage"},
+	}, adminCookies, &tag)
+	requestJSON(t, handler, http.MethodPost, "/api/users", map[string]any{
+		"username": "flow-operator", "password": "flow-operator-password", "nickname": "Flow Operator", "tag_ids": []int{int(tag.Item.ID)},
+	}, adminCookies, nil)
+	operatorCookies := requestJSON(t, handler, http.MethodPost, "/api/auth/login", map[string]any{
+		"username": "flow-operator", "password": "flow-operator-password",
+	}, nil, nil)
+
+	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/settings", nil, operatorCookies, http.StatusForbidden)
+	requestJSONExpectStatus(t, handler, http.MethodGet, "/api/settings/cpa-config", nil, operatorCookies, http.StatusForbidden)
+
+	var status struct {
+		Supported        bool           `json:"supported"`
+		WriteSupported   bool           `json:"write-supported"`
+		PolicyRevision   string         `json:"policy_revision"`
+		ConfiguredPolicy map[string]any `json:"configured-policy"`
+	}
+	requestJSON(t, handler, http.MethodGet, "/api/settings/cpa-flow-control", nil, operatorCookies, &status)
+	if !status.Supported || !status.WriteSupported || status.PolicyRevision != revision || status.ConfiguredPolicy["custom-note"] != "keep-me" {
+		t.Fatalf("flow control draft status = %+v", status)
+	}
+
+	savedPolicy := map[string]any{
+		"version": 3, "enabled": true, "custom-note": "keep-me",
+		"rules": []map[string]any{{"id": "caller-limit", "stage": "attempt", "scope": "global", "max-concurrent": 2}},
+	}
+	requestJSON(t, handler, http.MethodPut, "/api/settings/cpa-flow-control", map[string]any{
+		"policy": savedPolicy, "revision": revision,
+	}, operatorCookies, nil)
+	if receivedIfMatch != revision || receivedPolicy["enabled"] != true || receivedPolicy["custom-note"] != "keep-me" {
+		t.Fatalf("isolated flow control update = If-Match %q policy %#v", receivedIfMatch, receivedPolicy)
+	}
+
+	policyExists = false
+	requestJSON(t, handler, http.MethodGet, "/api/settings/cpa-flow-control", nil, operatorCookies, &status)
+	if !status.WriteSupported || status.PolicyRevision != revision || status.ConfiguredPolicy["custom-note"] != "keep-me" {
+		t.Fatalf("flow control fallback draft status = %+v", status)
+	}
+
+	staleRevision = true
+	requestJSONExpectStatus(t, handler, http.MethodPut, "/api/settings/cpa-flow-control", map[string]any{
+		"policy": savedPolicy, "revision": revision,
+	}, operatorCookies, http.StatusConflict)
+	requestJSONExpectStatus(t, handler, http.MethodPut, "/api/settings/cpa-flow-control", map[string]any{
+		"policy": savedPolicy,
+	}, operatorCookies, http.StatusConflict)
+}

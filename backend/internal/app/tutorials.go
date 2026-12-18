@@ -76,7 +76,7 @@ func validateTutorial(item *Tutorial) error {
 }
 
 func (a *App) handleTutorialManagement(w http.ResponseWriter, r *http.Request) error {
-	if _, err := a.permissionUser(r.Context(), r, permissionSettingsManage); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionTutorialsManage); err != nil {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")

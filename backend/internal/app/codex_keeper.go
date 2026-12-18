@@ -974,8 +974,13 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 		return notFoundError("Not Found")
 	}
 	readOnlyStatusRequest := r.Method == http.MethodGet && len(parts) == 1 && (parts[0] == "status" || parts[0] == "accounts")
-	if !user.HasPermission(permissionCredentialsManage) && (!user.CanViewAccountStatus || !readOnlyStatusRequest) {
-		return forbiddenError(permissionRequiredMessage(permissionCredentialsManage))
+	requiredPermission := keeperEndpointPermission(parts, r.Method)
+	if requiredPermission == permissionCredentialsView {
+		if !user.HasPermission(permissionCredentialsView) && (!user.CanViewAccountStatus || !readOnlyStatusRequest) {
+			return forbiddenError(permissionRequiredMessage(permissionCredentialsView))
+		}
+	} else if !user.HasPermission(requiredPermission) {
+		return forbiddenError(permissionRequiredMessage(requiredPermission))
 	}
 	switch {
 	case len(parts) == 3 && parts[0] == "accounts" && (parts[2] == "core-refresh" || parts[2] == "core-verify" || parts[2] == "siwc-bind"):
@@ -1273,6 +1278,37 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return notFoundError("Not Found")
 	}
+}
+
+func keeperEndpointPermission(parts []string, method string) string {
+	if len(parts) == 1 && (parts[0] == "status" || parts[0] == "accounts") && method == http.MethodGet {
+		return permissionCredentialsView
+	}
+	if len(parts) == 1 && parts[0] == "settings" {
+		if method == http.MethodGet {
+			return permissionCredentialsView
+		}
+		return permissionCredentialInspectionManage
+	}
+	if len(parts) == 2 && parts[0] == "schedule" && parts[1] == "preview" {
+		return permissionCredentialInspectionManage
+	}
+	if len(parts) == 1 && (parts[0] == "run-once" || parts[0] == "start" || parts[0] == "stop") {
+		return permissionCredentialInspectionManage
+	}
+	if len(parts) == 2 && parts[0] == "logs" && parts[1] == "clear" {
+		return permissionCredentialInspectionManage
+	}
+	if len(parts) >= 2 && parts[0] == "auth-files" {
+		if len(parts) == 3 && parts[2] == "models" && method == http.MethodGet {
+			return permissionCredentialsView
+		}
+		if len(parts) == 2 && method == http.MethodGet {
+			return permissionCredentialsView
+		}
+		return permissionCredentialsManage
+	}
+	return permissionCredentialsManage
 }
 
 func keeperAccountNameFromPath(value string) (string, error) {

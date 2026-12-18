@@ -567,22 +567,24 @@ async function openActions(page: Page) {
   await page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true }).click()
 }
 
-test('proxy catalog changes only the global proxy in the current config revision', async ({ page }) => {
+test('proxy catalog sets the global proxy through the dedicated endpoint', async ({ page }) => {
   await mockCore(page)
   const url = 'https://proxy.example:8888'
+  let globalURL = ''
+  let updatePayload: Record<string, unknown> | null = null
   await page.route('**/api/proxies', route => route.fulfill({ json: { items: [{ id: 1, name: 'Tokyo', url }] } }))
-  let config = { content: 'requests:\n  request-retry: 3\n', api_version: 8, revision: 'original' }
-  await page.route('**/api/settings/cpa-config', route => {
-    if (route.request().method() === 'PUT') config = route.request().postDataJSON()
-    return route.fulfill({ json: config })
+  await page.route('**/api/proxies/global', route => {
+    if (route.request().method() === 'PUT') {
+      updatePayload = route.request().postDataJSON() as Record<string, unknown>
+      globalURL = String(updatePayload.url ?? '')
+    }
+    return route.fulfill({ json: { url: globalURL } })
   })
   await page.goto('/admin/proxies')
   const globalSwitch = page.getByRole('switch').first()
   await globalSwitch.click()
   await expect(globalSwitch).toBeChecked()
-  expect(config.content).toContain(`  proxy-url: ${url}`)
-  expect(config.content).toContain('  request-retry: 3')
-  expect(config.revision).toBe('original')
+  expect(updatePayload).toEqual({ url, expected_url: '' })
 })
 
 test('proxy catalog shows protocol, authentication, associations, creation time and latency test', async ({ page }) => {
@@ -602,9 +604,7 @@ test('proxy catalog shows protocol, authentication, associations, creation time 
     testedPath = new URL(route.request().url()).pathname
     return route.fulfill({ json: { latency_ms: 123, target: 'https://www.gstatic.com/generate_204' } })
   })
-  await page.route('**/api/settings/cpa-config', route => route.fulfill({
-    json: { content: 'requests:\n  proxy-url: ""\n', api_version: 8, revision: 'original' },
-  }))
+  await page.route('**/api/proxies/global', route => route.fulfill({ json: { url: '' } }))
   await page.goto('/admin/proxies')
   await expect(page.getByText('SOCKS5', { exact: true })).toBeVisible()
   await expect(page.getByText('127.0.0.1:1080', { exact: true })).toBeVisible()

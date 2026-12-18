@@ -234,13 +234,15 @@ const message = toast
 const { credentialServerText, errorText, keeperStatusText, t } = useI18n()
 const { currentUser } = useCurrentUser()
 const router = useRouter()
+const canViewAllCredentials = computed(() => hasPermission(currentUser.value, PERMISSIONS.credentialsView))
 const canManageAccounts = computed(() => hasPermission(currentUser.value, PERMISSIONS.credentialsManage))
+const canInspectAccounts = computed(() => hasPermission(currentUser.value, PERMISSIONS.credentialsInspectionManage))
 const canViewUsageInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsUsageRead))
 const canViewBillingInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsBillingRead))
 const canViewRecordInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsRecordsRead))
 const hasInsightShortcuts = computed(() => canViewUsageInsights.value || canViewBillingInsights.value || canViewRecordInsights.value)
 const accountPageTitle = computed(() =>
-  canManageAccounts.value ? t('凭证管理', 'Credential Management') : t('凭证状态', 'Credential Status'),
+  canViewAllCredentials.value ? t('凭证管理', 'Credential Management') : t('凭证状态', 'Credential Status'),
 )
 const accountTableScrollX = computed(() =>
   canManageAccounts.value ? accountManageTableScrollX : accountReadOnlyTableScrollX,
@@ -2397,7 +2399,7 @@ function triggerAuthFileUpload() {
 }
 
 async function startAccountInspection(): Promise<boolean> {
-  if (!canManageAccounts.value || isStartingAccountInspection.value) {
+  if (!canInspectAccounts.value || isStartingAccountInspection.value) {
     return false
   }
   isStartingAccountInspection.value = true
@@ -2897,6 +2899,9 @@ function deleteAccount(account: CodexKeeperAccount) {
 }
 
 function refreshAccount(account: CodexKeeperAccount, options: { closeDetail?: boolean } = {}) {
+  if (!canInspectAccounts.value) {
+    return Promise.resolve()
+  }
   return refreshAccounts([account.name], options)
 }
 
@@ -3115,7 +3120,7 @@ onBeforeUnmount(() => {
           {{ t('上传文件', 'Upload Files') }}
         </Button>
         <Button
-          v-if="canManageAccounts"
+          v-if="canInspectAccounts"
           variant="outline"
           :disabled="isAccountInspectionBlocked || isStartingAccountInspection"
           @click="startAccountInspection"
@@ -3364,6 +3369,7 @@ onBeforeUnmount(() => {
                 {{ t('禁用', 'Disable') }}
               </Button>
               <Button
+                v-if="canInspectAccounts"
                 variant="outline"
                 size="sm"
                 :disabled="!canRefreshSelected"
@@ -3522,7 +3528,7 @@ onBeforeUnmount(() => {
                     </span>
                   </TableCell>
                   <TableCell class="text-right">
-                    <DropdownMenu v-if="canManageAccounts">
+                    <DropdownMenu v-if="canManageAccounts || (hasInsightShortcuts && row.usage_source_key)">
                       <DropdownMenuTrigger as-child>
                         <Button variant="ghost" size="icon-sm" class="account-actions-trigger" :aria-label="t(`打开 ${row.email ?? row.name} 的操作菜单`, `Open actions for ${row.email ?? row.name}`)">
                           <MoreHorizontal />
@@ -3531,11 +3537,11 @@ onBeforeUnmount(() => {
                       <DropdownMenuContent align="end" :side-offset="4" class="w-40">
                         <DropdownMenuGroup>
                           <DropdownMenuItem @select="openDetail(row)"><Eye /><span>{{ t('详情', 'Details') }}</span></DropdownMenuItem>
-                          <DropdownMenuItem v-if="isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openAuthFileEditor(row)">
+                          <DropdownMenuItem v-if="canManageAccounts && isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openAuthFileEditor(row)">
                             <FileCog data-icon="inline-start" />
                             <span>{{ t('认证文件管理', 'Auth File Management') }}</span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem v-if="isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openPriorityDialog(row)">
+                          <DropdownMenuItem v-if="canManageAccounts && isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openPriorityDialog(row)">
                             <SlidersHorizontal data-icon="inline-start" />
                             <span>{{ t('修改优先级', 'Change Priority') }}</span>
                           </DropdownMenuItem>
@@ -3546,8 +3552,8 @@ onBeforeUnmount(() => {
                           <DropdownMenuItem v-if="canViewBillingInsights" @select="openAdminShortcut('/admin/billing', row)"><ReceiptText /><span>{{ t('费用核算', 'Cost Accounting') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="canViewRecordInsights" @select="openAdminShortcut('/admin/records', row)"><List /><span>{{ t('请求明细', 'Request Records') }}</span></DropdownMenuItem>
                         </DropdownMenuGroup>
-                        <DropdownMenuSeparator v-if="isCredentialMutable(row)" />
-                        <DropdownMenuGroup v-if="isCredentialMutable(row)">
+                        <DropdownMenuSeparator v-if="canManageAccounts && isCredentialMutable(row)" />
+                        <DropdownMenuGroup v-if="canManageAccounts && isCredentialMutable(row)">
                           <DropdownMenuItem v-if="row.disabled" :disabled="isRowActing(row) || isBulkOperationRunning" @select="confirmEnableAccount(row)">
                             <ShieldCheck />
                             <span>{{ isAccountCooling(row) ? t('取消冷却', 'Cancel cooldown') : t('启用', 'Enable') }}</span>
@@ -3556,14 +3562,14 @@ onBeforeUnmount(() => {
                             <PauseCircle />
                             <span>{{ t('禁用', 'Disable') }}</span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem v-if="isCodexCredential(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="refreshAccount(row)"><RefreshCw /><span>{{ t('巡检', 'Inspect') }}</span></DropdownMenuItem>
+                          <DropdownMenuItem v-if="isCodexCredential(row) && canInspectAccounts" :disabled="isRowActing(row) || isBulkOperationRunning" @select="refreshAccount(row)"><RefreshCw /><span>{{ t('巡检', 'Inspect') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="row.v8_supported" :disabled="isRowActing(row)" @select="runCoreCredentialAction(row, 'core-refresh')"><RefreshCw /><span>{{ t('Core 刷新令牌', 'Refresh token in Core') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="row.v8_supported" :disabled="isRowActing(row) || row.disabled" @select="runCoreCredentialAction(row, 'core-verify')"><ShieldCheck /><span>{{ t('推理验证', 'Verify inference') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="row.v8_supported && oauthProviderOptions.some(option => option.value === (row.provider === 'claude' ? 'anthropic' : row.provider === 'gemini' ? 'gemini-cli' : row.provider))" :disabled="isRowActing(row)" @select="openTargetOAuth(row)"><KeyRound /><span>{{ t('重新授权此凭证', 'Reauthorize this credential') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="row.siwc_bind_supported" :disabled="isRowActing(row)" @select="openTargetOAuth(row, true)"><KeyRound /><span>{{ t('绑定 SIWC', 'Bind SIWC') }}</span></DropdownMenuItem>
                         </DropdownMenuGroup>
-                        <DropdownMenuSeparator v-if="isCredentialMutable(row)" />
-                        <DropdownMenuItem v-if="isCredentialMutable(row)" variant="destructive" :disabled="isRowActing(row) || isBulkOperationRunning" @select="confirmDeleteAccount(row)"><Trash2 /><span>{{ t('删除', 'Delete') }}</span></DropdownMenuItem>
+                        <DropdownMenuSeparator v-if="canManageAccounts && isCredentialMutable(row)" />
+                        <DropdownMenuItem v-if="canManageAccounts && isCredentialMutable(row)" variant="destructive" :disabled="isRowActing(row) || isBulkOperationRunning" @select="confirmDeleteAccount(row)"><Trash2 /><span>{{ t('删除', 'Delete') }}</span></DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                     <Button v-else size="sm" variant="ghost" @click="openDetail(row)">{{ t('详情', 'Details') }}</Button>
@@ -3586,7 +3592,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <CodexKeeperLogsPanel
-      v-if="canManageAccounts"
+      v-if="canInspectAccounts"
       :logs="keeperStatus?.logs ?? []"
       @refresh="loadKeeperStatus"
     />
@@ -3810,7 +3816,7 @@ onBeforeUnmount(() => {
               {{ t('认证文件管理', 'Auth File Management') }}
             </Button>
             <Button
-              v-if="isCodexCredential(selectedAccount)"
+              v-if="isCodexCredential(selectedAccount) && canInspectAccounts"
               size="sm"
               variant="outline"
               :disabled="isRowActing(selectedAccount) || isBulkOperationRunning"

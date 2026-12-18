@@ -48,21 +48,26 @@ type discoveredUpstreamModel struct {
 }
 
 func (a *App) handleUpstreams(w http.ResponseWriter, r *http.Request) error {
-	if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsManage); err != nil {
-		return err
-	}
-
 	if r.URL.Path == "/api/upstreams/usage" {
+		if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsView); err != nil {
+			return err
+		}
 		return a.handleUpstreamUsage(w, r)
 	}
 	if r.URL.Path == "/api/upstreams" || r.URL.Path == "/api/upstreams/" {
 		if err := requireMethod(r, http.MethodGet); err != nil {
 			return err
 		}
+		if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsView); err != nil {
+			return err
+		}
 		return a.listUpstreamSections(w, r)
 	}
 	if r.URL.Path == "/api/upstreams/models" {
 		if err := requireMethod(r, http.MethodPost); err != nil {
+			return err
+		}
+		if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsManage); err != nil {
 			return err
 		}
 		return a.discoverUpstreamModels(w, r)
@@ -79,8 +84,14 @@ func (a *App) handleUpstreams(w http.ResponseWriter, r *http.Request) error {
 
 	switch r.Method {
 	case http.MethodGet:
+		if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsView); err != nil {
+			return err
+		}
 		return a.getUpstreamSection(w, r, section)
 	case http.MethodPut:
+		if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsManage); err != nil {
+			return err
+		}
 		return a.replaceUpstreamSection(w, r, section)
 	default:
 		return methodNotAllowed()

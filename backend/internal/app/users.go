@@ -21,13 +21,11 @@ const generatedAPIKeyLength = 52
 const generatedAPIKeyAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 type userPayload struct {
-	Username       string   `json:"username"`
-	Password       *string  `json:"password"`
-	IsAdmin        *bool    `json:"is_admin"`
-	RoleIDs        *[]int64 `json:"role_ids"`
-	Nickname       string   `json:"nickname"`
-	TagIDs         *[]int   `json:"tag_ids"`
-	LegacyGroupIDs *[]int   `json:"group_ids"`
+	Username       string  `json:"username"`
+	Password       *string `json:"password"`
+	Nickname       string  `json:"nickname"`
+	TagIDs         *[]int  `json:"tag_ids"`
+	LegacyGroupIDs *[]int  `json:"group_ids"`
 }
 
 type userAPIKeyBindPayload struct {
@@ -110,7 +108,6 @@ type UserSummaryResponse struct {
 	ID                    int                     `json:"id"`
 	Username              string                  `json:"username"`
 	IsAdmin               bool                    `json:"is_admin"`
-	Roles                 []RoleSummary           `json:"roles"`
 	Nickname              string                  `json:"nickname"`
 	DisabledAt            *time.Time              `json:"disabled_at"`
 	PasswordSet           bool                    `json:"password_set"`
@@ -143,12 +140,15 @@ type UserSummaryResponse struct {
 }
 
 func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) error {
-	actor, err := a.permissionUser(r.Context(), r, permissionUsersManage)
+	actor, err := a.readyUser(r.Context(), r)
 	if err != nil {
 		return err
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if !actor.HasPermission(permissionUsersView) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersView))
+		}
 		users, err := a.listUsers(r.Context())
 		if err != nil {
 			return err
@@ -156,6 +156,9 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, http.StatusOK, users)
 		return nil
 	case http.MethodPost:
+		if !actor.HasPermission(permissionUsersManage) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersManage))
+		}
 		var payload userPayload
 		if err := decodeJSON(r, &payload); err != nil {
 			return err
@@ -172,12 +175,15 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
-	actor, err := a.permissionUser(r.Context(), r, permissionUsersManage)
+	actor, err := a.readyUser(r.Context(), r)
 	if err != nil {
 		return err
 	}
 	parts := splitPath(r.URL.Path, "/api/users/")
 	if len(parts) == 1 && parts[0] == "observed-api-keys" {
+		if !actor.HasPermission(permissionUsersView) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersView))
+		}
 		if err := requireMethod(r, http.MethodGet); err != nil {
 			return err
 		}
@@ -198,6 +204,9 @@ func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
 	if len(parts) == 1 {
 		switch r.Method {
 		case http.MethodPut:
+			if !actor.HasPermission(permissionUsersManage) {
+				return forbiddenError(permissionRequiredMessage(permissionUsersManage))
+			}
 			var payload userPayload
 			if err := decodeJSON(r, &payload); err != nil {
 				return err
@@ -209,6 +218,9 @@ func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
 			writeJSON(w, http.StatusOK, user)
 			return nil
 		case http.MethodDelete:
+			if !actor.HasPermission(permissionUsersManage) {
+				return forbiddenError(permissionRequiredMessage(permissionUsersManage))
+			}
 			if err := a.disableUser(r.Context(), userID); err != nil {
 				return err
 			}
@@ -219,6 +231,9 @@ func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if len(parts) == 2 && parts[1] == "disable" {
+		if !actor.HasPermission(permissionUsersManage) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersManage))
+		}
 		if err := requireMethod(r, http.MethodPost); err != nil {
 			return err
 		}
@@ -229,6 +244,9 @@ func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if len(parts) == 2 && parts[1] == "enable" {
+		if !actor.HasPermission(permissionUsersManage) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersManage))
+		}
 		if err := requireMethod(r, http.MethodPost); err != nil {
 			return err
 		}
@@ -239,6 +257,9 @@ func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if len(parts) == 2 && parts[1] == "quota" {
+		if !actor.HasPermission(permissionQuotasManage) {
+			return forbiddenError(permissionRequiredMessage(permissionQuotasManage))
+		}
 		if err := requireMethod(r, http.MethodPut); err != nil {
 			return err
 		}
@@ -254,6 +275,9 @@ func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if len(parts) == 2 && parts[1] == "api-keys" {
+		if !actor.HasPermission(permissionUsersManage) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersManage))
+		}
 		if err := requireMethod(r, http.MethodPost); err != nil {
 			return err
 		}
@@ -269,6 +293,9 @@ func (a *App) handleUserByPath(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if len(parts) == 3 && parts[1] == "api-keys" {
+		if !actor.HasPermission(permissionUsersManage) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersManage))
+		}
 		if err := requireMethod(r, http.MethodDelete); err != nil {
 			return err
 		}
@@ -376,14 +403,6 @@ func (a *App) listUsers(ctx context.Context) ([]UserSummaryResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	userIDs := make([]int, 0, len(users))
-	for _, user := range users {
-		userIDs = append(userIDs, user.ID)
-	}
-	rolesByUser, err := a.rolesByUserIDs(ctx, userIDs)
-	if err != nil {
-		return nil, err
-	}
 	keysByUser := map[int][]UserApiKeySummary{}
 	for _, key := range keys {
 		if key.UserID != nil {
@@ -396,7 +415,7 @@ func (a *App) listUsers(ctx context.Context) ([]UserSummaryResponse, error) {
 		if err != nil {
 			return nil, err
 		}
-		responses = append(responses, userSummaryResponse(user, keysByUser[user.ID], usage[user.Username], quota, tags[user.ID], rolesByUser[user.ID]))
+		responses = append(responses, userSummaryResponse(user, keysByUser[user.ID], usage[user.Username], quota, tags[user.ID]))
 	}
 	sort.Slice(responses, func(i, j int) bool { return responses[i].ID < responses[j].ID })
 	return responses, nil
@@ -417,19 +436,11 @@ func (a *App) createUser(ctx context.Context, actor *AuthUser, payload userPaylo
 	if payload.Password == nil || strings.TrimSpace(*payload.Password) == "" {
 		return UserSummaryResponse{}, validationError("密码不能为空")
 	}
-	if (payload.RoleIDs != nil || (payload.IsAdmin != nil && *payload.IsAdmin)) && !actor.HasPermission(permissionRBACManage) {
-		return UserSummaryResponse{}, forbiddenError("需要权限：管理角色与授权")
-	}
-	if payload.IsAdmin != nil && *payload.IsAdmin && !actor.HasPermission(permissionWildcard) {
-		return UserSummaryResponse{}, forbiddenError("只有管理员可以修改管理员标记")
+	if payload.TagIDs != nil && !actor.HasPermission(permissionUserTagsManage) {
+		return UserSummaryResponse{}, forbiddenError(permissionRequiredMessage(permissionUserTagsManage))
 	}
 	if err := a.ensureUsernameAvailable(ctx, username, nil); err != nil {
 		return UserSummaryResponse{}, err
-	}
-	if payload.TagIDs != nil {
-		if _, err := a.validateExistingAccessIDs(ctx, "user_tags", *payload.TagIDs); err != nil {
-			return UserSummaryResponse{}, err
-		}
 	}
 	salt, err := createSalt()
 	if err != nil {
@@ -462,24 +473,8 @@ func (a *App) createUser(ctx context.Context, actor *AuthUser, payload userPaylo
 		return UserSummaryResponse{}, err
 	}
 	id, _ := result.LastInsertId()
-	switch {
-	case payload.RoleIDs != nil:
-		roleIDs := make([]int64, 0, len(*payload.RoleIDs))
-		for _, roleID := range *payload.RoleIDs {
-			roleIDs = append(roleIDs, roleID)
-		}
-		if _, err := a.replaceUserRoles(ctx, tx, actor, int(id), roleIDs); err != nil {
-			return UserSummaryResponse{}, err
-		}
-	case payload.IsAdmin != nil && *payload.IsAdmin:
-		if err := a.assignRoleByKey(ctx, tx, int(id), roleKeyAdministrator); err != nil {
-			return UserSummaryResponse{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET is_admin = 1 WHERE id = ?`, id); err != nil {
-			return UserSummaryResponse{}, err
-		}
-	default:
-		if err := a.assignRoleByKey(ctx, tx, int(id), roleKeyMember); err != nil {
+	if payload.TagIDs != nil {
+		if err := replaceUserTagMemberships(ctx, tx, actor, int(id), *payload.TagIDs); err != nil {
 			return UserSummaryResponse{}, err
 		}
 	}
@@ -491,21 +486,14 @@ func (a *App) createUser(ctx context.Context, actor *AuthUser, payload userPaylo
 	if err != nil {
 		return UserSummaryResponse{}, err
 	}
-	if payload.TagIDs != nil && len(*payload.TagIDs) > 0 {
-		if err := a.replaceUserTags(ctx, int(id), *payload.TagIDs); err != nil {
-			return UserSummaryResponse{}, err
-		}
+	if payload.TagIDs != nil {
 		a.notifyResourceGroupsChanged(ctx)
 	}
-	tags, err := a.listAccessUserTags(ctx)
+	tagsByUser, err := a.listAccessUserTags(ctx)
 	if err != nil {
 		return UserSummaryResponse{}, err
 	}
-	rolesByUser, err := a.rolesByUserIDs(ctx, []int{user.ID})
-	if err != nil {
-		return UserSummaryResponse{}, err
-	}
-	return userSummaryResponse(user, nil, emptyUserUsageSummary(), quotaStatusFromUser(user), tags[user.ID], rolesByUser[user.ID]), nil
+	return userSummaryResponse(user, nil, emptyUserUsageSummary(), quotaStatusFromUser(user), tagsByUser[user.ID]), nil
 }
 
 func (a *App) updateUser(ctx context.Context, actor *AuthUser, id int, payload userPayload) (UserSummaryResponse, error) {
@@ -524,18 +512,8 @@ func (a *App) updateUser(ctx context.Context, actor *AuthUser, id int, payload u
 	if nickname == "" {
 		return UserSummaryResponse{}, validationError("昵称不能为空")
 	}
-	if payload.TagIDs != nil {
-		if _, err := a.validateExistingAccessIDs(ctx, "user_tags", *payload.TagIDs); err != nil {
-			return UserSummaryResponse{}, err
-		}
-	}
-	if payload.RoleIDs != nil || payload.IsAdmin != nil {
-		if !actor.HasPermission(permissionRBACManage) {
-			return UserSummaryResponse{}, forbiddenError("需要权限：管理角色与授权")
-		}
-	}
-	if payload.IsAdmin != nil && *payload.IsAdmin && !actor.HasPermission(permissionWildcard) {
-		return UserSummaryResponse{}, forbiddenError("只有管理员可以修改管理员标记")
+	if payload.TagIDs != nil && !actor.HasPermission(permissionUserTagsManage) {
+		return UserSummaryResponse{}, forbiddenError(permissionRequiredMessage(permissionUserTagsManage))
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -557,63 +535,15 @@ func (a *App) updateUser(ctx context.Context, actor *AuthUser, id int, payload u
 			return UserSummaryResponse{}, err
 		}
 	}
-	roleChanged := false
-	switch {
-	case payload.RoleIDs != nil:
-		roleIDs := make([]int64, 0, len(*payload.RoleIDs))
-		for _, roleID := range *payload.RoleIDs {
-			roleIDs = append(roleIDs, roleID)
-		}
-		if _, err := a.replaceUserRoles(ctx, tx, actor, id, roleIDs); err != nil {
+	if payload.TagIDs != nil {
+		if err := replaceUserTagMemberships(ctx, tx, actor, id, *payload.TagIDs); err != nil {
 			return UserSummaryResponse{}, err
-		}
-		roleChanged = true
-	case payload.IsAdmin != nil:
-		if *payload.IsAdmin {
-			if err := a.assignRoleByKey(ctx, tx, id, roleKeyAdministrator); err != nil {
-				return UserSummaryResponse{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET is_admin = 1, updated_at = ? WHERE id = ?`, dbTime(time.Now()), id); err != nil {
-				return UserSummaryResponse{}, err
-			}
-		} else {
-			if _, err := tx.ExecContext(ctx, `
-				DELETE FROM user_roles
-				WHERE user_id = ? AND role_id = (SELECT id FROM roles WHERE role_key = 'administrator')
-			`, id); err != nil {
-				return UserSummaryResponse{}, err
-			}
-			var remaining int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_roles WHERE user_id = ?`, id).Scan(&remaining); err != nil {
-				return UserSummaryResponse{}, err
-			}
-			if remaining == 0 {
-				if err := a.assignRoleByKey(ctx, tx, id, roleKeyMember); err != nil {
-					return UserSummaryResponse{}, err
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET is_admin = 0, updated_at = ? WHERE id = ?`, dbTime(time.Now()), id); err != nil {
-				return UserSummaryResponse{}, err
-			}
-		}
-		roleChanged = true
-	}
-	if roleChanged && user.DisabledAt == nil {
-		activeAdmins, err := a.activeAdministratorCountWith(ctx, tx)
-		if err != nil {
-			return UserSummaryResponse{}, err
-		}
-		if activeAdmins == 0 {
-			return UserSummaryResponse{}, conflictError("至少需要保留一个启用的管理员账号")
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return UserSummaryResponse{}, err
 	}
 	if payload.TagIDs != nil {
-		if err := a.replaceUserTags(ctx, id, *payload.TagIDs); err != nil {
-			return UserSummaryResponse{}, err
-		}
 		a.notifyResourceGroupsChanged(ctx)
 	}
 	a.invalidateUsageUsers()
@@ -1290,21 +1220,17 @@ func displayUserName(user UserRecord) string {
 	return "未知用户"
 }
 
-func userSummaryResponse(user UserRecord, keys []UserApiKeySummary, usage userUsageSummary, quota UserQuotaStatusResponse, groups []resourceGroupRef, roles []RoleSummary) UserSummaryResponse {
+func userSummaryResponse(user UserRecord, keys []UserApiKeySummary, usage userUsageSummary, quota UserQuotaStatusResponse, groups []resourceGroupRef) UserSummaryResponse {
 	if usage.Providers == nil {
 		usage = emptyUserUsageSummary()
 	}
 	if groups == nil {
 		groups = []resourceGroupRef{}
 	}
-	if roles == nil {
-		roles = []RoleSummary{}
-	}
 	return UserSummaryResponse{
 		ID:                    user.ID,
 		Username:              user.Username,
 		IsAdmin:               user.IsAdmin,
-		Roles:                 roles,
 		Nickname:              user.Nickname,
 		DisabledAt:            user.DisabledAt,
 		PasswordSet:           user.PasswordHash != nil && user.PasswordSalt != nil,

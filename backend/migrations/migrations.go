@@ -3,7 +3,7 @@ package migrations
 import "embed"
 
 // LatestVersion is the newest embedded migration version this binary expects.
-const LatestVersion int64 = 202612180001
+const LatestVersion int64 = 202612180002
 
 // FS contains SQL migrations embedded into the application binary.
 //

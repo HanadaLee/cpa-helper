@@ -16,11 +16,12 @@ import (
 )
 
 type accessUserTagView struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	UserIDs   []int  `json:"user_ids"`
-	SystemKey string `json:"system_key"`
-	IsSystem  bool   `json:"is_system"`
+	ID          int64    `json:"id"`
+	Name        string   `json:"name"`
+	UserIDs     []int    `json:"user_ids"`
+	Permissions []string `json:"permissions"`
+	SystemKey   string   `json:"system_key"`
+	IsSystem    bool     `json:"is_system"`
 }
 
 type accessResourceTagView struct {
@@ -28,6 +29,33 @@ type accessResourceTagView struct {
 	Name      string `json:"name"`
 	SystemKey string `json:"system_key"`
 	IsSystem  bool   `json:"is_system"`
+}
+
+func accessTestContainsString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func accessTestContainsInt(items []int, target int) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func accessTestHasPositiveInt(items []int) bool {
+	for _, item := range items {
+		if item > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func accessTestCoreRefs(t *testing.T, core *rgFakeCore, section, resource string) []string {
@@ -51,8 +79,11 @@ func TestAccessBuiltInTagsAPIAndEditingProtection(t *testing.T) {
 		Items []accessUserTagView `json:"items"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/user-tags", nil, cookies, &userTags)
-	if len(userTags.Items) != 3 || userTags.Items[0].ID != -1 || userTags.Items[0].SystemKey != "all_users" || !userTags.Items[0].IsSystem || userTags.Items[0].Name != "所有用户" || userTags.Items[1].ID != -2 || userTags.Items[1].SystemKey != "ungrouped_users" || userTags.Items[2].IsSystem {
+	if len(userTags.Items) != 5 || userTags.Items[0].ID != -1 || userTags.Items[0].SystemKey != "all_users" || !userTags.Items[0].IsSystem || userTags.Items[0].Name != "所有用户" || userTags.Items[1].ID != -2 || userTags.Items[1].SystemKey != "ungrouped_users" || userTags.Items[2].ID != -3 || userTags.Items[2].SystemKey != "administrator" || userTags.Items[2].Name != "管理员" || !userTags.Items[3].IsSystem || userTags.Items[3].ID != -4 || userTags.Items[3].SystemKey != "credential_operator" || userTags.Items[3].Name != "凭证运维" || userTags.Items[4].IsSystem {
 		t.Fatalf("user tags = %+v", userTags.Items)
+	}
+	if fmt.Sprint(userTags.Items[2].Permissions) != "[*]" || !accessTestContainsString(userTags.Items[3].Permissions, "credentials.manage") || !accessTestContainsString(userTags.Items[3].Permissions, "insights.usage.read") {
+		t.Fatalf("built-in tag permissions = %+v / %+v", userTags.Items[2].Permissions, userTags.Items[3].Permissions)
 	}
 	if fmt.Sprint(userTags.Items[0].UserIDs) != fmt.Sprintf("[1 %d]", bob.ID) || fmt.Sprint(userTags.Items[1].UserIDs) != fmt.Sprintf("[%d]", bob.ID) {
 		t.Fatalf("dynamic built-in user memberships = %+v", userTags.Items)
@@ -73,11 +104,11 @@ func TestAccessBuiltInTagsAPIAndEditingProtection(t *testing.T) {
 		} `json:"items"`
 	}
 	requestJSON(t, h, http.MethodGet, "/api/access/users", nil, cookies, &users)
-	if len(users.Items) == 0 || len(users.Items[0].TagIDs) != 1 || users.Items[0].TagIDs[0] <= 0 {
-		t.Fatalf("user memberships include built-ins: %+v", users.Items)
+	if len(users.Items) == 0 || len(users.Items[0].TagIDs) != 2 || !accessTestContainsInt(users.Items[0].TagIDs, -3) || !accessTestHasPositiveInt(users.Items[0].TagIDs) {
+		t.Fatalf("user memberships = %+v", users.Items)
 	}
 
-	for _, path := range []string{"/api/access/user-tags/-1", "/api/access/user-tags/-2", "/api/access/resource-tags/-1", "/api/access/resource-tags/-2"} {
+	for _, path := range []string{"/api/access/user-tags/-1", "/api/access/user-tags/-2", "/api/access/user-tags/-3", "/api/access/user-tags/-4", "/api/access/resource-tags/-1", "/api/access/resource-tags/-2"} {
 		requestJSONExpectStatus(t, h, http.MethodPut, path, map[string]any{"name": "Changed"}, cookies, http.StatusUnprocessableEntity)
 		requestJSONExpectStatus(t, h, http.MethodDelete, path, nil, cookies, http.StatusUnprocessableEntity)
 	}

@@ -18,7 +18,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from '@lucide/vue'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -45,6 +45,8 @@ import CodexKeeperSettingsPanel from '@/features/codex-keeper/components/CodexKe
 import CPAConfigPanel from '@/features/settings/components/CPAConfigPanel.vue'
 import FlowControlPanel from '@/features/settings/components/FlowControlPanel.vue'
 import TutorialManager from '@/features/tutorials/components/TutorialManager.vue'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
 import {
   getCollectorStatus,
   getSettings,
@@ -56,16 +58,40 @@ import { formatDateTime, formatInteger } from '@/shared/utils/format'
 
 const message = toast
 const { errorText, serverText, t } = useI18n()
+const { currentUser } = useCurrentUser()
 const isLoading = ref(false)
 const isSaving = ref(false)
+const systemSettingsLoaded = ref(false)
 const collectorStatus = ref<CollectorStatus | null>(null)
 const keeperSettingsPanel = ref<InstanceType<typeof CodexKeeperSettingsPanel> | null>(null)
 const cpaConfigPanel = ref<InstanceType<typeof CPAConfigPanel> | null>(null)
 const flowControlPanel = ref<InstanceType<typeof FlowControlPanel> | null>(null)
 const tutorialManager = ref<InstanceType<typeof TutorialManager> | null>(null)
-const activeTab = ref('general')
 const showManagementKey = ref(false)
 const oidcSecretSet = ref(false)
+
+const canManageSettings = computed(() => hasPermission(currentUser.value, PERMISSIONS.settingsManage))
+const canInspectCredentials = computed(() => hasPermission(currentUser.value, PERMISSIONS.credentialsInspectionManage))
+const canManageCPAConfig = computed(() => hasPermission(currentUser.value, PERMISSIONS.cpaConfigManage))
+const canManageFlowControl = computed(() => hasPermission(currentUser.value, PERMISSIONS.cpaFlowControlManage))
+const canManageTutorials = computed(() => hasPermission(currentUser.value, PERMISSIONS.tutorialsManage))
+const allowedSettingsTabs = computed<string[]>(() => {
+  const tabs: string[] = []
+  if (canManageSettings.value) tabs.push('general', 'collection', 'cas')
+  if (canInspectCredentials.value) tabs.push('inspection')
+  if (canManageCPAConfig.value) tabs.push('cpa')
+  if (canManageFlowControl.value) tabs.push('flow-control')
+  if (canManageTutorials.value) tabs.push('tutorials')
+  return tabs
+})
+const activeTab = ref('general')
+const activeTabIsSystem = computed(() => ['general', 'collection', 'cas'].includes(activeTab.value))
+const canSaveActiveTab = computed(() => {
+  if (activeTabIsSystem.value) return canManageSettings.value
+  if (activeTab.value === 'inspection') return canInspectCredentials.value
+  if (activeTab.value === 'cpa') return canManageCPAConfig.value
+  return false
+})
 
 const settingsForm = reactive({
   cliaproxy_url: 'http://127.0.0.1:8317',
@@ -158,30 +184,14 @@ function updateNumericSetting(
   }
 }
 
-async function refresh(reloadPanels = false) {
-  if (reloadPanels && activeTab.value === 'tutorials') {
-    await tutorialManager.value?.reload()
-    return
-  }
-  if (reloadPanels && activeTab.value === 'flow-control') {
-    await flowControlPanel.value?.reload()
-    return
-  }
+async function loadSystemSettings() {
+  if (!canManageSettings.value) return
   isLoading.value = true
   try {
-    const panelReloads: Promise<void>[] = []
-    if (reloadPanels && keeperSettingsPanel.value) {
-      panelReloads.push(keeperSettingsPanel.value.reload())
-    }
-    if (reloadPanels && cpaConfigPanel.value) {
-      panelReloads.push(cpaConfigPanel.value.reload())
-    }
-    const panelReloadPromise = Promise.all(panelReloads)
     const [settings, status] = await Promise.all([
       getSettings(),
       getCollectorStatus(),
     ])
-    await panelReloadPromise
     settingsForm.cliaproxy_url = settings.cliaproxy_url
     settingsForm.model_request_url = settings.model_request_url
     settingsForm.model_request_extra_endpoints = (settings.model_request_extra_endpoints ?? []).map((endpoint) => ({ ...endpoint }))
@@ -220,6 +230,7 @@ async function refresh(reloadPanels = false) {
     dailyQuotaEmpty.value = false
     weeklyQuotaEmpty.value = false
     collectorStatus.value = status
+    systemSettingsLoaded.value = true
   } catch (error) {
     message.error(errorText(error, '加载设置失败', 'Failed to load settings'))
   } finally {
@@ -227,77 +238,113 @@ async function refresh(reloadPanels = false) {
   }
 }
 
+async function refresh(reloadPanels = false) {
+  if (activeTabIsSystem.value) {
+    await loadSystemSettings()
+    return
+  }
+  if (!reloadPanels) return
+  isLoading.value = true
+  try {
+    if (activeTab.value === 'inspection') {
+      await keeperSettingsPanel.value?.reload()
+    } else if (activeTab.value === 'cpa') {
+      await cpaConfigPanel.value?.reload()
+    } else if (activeTab.value === 'flow-control') {
+      await flowControlPanel.value?.reload()
+    } else if (activeTab.value === 'tutorials') {
+      await tutorialManager.value?.reload()
+    }
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function saveSystemSettings() {
+  const quotaAmounts = [
+    settingsForm.new_user_quota_daily_usd,
+    settingsForm.new_user_quota_weekly_usd,
+  ]
+  if (quotaAmounts.some((value) => !Number.isFinite(value) || value < 0)) {
+    throw new Error(t('新用户默认配额不能小于 0', 'Default quotas for new users cannot be negative'))
+  }
+
+  const payload: SettingsUpdatePayload = {
+    cliaproxy_url: settingsForm.cliaproxy_url,
+    model_request_url: settingsForm.model_request_url,
+    model_request_extra_endpoints: settingsForm.model_request_extra_endpoints.map((endpoint) => ({ ...endpoint })),
+    cpamc_url: settingsForm.cpamc_url,
+    brand_name_zh: settingsForm.brand_name_zh,
+    brand_name_en: settingsForm.brand_name_en,
+    brand_subtitle_zh: settingsForm.brand_subtitle_zh,
+    brand_subtitle_en: settingsForm.brand_subtitle_en,
+    management_key: settingsForm.management_key,
+    collector_enabled: settingsForm.collector_enabled,
+    batch_size: settingsForm.batch_size,
+    poll_interval_seconds: settingsForm.poll_interval_seconds,
+    retry_interval_seconds: settingsForm.retry_interval_seconds,
+    allow_user_account_status: settingsForm.allow_user_account_status,
+    allow_user_usage_history: settingsForm.allow_user_usage_history,
+    usage_detail_retention_days: settingsForm.usage_detail_retention_days,
+    cas_enabled: settingsForm.cas_enabled,
+    sso_default_login: settingsForm.sso_default_login,
+    oidc_enabled: settingsForm.oidc_enabled,
+    oidc_issuer: settingsForm.oidc_issuer,
+    oidc_client_id: settingsForm.oidc_client_id,
+    ...(settingsForm.oidc_client_secret ? { oidc_client_secret: settingsForm.oidc_client_secret } : {}),
+    oidc_public_url: settingsForm.oidc_public_url,
+    oidc_logout_url: settingsForm.oidc_logout_url,
+    oidc_username_claim: settingsForm.oidc_username_claim,
+    oidc_auto_create_users: settingsForm.oidc_auto_create_users,
+    cas_base_url: settingsForm.cas_base_url,
+    cas_validation_url: settingsForm.cas_validation_url,
+    cas_validation_host: settingsForm.cas_validation_host,
+    cas_public_url: settingsForm.cas_public_url,
+    cas_auto_create_users: settingsForm.cas_auto_create_users,
+    new_user_quota_unlimited: settingsForm.new_user_quota_unlimited,
+    new_user_quota_daily_usd: settingsForm.new_user_quota_daily_usd,
+    new_user_quota_weekly_usd: settingsForm.new_user_quota_weekly_usd,
+  }
+  const saved = await updateSettings(payload)
+  settingsForm.management_key = saved.management_key
+  window.dispatchEvent(new CustomEvent('cpa:branding-updated', {
+    detail: {
+      brand_name_zh: saved.brand_name_zh,
+      brand_name_en: saved.brand_name_en,
+      brand_subtitle_zh: saved.brand_subtitle_zh,
+      brand_subtitle_en: saved.brand_subtitle_en,
+    },
+  }))
+}
+
 async function saveSettings() {
+  if (!canSaveActiveTab.value) return
   isSaving.value = true
   try {
-    const keeperPanel = keeperSettingsPanel.value
-    const cpaPanel = cpaConfigPanel.value
-    if (!keeperPanel || !cpaPanel) {
-      throw new Error(t('设置面板尚未加载', 'Settings panels have not loaded yet'))
+    if (activeTabIsSystem.value) {
+      await saveSystemSettings()
+      message.success(t('设置已保存', 'Settings saved'))
+      return
     }
-    keeperPanel.validateSettings()
-    cpaPanel.validateSettings()
-
-    const quotaAmounts = [
-      settingsForm.new_user_quota_daily_usd,
-      settingsForm.new_user_quota_weekly_usd,
-    ]
-    if (quotaAmounts.some((value) => !Number.isFinite(value) || value < 0)) {
-      throw new Error(t('新用户默认配额不能小于 0', 'Default quotas for new users cannot be negative'))
+    if (activeTab.value === 'inspection') {
+      const keeperPanel = keeperSettingsPanel.value
+      if (!keeperPanel) {
+        throw new Error(t('设置面板尚未加载', 'Settings panels have not loaded yet'))
+      }
+      keeperPanel.validateSettings()
+      await keeperPanel.saveSettings()
+      message.success(t('设置已保存', 'Settings saved'))
+      return
     }
-
-    const payload: SettingsUpdatePayload = {
-      cliaproxy_url: settingsForm.cliaproxy_url,
-      model_request_url: settingsForm.model_request_url,
-      model_request_extra_endpoints: settingsForm.model_request_extra_endpoints.map((endpoint) => ({ ...endpoint })),
-      cpamc_url: settingsForm.cpamc_url,
-      brand_name_zh: settingsForm.brand_name_zh,
-      brand_name_en: settingsForm.brand_name_en,
-      brand_subtitle_zh: settingsForm.brand_subtitle_zh,
-      brand_subtitle_en: settingsForm.brand_subtitle_en,
-      management_key: settingsForm.management_key,
-      collector_enabled: settingsForm.collector_enabled,
-      batch_size: settingsForm.batch_size,
-      poll_interval_seconds: settingsForm.poll_interval_seconds,
-      retry_interval_seconds: settingsForm.retry_interval_seconds,
-      allow_user_account_status: settingsForm.allow_user_account_status,
-      allow_user_usage_history: settingsForm.allow_user_usage_history,
-      usage_detail_retention_days: settingsForm.usage_detail_retention_days,
-      cas_enabled: settingsForm.cas_enabled,
-      sso_default_login: settingsForm.sso_default_login,
-      oidc_enabled: settingsForm.oidc_enabled,
-      oidc_issuer: settingsForm.oidc_issuer,
-      oidc_client_id: settingsForm.oidc_client_id,
-      ...(settingsForm.oidc_client_secret ? { oidc_client_secret: settingsForm.oidc_client_secret } : {}),
-      oidc_public_url: settingsForm.oidc_public_url,
-      oidc_logout_url: settingsForm.oidc_logout_url,
-      oidc_username_claim: settingsForm.oidc_username_claim,
-      oidc_auto_create_users: settingsForm.oidc_auto_create_users,
-      cas_base_url: settingsForm.cas_base_url,
-      cas_validation_url: settingsForm.cas_validation_url,
-      cas_validation_host: settingsForm.cas_validation_host,
-      cas_public_url: settingsForm.cas_public_url,
-      cas_auto_create_users: settingsForm.cas_auto_create_users,
-      new_user_quota_unlimited: settingsForm.new_user_quota_unlimited,
-      new_user_quota_daily_usd: settingsForm.new_user_quota_daily_usd,
-      new_user_quota_weekly_usd: settingsForm.new_user_quota_weekly_usd,
+    if (activeTab.value === 'cpa') {
+      const cpaPanel = cpaConfigPanel.value
+      if (!cpaPanel) {
+        throw new Error(t('设置面板尚未加载', 'Settings panels have not loaded yet'))
+      }
+      cpaPanel.validateSettings()
+      await cpaPanel.saveSettings()
+      message.success(t('设置已保存', 'Settings saved'))
     }
-    const saved = await updateSettings(payload)
-    await Promise.all([
-      keeperPanel.saveSettings(),
-      cpaPanel.saveSettings(),
-    ])
-    settingsForm.management_key = saved.management_key
-    window.dispatchEvent(new CustomEvent('cpa:branding-updated', {
-      detail: {
-        brand_name_zh: saved.brand_name_zh,
-        brand_name_en: saved.brand_name_en,
-        brand_subtitle_zh: saved.brand_subtitle_zh,
-        brand_subtitle_en: saved.brand_subtitle_en,
-      },
-    }))
-    message.success(t('设置已保存', 'Settings saved'))
-    await refresh(false)
   } catch (error) {
     message.error(errorText(error, '保存设置失败', 'Failed to save settings'))
   } finally {
@@ -305,7 +352,23 @@ async function saveSettings() {
   }
 }
 
-onMounted(() => refresh(false))
+watch(allowedSettingsTabs, (tabs) => {
+  if (!tabs.includes(activeTab.value)) {
+    activeTab.value = tabs[0] ?? ''
+  }
+}, { immediate: true })
+
+watch(activeTab, (tab) => {
+  if (['general', 'collection', 'cas'].includes(tab) && canManageSettings.value && !systemSettingsLoaded.value) {
+    void loadSystemSettings()
+  }
+})
+
+onMounted(() => {
+  if (activeTabIsSystem.value) {
+    void loadSystemSettings()
+  }
+})
 </script>
 
 <template>
@@ -318,7 +381,7 @@ onMounted(() => refresh(false))
           <RefreshCwIcon v-else data-icon="inline-start" />
           {{ t('刷新', 'Refresh') }}
         </Button>
-        <Button v-if="activeTab !== 'tutorials' && activeTab !== 'flow-control'" :disabled="isSaving" @click="saveSettings">
+        <Button v-if="canSaveActiveTab" :disabled="isSaving" @click="saveSettings">
           <Spinner v-if="isSaving" data-icon="inline-start" />
           <SaveIcon v-else data-icon="inline-start" />
           {{ t('保存设置', 'Save settings') }}
@@ -328,37 +391,37 @@ onMounted(() => refresh(false))
 
     <Tabs v-model="activeTab" class="settings-tabs">
       <TabsList class="settings-tabs-list">
-        <TabsTrigger value="general">
+        <TabsTrigger v-if="canManageSettings" value="general">
           <Settings2Icon data-icon="inline-start" />
           {{ t('通用配置', 'General') }}
         </TabsTrigger>
-        <TabsTrigger value="collection">
+        <TabsTrigger v-if="canManageSettings" value="collection">
           <SlidersHorizontalIcon data-icon="inline-start" />
           {{ t('采集与保留', 'Collection & Retention') }}
         </TabsTrigger>
-        <TabsTrigger value="inspection">
+        <TabsTrigger v-if="canInspectCredentials" value="inspection">
           <ScanSearchIcon data-icon="inline-start" />
           {{ t('凭证巡检', 'Credential Inspection') }}
         </TabsTrigger>
-        <TabsTrigger value="cas">
+        <TabsTrigger v-if="canManageSettings" value="cas">
           <ShieldCheckIcon data-icon="inline-start" />
           {{ t('认证配置', 'Authentication') }}
         </TabsTrigger>
-        <TabsTrigger value="cpa">
+        <TabsTrigger v-if="canManageCPAConfig" value="cpa">
           <Server data-icon="inline-start" />
           {{ t('CPA 配置', 'CPA Configuration') }}
         </TabsTrigger>
-        <TabsTrigger value="flow-control">
+        <TabsTrigger v-if="canManageFlowControl" value="flow-control">
           <Gauge data-icon="inline-start" />
           {{ t('流控配置', 'Flow Control') }}
         </TabsTrigger>
-        <TabsTrigger value="tutorials">
+        <TabsTrigger v-if="canManageTutorials" value="tutorials">
           <BookOpenIcon data-icon="inline-start" />
           {{ t('教程管理', 'Tutorial management') }}
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent value="general" force-mount class="settings-tab-content">
+      <TabsContent v-if="canManageSettings" value="general" force-mount class="settings-tab-content">
         <Card>
           <CardHeader>
             <CardTitle>{{ t('通用配置', 'General Settings') }}</CardTitle>
@@ -496,7 +559,7 @@ onMounted(() => refresh(false))
         </Card>
       </TabsContent>
 
-      <TabsContent value="collection" force-mount class="settings-tab-content">
+      <TabsContent v-if="canManageSettings" value="collection" force-mount class="settings-tab-content">
         <div class="metric-grid settings-metrics">
           <Card size="sm" class="settings-metric-card">
             <CardHeader>
@@ -617,7 +680,7 @@ onMounted(() => refresh(false))
         </Card>
       </TabsContent>
 
-      <TabsContent value="cas" force-mount class="settings-tab-content">
+      <TabsContent v-if="canManageSettings" value="cas" force-mount class="settings-tab-content">
         <Card>
           <CardHeader>
             <CardTitle>{{ t('登录策略', 'Sign-in policy') }}</CardTitle>
@@ -645,7 +708,7 @@ onMounted(() => refresh(false))
         <Card>
           <CardHeader>
             <CardTitle>{{ t('OIDC 单点登录', 'OIDC single sign-on') }}</CardTitle>
-            <CardDescription>{{ t('使用授权码与 PKCE 登录；与 CAS 共享用户、角色、密钥和配额。', 'Sign in using the authorization code flow with PKCE. Users, roles, API keys and quotas are shared with CAS.') }}</CardDescription>
+            <CardDescription>{{ t('使用授权码与 PKCE 登录；与 CAS 共享用户、标签权限、密钥和配额。', 'Sign in using the authorization code flow with PKCE. Users, tag permissions, API keys and quotas are shared with CAS.') }}</CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup class="settings-form">
@@ -697,7 +760,7 @@ onMounted(() => refresh(false))
               <Field orientation="horizontal" class="settings-switch">
                 <FieldContent>
                   <FieldLabel for="oidc-auto-create">{{ t('OIDC 自动创建普通用户', 'Automatically create OIDC users') }}</FieldLabel>
-                  <FieldDescription>{{ t('首次登录按下方默认配额创建普通用户；已有用户保持原角色和配额。', 'New users receive the default quotas below. Existing users retain their roles and quotas.') }}</FieldDescription>
+                  <FieldDescription>{{ t('首次登录按下方默认配额创建普通用户；已有用户保持原标签权限和配额。', 'New users receive the default quotas below. Existing users retain their tags, permissions, and quotas.') }}</FieldDescription>
                 </FieldContent>
                 <Switch id="oidc-auto-create" v-model="settingsForm.oidc_auto_create_users" />
               </Field>
@@ -749,7 +812,7 @@ onMounted(() => refresh(false))
               <Field orientation="horizontal" class="settings-switch">
                 <FieldContent>
                   <FieldTitle>{{ t('自动创建普通用户', 'Automatically create standard users') }}</FieldTitle>
-                  <FieldDescription>{{ t('CAS 用户首次登录时自动创建只含本地会话、没有密码的普通用户；已有用户继续沿用原角色。', 'Create passwordless standard users on first CAS sign-in; existing users keep their current roles.') }}</FieldDescription>
+                  <FieldDescription>{{ t('CAS 用户首次登录时自动创建只含本地会话、没有密码的普通用户；已有用户继续沿用原标签权限。', 'Create passwordless standard users on first CAS sign-in; existing users keep their current tags and permissions.') }}</FieldDescription>
                 </FieldContent>
                 <Switch v-model="settingsForm.cas_auto_create_users" />
               </Field>
@@ -802,17 +865,17 @@ onMounted(() => refresh(false))
         </Card>
       </TabsContent>
 
-      <TabsContent value="inspection" force-mount class="settings-tab-content">
+      <TabsContent v-if="canInspectCredentials" value="inspection" class="settings-tab-content">
         <CodexKeeperSettingsPanel ref="keeperSettingsPanel" />
       </TabsContent>
 
-      <TabsContent value="cpa" force-mount class="settings-tab-content">
+      <TabsContent v-if="canManageCPAConfig" value="cpa" class="settings-tab-content">
         <CPAConfigPanel ref="cpaConfigPanel" />
       </TabsContent>
-      <TabsContent value="flow-control" class="settings-tab-content">
+      <TabsContent v-if="canManageFlowControl" value="flow-control" class="settings-tab-content">
         <FlowControlPanel ref="flowControlPanel" />
       </TabsContent>
-      <TabsContent value="tutorials" class="settings-tab-content">
+      <TabsContent v-if="canManageTutorials" value="tutorials" class="settings-tab-content">
         <TutorialManager ref="tutorialManager" />
       </TabsContent>
     </Tabs>

@@ -5,22 +5,30 @@ import type {
   ChangeCredentialsPayload,
   FirstAdminSetupPayload,
   LoginPayload,
-  RoleSummary,
   SetupState,
+  UserTagSummary,
 } from '@/shared/types/api'
 
-function normalizeRole(value: unknown): RoleSummary | null {
+function normalizeUserTag(value: unknown): UserTagSummary | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
   if (
     typeof record.id !== 'number'
-    || typeof record.key !== 'string'
     || typeof record.name !== 'string'
     || typeof record.is_system !== 'boolean'
   ) {
     return null
   }
-  return { id: record.id, key: record.key, name: record.name, is_system: record.is_system }
+  return {
+    id: record.id,
+    name: record.name,
+    description: typeof record.description === 'string' ? record.description : '',
+    system_key: typeof record.system_key === 'string' ? record.system_key : '',
+    is_system: record.is_system,
+    permissions: Array.isArray(record.permissions)
+      ? record.permissions.filter((permission): permission is string => typeof permission === 'string')
+      : [],
+  }
 }
 
 export function normalizeAuthUser(value: unknown): AuthUser | null {
@@ -45,20 +53,26 @@ export function normalizeAuthUser(value: unknown): AuthUser | null {
     return null
   }
   const legacyAdmin = record.is_admin === true
-  const hasRoles = Array.isArray(record.roles)
-  const roles = hasRoles
-    ? (record.roles as unknown[]).map(normalizeRole).filter((role): role is RoleSummary => role !== null)
+  const tags = Array.isArray(record.tags)
+    ? (record.tags as unknown[]).map(normalizeUserTag).filter((tag): tag is UserTagSummary => tag !== null)
     : legacyAdmin
-      ? [{ id: 0, key: 'administrator', name: '管理员', is_system: true }]
-      : [{ id: 0, key: 'member', name: '普通用户', is_system: true }]
+      ? [{
+          id: -3,
+          name: '管理员',
+          description: '拥有全部平台管理权限',
+          system_key: 'administrator',
+          is_system: true,
+          permissions: ['*'],
+        }]
+      : []
   const permissions = Array.isArray(record.permissions)
     ? record.permissions.filter((permission): permission is string => typeof permission === 'string')
     : legacyAdmin
       ? ['*']
-      : []
+      : tags.flatMap(tag => tag.permissions)
   const isAdmin = legacyAdmin
     || permissions.includes('*')
-    || roles.some(role => role.key === 'administrator')
+    || tags.some(tag => tag.permissions.includes('*') || tag.system_key === 'administrator')
   return {
     id: record.id,
     username: record.username,
@@ -73,7 +87,7 @@ export function normalizeAuthUser(value: unknown): AuthUser | null {
     must_change_password: record.must_change_password,
     can_view_account_status: record.can_view_account_status,
     can_view_usage_history: record.can_view_usage_history,
-    roles,
+    tags,
     permissions,
   }
 }
@@ -85,7 +99,7 @@ export function isAuthUser(value: unknown): value is AuthUser {
 function toAuthUser(value: unknown): AuthUser {
   const user = normalizeAuthUser(value)
   if (!user) {
-    throw new Error(localize('登录状态缺少角色信息，请重启后端服务后重新登录', 'Your session is missing role information. Restart the backend and sign in again.'))
+    throw new Error(localize('登录状态缺少标签权限信息，请重启后端服务后重新登录', 'Your session is missing tag-permission information. Restart the backend and sign in again.'))
   }
   return user
 }

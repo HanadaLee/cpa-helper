@@ -31,6 +31,7 @@ type accessSystemTagSpec struct {
 	DisplayName  string
 	Description  string
 	InternalName string
+	Permissions  []string
 }
 
 var accessSystemUserTags = []accessSystemTagSpec{
@@ -43,6 +44,18 @@ var accessSystemUserTags = []accessSystemTagSpec{
 		ID: accessSystemUserUngroupedTagID, Order: 1, Key: accessSystemUngroupedUsersKey,
 		DisplayName: "未分组用户", Description: "未加入任何普通用户标签的用户",
 		InternalName: "__cpa_helper_system_user_ungrouped_users",
+	},
+	{
+		ID: accessSystemUserAdministratorTagID, Order: 2, Key: accessSystemAdministratorKey,
+		DisplayName: "管理员", Description: "拥有全部平台管理权限",
+		InternalName: "__cpa_helper_system_user_administrator",
+		Permissions:  []string{permissionWildcard},
+	},
+	{
+		ID: accessSystemUserCredentialOperatorTagID, Order: 3, Key: accessSystemCredentialOperatorKey,
+		DisplayName: "凭证运维", Description: "管理凭证、OAuth 登录与 Codex 巡检，并查看全站洞察数据",
+		InternalName: "__cpa_helper_system_user_credential_operator",
+		Permissions:  credentialOperatorPermissionKeys(),
 	},
 }
 
@@ -82,6 +95,13 @@ func isSystemAccessUserTagID(id int64) bool {
 	return ok
 }
 
+func isAssignableAccessUserTagID(id int64) bool {
+	if id <= 0 {
+		return id == accessSystemUserAdministratorTagID || id == accessSystemUserCredentialOperatorTagID
+	}
+	return true
+}
+
 func isSystemAccessResourceTagID(id int64) bool {
 	_, ok := accessSystemResourceTagSpecByID(id)
 	return ok
@@ -100,64 +120,80 @@ func (a *App) ensureAccessControlBootstrap(ctx context.Context) error {
 	var existing int
 	if err := a.db.QueryRowContext(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM user_tags WHERE id IN (?, ?)) +
+			(SELECT COUNT(*) FROM user_tags WHERE id IN (?, ?, ?, ?)) +
 			(SELECT COUNT(*) FROM resource_tags WHERE id IN (?, ?))
-	`, accessSystemUserAllTagID, accessSystemUserUngroupedTagID, accessSystemResourceAllTagID, accessSystemResourceUngroupedTagID).Scan(&existing); err != nil {
+	`, accessSystemUserAllTagID, accessSystemUserUngroupedTagID, accessSystemUserAdministratorTagID, accessSystemUserCredentialOperatorTagID, accessSystemResourceAllTagID, accessSystemResourceUngroupedTagID).Scan(&existing); err != nil {
 		return err
 	}
-	if existing == len(accessSystemUserTags)+len(accessSystemResourceTags) {
-		return nil
-	}
+	if existing != len(accessSystemUserTags)+len(accessSystemResourceTags) {
+		tx, err := a.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		now := dbTime(time.Now())
+		for _, spec := range accessSystemUserTags {
+			if err := ensureSystemAccessTagRow(ctx, tx, "user_tags", spec, now); err != nil {
+				return err
+			}
+		}
+		for _, spec := range accessSystemResourceTags {
+			if err := ensureSystemAccessTagRow(ctx, tx, "resource_tags", spec, now); err != nil {
+				return err
+			}
+		}
 
-	tx, err := a.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+		var users int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&users); err != nil {
+			return err
+		}
+		if users > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO authorization_policies(name, description, effect, enabled, created_at, updated_at)
+				VALUES (?, ?, 'allow', 1, ?, ?)
+				ON CONFLICT DO NOTHING
+			`, accessFallbackPolicyName, "升级时为存量用户保留全部凭证和上游访问", now, now); err != nil {
+				return err
+			}
+			var policyID int64
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM authorization_policies WHERE lower(name) = lower(?)`, accessFallbackPolicyName).Scan(&policyID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO authorization_policy_user_tags(policy_id, user_tag_id)
+				VALUES (?, ?)
+				ON CONFLICT DO NOTHING
+			`, policyID, accessSystemUserAllTagID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO authorization_policy_resource_tags(policy_id, resource_tag_id)
+				VALUES (?, ?)
+				ON CONFLICT DO NOTHING
+			`, policyID, accessSystemResourceAllTagID); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
-	defer tx.Rollback()
-	now := dbTime(time.Now())
+	return a.ensureSystemAccessTagPermissions(ctx)
+}
+
+func (a *App) ensureSystemAccessTagPermissions(ctx context.Context) error {
 	for _, spec := range accessSystemUserTags {
-		if err := ensureSystemAccessTagRow(ctx, tx, "user_tags", spec, now); err != nil {
-			return err
+		for _, permission := range spec.Permissions {
+			if _, err := a.db.ExecContext(ctx, `
+				INSERT INTO user_tag_permissions(tag_id, permission_key)
+				VALUES (?, ?)
+				ON CONFLICT DO NOTHING
+			`, spec.ID, permission); err != nil {
+				return err
+			}
 		}
 	}
-	for _, spec := range accessSystemResourceTags {
-		if err := ensureSystemAccessTagRow(ctx, tx, "resource_tags", spec, now); err != nil {
-			return err
-		}
-	}
-
-	var users int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&users); err != nil {
-		return err
-	}
-	if users > 0 {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO authorization_policies(name, description, effect, enabled, created_at, updated_at)
-			VALUES (?, ?, 'allow', 1, ?, ?)
-			ON CONFLICT DO NOTHING
-		`, accessFallbackPolicyName, "升级时为存量用户保留全部凭证和上游访问", now, now); err != nil {
-			return err
-		}
-		var policyID int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM authorization_policies WHERE lower(name) = lower(?)`, accessFallbackPolicyName).Scan(&policyID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO authorization_policy_user_tags(policy_id, user_tag_id)
-			VALUES (?, ?)
-			ON CONFLICT DO NOTHING
-		`, policyID, accessSystemUserAllTagID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO authorization_policy_resource_tags(policy_id, resource_tag_id)
-			VALUES (?, ?)
-			ON CONFLICT DO NOTHING
-		`, policyID, accessSystemResourceAllTagID); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 func ensureSystemAccessTagRow(ctx context.Context, tx *database.Tx, table string, spec accessSystemTagSpec, now string) error {
@@ -235,8 +271,12 @@ func accessSystemTagOrder(key string) int {
 		return 0
 	case accessSystemUngroupedUsersKey, accessSystemUngroupedCredentialsKey:
 		return 1
-	default:
+	case accessSystemAdministratorKey:
 		return 2
+	case accessSystemCredentialOperatorKey:
+		return 3
+	default:
+		return 4
 	}
 }
 
@@ -245,7 +285,7 @@ func populateAccessSystemUserMemberships(state *accessState) {
 	for index := range state.UserTags {
 		tag := &state.UserTags[index]
 		decorateAccessUserTag(tag)
-		if tag.IsSystem {
+		if tag.IsSystem && !isAssignableAccessUserTagID(tag.ID) {
 			continue
 		}
 		for _, userID := range tag.UserIDs {
@@ -358,7 +398,7 @@ func accessRefsForSelectedUserTags(state accessState, selected map[int]bool) []s
 	userIDs := map[int]bool{}
 	grouped := map[int]bool{}
 	for _, tag := range state.UserTags {
-		if tag.IsSystem || tag.ID <= 0 {
+		if tag.IsSystem && !isAssignableAccessUserTagID(tag.ID) {
 			continue
 		}
 		for _, userID := range tag.UserIDs {

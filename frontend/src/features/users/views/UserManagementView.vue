@@ -59,14 +59,13 @@ import QuotaCardsPanel from '@/features/quota/components/QuotaCardsPanel.vue'
 import QuotaProgress from '@/features/quota/components/QuotaProgress.vue'
 import { getUserDefaults } from '@/features/settings/api/settingsApi'
 import { resetQuotas, revokeQuotaCards } from '@/features/quota/api/quotaApi'
-import { listUserTags, type AccessUserTag } from '@/features/access/api/accessApi'
-import { regularAccessTags } from '@/features/access/accessTags'
-import { hasPermission, orderRoles, PERMISSIONS, roleDisplayDescription, roleDisplayName } from '@/features/auth/permissions'
+import { listUserTags, updateAccessUserTags, type AccessUserTag } from '@/features/access/api/accessApi'
+import { accessTagDescription, accessTagName, assignableAccessTags } from '@/features/access/accessTags'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
-import { listRbacRoles } from '@/features/rbac/api/rbacApi'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
-import type { RbacRole, RoleSummary, UserPayload, UserSummary } from '@/shared/types/api'
+import type { UserPayload, UserSummary } from '@/shared/types/api'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 import { formatCompact, formatDateTime, formatInteger } from '@/shared/utils/format'
@@ -80,18 +79,20 @@ const quotaBusy = ref(false)
 const allUsersSelected = computed(() => pagedUsers.value.length > 0 && pagedUsers.value.every(user => selectedUsers.value.includes(user.id)))
 const { errorText, t } = useI18n()
 const { currentUser } = useCurrentUser()
-const canManageUserRoles = computed(() => hasPermission(currentUser.value, PERMISSIONS.rbacManage))
+const canManageUsers = computed(() => hasPermission(currentUser.value, PERMISSIONS.accessUsersManage))
+const canManageQuotas = computed(() => hasPermission(currentUser.value, PERMISSIONS.accessQuotasManage))
+const canAssignUserTags = computed(() => hasPermission(currentUser.value, PERMISSIONS.accessUserTagsManage))
+const canEditAnyUser = computed(() => canManageUsers.value || canManageQuotas.value || canAssignUserTags.value)
 const isLoading = ref(false)
 const isSavingUser = ref(false)
 const users = ref<UserSummary[]>([])
 const userTags = ref<AccessUserTag[]>([])
-const availableRoles = ref<RbacRole[]>([])
-const editingUserRoles = ref<RoleSummary[]>([])
+const editingTagOptions = ref<Array<{ id: number; name: string; description: string }>>([])
 const editorVisible = ref(false)
 const editingUserId = ref<number | null>(null)
 const userAccount = ref('')
 const userPassword = ref('')
-const userRoleIds = ref<number[]>([])
+const userTagIds = ref<number[]>([])
 const userEnabled = ref(true)
 const originalUserEnabled = ref(true)
 const userNickname = ref('')
@@ -101,17 +102,55 @@ const quotaWeeklyUsd = ref(0)
 const quotaDailyUsd = ref(0)
 const quotaDailyEmpty = ref(false)
 const quotaWeeklyEmpty = ref(false)
-const userTagIds = ref<number[]>([])
 const tagFilter = ref('all')
 const page = ref(1)
 const pageSize = ref(10)
 const pageSizeOptions = [10, 20, 50, 100]
-const roleOptions = computed(() => (
-  canManageUserRoles.value ? availableRoles.value : editingUserRoles.value
+const editorTagOptions = computed(() => (
+  canAssignUserTags.value
+    ? assignableAccessTags(userTags.value).map(tag => ({
+        id: tag.id,
+        name: accessTagName(tag, t),
+        description: tagDescription(tag),
+      }))
+    : editingTagOptions.value
 ))
 
 function userLabel(row: UserSummary): string {
   return row.nickname.trim() || row.username.trim() || t('未知用户', 'Unknown user')
+}
+
+function assignedTagName(tag: { id: number; name: string }): string {
+  if (tag.id === -3) return t('管理员', 'Administrator')
+  if (tag.id === -4) return t('凭证运维', 'Credential Operator')
+  return tag.name
+}
+
+function assignedTagDescription(tagId: number): string {
+  if (tagId === -3) return t('拥有全部平台管理权限', 'Full access to all platform management permissions')
+  if (tagId === -4) return t('管理凭证并查看全站洞察数据', 'Manage credentials and view site-wide insights')
+  return ''
+}
+
+function tagDescription(tag: AccessUserTag): string {
+  const description = accessTagDescription(tag, t)
+  const permissions = tag.permissions.includes('*')
+    ? t('全部管理权限', 'Full management access')
+    : tag.permissions.length
+      ? t(`管理权限 ${tag.permissions.length} 项`, `${tag.permissions.length} management permissions`)
+      : t('无管理权限', 'No management access')
+  return description ? `${description} · ${permissions}` : permissions
+}
+
+function tagOptionDescription(tag: { description: string }): string {
+  return tag.description || t('已分配标签', 'Assigned tag')
+}
+
+function tagAssignmentLocked(tagId: number): boolean {
+  if (!canAssignUserTags.value) return true
+  const tag = userTags.value.find(item => item.id === tagId)
+  if (!tag) return true
+  return tag.permissions.some(permission => !hasPermission(currentUser.value, permission))
 }
 
 function quotaDetail(row: UserSummary): string | null {
@@ -206,8 +245,7 @@ function resetEditor() {
   editingUserId.value = null
   userAccount.value = ''
   userPassword.value = ''
-  userRoleIds.value = []
-  editingUserRoles.value = []
+  editingTagOptions.value = []
   userEnabled.value = true
   originalUserEnabled.value = true
   userNickname.value = ''
@@ -221,19 +259,17 @@ function resetEditor() {
 async function openCreateUser() {
   resetEditor()
   userPassword.value = 'password'
-  try {
-    const defaults = await getUserDefaults()
-    quotaDailyEnabled.value = !defaults.new_user_quota_unlimited
-    quotaWeeklyEnabled.value = !defaults.new_user_quota_unlimited
-    quotaDailyUsd.value = defaults.new_user_quota_daily_usd
-    quotaWeeklyUsd.value = defaults.new_user_quota_weekly_usd
-  } catch (error) {
-    message.error(errorText(error, '加载默认配额失败', 'Failed to load default quotas'))
-    return
-  }
-  if (canManageUserRoles.value) {
-    const memberRole = availableRoles.value.find(role => role.key === 'member')
-    if (memberRole) userRoleIds.value = [memberRole.id]
+  if (canManageQuotas.value) {
+    try {
+      const defaults = await getUserDefaults()
+      quotaDailyEnabled.value = !defaults.new_user_quota_unlimited
+      quotaWeeklyEnabled.value = !defaults.new_user_quota_unlimited
+      quotaDailyUsd.value = defaults.new_user_quota_daily_usd
+      quotaWeeklyUsd.value = defaults.new_user_quota_weekly_usd
+    } catch (error) {
+      message.error(errorText(error, '加载默认配额失败', 'Failed to load default quotas'))
+      return
+    }
   }
   editorVisible.value = true
 }
@@ -242,8 +278,12 @@ function editUser(row: UserSummary) {
   editingUserId.value = row.id
   userAccount.value = row.username
   userPassword.value = ''
-  userRoleIds.value = orderRoles(row.roles).map(role => role.id).filter(id => id > 0)
-  editingUserRoles.value = orderRoles(userRoles(row))
+  const assignedTags = row.tags ?? []
+  editingTagOptions.value = assignedTags.map(tag => ({
+    id: tag.id,
+    name: assignedTagName(tag),
+    description: assignedTagDescription(tag.id),
+  }))
   userEnabled.value = !isUserDisabled(row)
   originalUserEnabled.value = userEnabled.value
   userNickname.value = row.nickname
@@ -251,23 +291,19 @@ function editUser(row: UserSummary) {
   quotaWeeklyEnabled.value = row.quota.weekly_quota_usd !== null
   quotaWeeklyUsd.value = row.quota.weekly_quota_usd ?? 0
   quotaDailyUsd.value = row.quota.daily_quota_usd ?? 0
-  userTagIds.value = row.tags?.map(tag => tag.id) ?? []
+  userTagIds.value = assignedTags.map(tag => tag.id)
   editorVisible.value = true
 }
 
 async function refresh() {
   isLoading.value = true
   try {
-    const [userList, tagResponse, roleResponse] = await Promise.all([
+    const [userList, tagResponse] = await Promise.all([
       listUsers(),
       listUserTags().catch(() => ({ items: [], sync: { last_success_at: null, last_error: '', updated_at: null } })),
-      canManageUserRoles.value
-        ? listRbacRoles().catch(() => ({ items: [], permissions: [] }))
-        : Promise.resolve({ items: [], permissions: [] }),
     ])
     users.value = userList
-    userTags.value = Array.isArray(tagResponse.items) ? regularAccessTags(tagResponse.items) : []
-    availableRoles.value = Array.isArray(roleResponse.items) ? roleResponse.items : []
+    userTags.value = Array.isArray(tagResponse.items) ? assignableAccessTags(tagResponse.items) : []
     const lastPage = Math.max(1, Math.ceil(filteredUsers.value.length / pageSize.value))
     page.value = Math.min(page.value, lastPage)
   } catch (error) {
@@ -283,41 +319,52 @@ function isUserDisabled(row: UserSummary): boolean {
 
 async function saveUser() {
   const nickname = userNickname.value.trim()
-  if (!nickname) {
+  const isEditing = editingUserId.value !== null
+  if ((!isEditing || canManageUsers.value) && !nickname) {
     message.error(t('用户昵称不能为空', 'User nickname is required'))
     return
   }
   const username = userAccount.value.trim()
-  if (!username) {
+  if ((!isEditing || canManageUsers.value) && !username) {
     message.error(t('账号不能为空', 'Account is required'))
     return
   }
-  const isEditing = editingUserId.value !== null
   const password = userPassword.value.trim()
-  if (!isEditing && !password) {
+  if (!isEditing && canManageUsers.value && !password) {
     message.error(t('密码不能为空', 'Password is required'))
     return
   }
   isSavingUser.value = true
   try {
-    const payload = {
-      username,
-      password: password || undefined,
-      nickname,
-      tag_ids: [...userTagIds.value],
-      ...(canManageUserRoles.value ? { role_ids: [...userRoleIds.value] } : {}),
-    } satisfies UserPayload
-    const saved =
-      editingUserId.value !== null
-        ? await updateUser(editingUserId.value, payload)
-        : await createUser(payload)
-    await updateUserQuota(saved.id, {
-      weekly_quota_usd: quotaWeeklyEnabled.value ? quotaWeeklyUsd.value : null,
-      daily_quota_usd: quotaDailyEnabled.value ? quotaDailyUsd.value : null,
-    })
-    if (isEditing && userEnabled.value !== originalUserEnabled.value) {
-      if (userEnabled.value) await enableUser(saved.id)
-      else await disableUser(saved.id)
+    let savedId = editingUserId.value
+    if (!isEditing) {
+      const payload: UserPayload = { username, password: password || undefined, nickname }
+      if (canAssignUserTags.value) {
+        payload.tag_ids = [...userTagIds.value]
+      }
+      const created = await createUser(payload)
+      savedId = created.id
+    } else if (canManageUsers.value && savedId !== null) {
+      const payload: UserPayload = { username, password: password || undefined, nickname }
+      if (canAssignUserTags.value) {
+        payload.tag_ids = [...userTagIds.value]
+      }
+      await updateUser(savedId, payload)
+    } else if (canAssignUserTags.value && savedId !== null) {
+      await updateAccessUserTags(savedId, [...userTagIds.value])
+    }
+    if (savedId === null) {
+      throw new Error(t('缺少用户编号', 'User id is missing'))
+    }
+    if (canManageQuotas.value) {
+      await updateUserQuota(savedId, {
+        weekly_quota_usd: quotaWeeklyEnabled.value ? quotaWeeklyUsd.value : null,
+        daily_quota_usd: quotaDailyEnabled.value ? quotaDailyUsd.value : null,
+      })
+    }
+    if (isEditing && canManageUsers.value && userEnabled.value !== originalUserEnabled.value) {
+      if (userEnabled.value) await enableUser(savedId)
+      else await disableUser(savedId)
     }
     message.success(isEditing ? t('用户已保存', 'User saved') : t('用户已创建', 'User created'))
     editorVisible.value = false
@@ -335,25 +382,12 @@ function selectUser(id: number, checked: boolean | 'indeterminate') {
 }
 
 function toggleUserTag(tagId: number, checked: boolean | 'indeterminate') {
+  if (!canAssignUserTags.value) return
   if (checked === true) {
     if (!userTagIds.value.includes(tagId)) userTagIds.value.push(tagId)
   } else {
     userTagIds.value = userTagIds.value.filter(id => id !== tagId)
   }
-}
-
-function toggleUserRole(roleId: number, checked: boolean | 'indeterminate') {
-  if (!canManageUserRoles.value) return
-  if (checked === true) {
-    if (!userRoleIds.value.includes(roleId)) userRoleIds.value.push(roleId)
-  } else {
-    userRoleIds.value = userRoleIds.value.filter(id => id !== roleId)
-  }
-}
-
-function userRoles(row: UserSummary) {
-  if (row.roles?.length) return orderRoles(row.roles)
-  return [{ id: 0, key: row.is_admin ? 'administrator' : 'member', name: row.is_admin ? '管理员' : '普通用户', is_system: true }]
 }
 
 function selectPage(checked: boolean | 'indeterminate') {
@@ -406,9 +440,9 @@ onMounted(refresh)
           <RefreshCw v-else data-icon="inline-start" />
           {{ t('刷新', 'Refresh') }}
         </Button>
-        <Button variant="outline" :disabled="quotaBusy" @click="resetQuota(true)"><RotateCcw data-icon="inline-start" />{{ t('全站重置额度', 'Reset all quotas') }}</Button>
-        <Button variant="outline" @click="manageCards()"><WalletCards data-icon="inline-start" />{{ t('配额卡管理', 'Quota cards') }}</Button>
-        <Button @click="openCreateUser">
+        <Button v-if="canManageQuotas" variant="outline" :disabled="quotaBusy" @click="resetQuota(true)"><RotateCcw data-icon="inline-start" />{{ t('全站重置额度', 'Reset all quotas') }}</Button>
+        <Button v-if="canManageQuotas" variant="outline" @click="manageCards()"><WalletCards data-icon="inline-start" />{{ t('配额卡管理', 'Quota cards') }}</Button>
+        <Button v-if="canManageUsers" @click="openCreateUser">
           <Plus data-icon="inline-start" />
           {{ t('增加用户', 'Add user') }}
         </Button>
@@ -424,29 +458,30 @@ onMounted(refresh)
           <SelectContent>
             <SelectGroup>
               <SelectItem value="all">{{ t('全部用户标签', 'All user tags') }}</SelectItem>
-              <SelectItem v-for="tag in userTags" :key="tag.id" :value="String(tag.id)">{{ tag.name }}</SelectItem>
+              <SelectItem v-for="tag in userTags" :key="tag.id" :value="String(tag.id)">{{ accessTagName(tag, t) }}</SelectItem>
             </SelectGroup>
           </SelectContent>
         </Select>
         <span class="mr-auto text-sm text-muted-foreground">{{ t(`已选择 ${selectedUsers.length} 位用户`, `${selectedUsers.length} users selected`) }}</span>
-        <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="manageCards()"><WalletCards data-icon="inline-start" />{{ t('发放卡片', 'Issue cards') }}</Button>
-        <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="revokeUsersCards"><Ban data-icon="inline-start" />{{ t('吊销额度卡', 'Revoke credit cards') }}</Button>
-        <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="resetQuota()"><RotateCcw data-icon="inline-start" />{{ t('重置额度', 'Reset quotas') }}</Button>
+        <template v-if="canManageQuotas">
+          <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="manageCards()"><WalletCards data-icon="inline-start" />{{ t('发放卡片', 'Issue cards') }}</Button>
+          <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="revokeUsersCards"><Ban data-icon="inline-start" />{{ t('吊销额度卡', 'Revoke credit cards') }}</Button>
+          <Button variant="outline" :disabled="!selectedUsers.length || quotaBusy" @click="resetQuota()"><RotateCcw data-icon="inline-start" />{{ t('重置额度', 'Reset quotas') }}</Button>
+        </template>
       </div>
       <Table class="min-w-[1000px] table-fixed">
         <TableHeader>
           <TableRow>
             <TableHead class="w-[4%]"><Checkbox :model-value="allUsersSelected" :aria-label="t('选择本页用户', 'Select users on this page')" @update:model-value="selectPage" /></TableHead>
             <TableHead class="w-[14%]">{{ t('用户', 'User') }}</TableHead>
-            <TableHead class="w-[9%]">{{ t('角色 / 状态', 'Role / status') }}</TableHead>
-            <TableHead class="w-[11%]">{{ t('用户标签', 'User tags') }}</TableHead>
-            <TableHead class="w-[13%]">{{ t('配额 / 额度卡', 'Quotas / Cards') }}</TableHead>
+            <TableHead class="w-[18%]">{{ t('标签 / 状态', 'Tags / status') }}</TableHead>
+            <TableHead class="w-[14%]">{{ t('配额 / 额度卡', 'Quotas / Cards') }}</TableHead>
             <TableHead class="w-[6%]">{{ t('密钥', 'Keys') }}</TableHead>
             <TableHead class="w-[9%]">{{ t('今日请求', 'Today requests') }}</TableHead>
             <TableHead class="w-[10%]">{{ t('今日 Token', 'Today tokens') }}</TableHead>
             <TableHead class="w-[8%]">{{ t('今日费用', 'Today cost') }}</TableHead>
             <TableHead class="w-[9%]">{{ t('最近使用', 'Last used') }}</TableHead>
-            <TableHead class="w-[7%]">
+            <TableHead class="w-[8%]">
               <span class="sr-only">{{ t('操作', 'Actions') }}</span>
             </TableHead>
           </TableRow>
@@ -454,13 +489,13 @@ onMounted(refresh)
         <TableBody>
           <template v-if="isLoading && filteredUsers.length === 0">
             <TableRow v-for="rowIndex in 8" :key="`user-skeleton-${rowIndex}`">
-              <TableCell v-for="columnIndex in 11" :key="columnIndex">
+              <TableCell v-for="columnIndex in 10" :key="columnIndex">
                 <Skeleton class="h-4 w-full" />
               </TableCell>
             </TableRow>
           </template>
 
-          <TableEmpty v-else-if="filteredUsers.length === 0" :colspan="11">
+          <TableEmpty v-else-if="filteredUsers.length === 0" :colspan="10">
             {{ tagFilter === 'all' ? t('暂无用户', 'No users') : t('该用户标签暂无用户', 'No users have this tag') }}
           </TableEmpty>
 
@@ -474,25 +509,20 @@ onMounted(refresh)
             </TableCell>
             <TableCell>
               <div class="metric-stack is-compact">
-                <div class="flex flex-wrap gap-1">
+                <div v-if="row.tags?.length" class="flex flex-wrap gap-1">
                   <Badge
-                    v-for="role in userRoles(row)"
-                    :key="`${role.id}-${role.key}`"
-                    :variant="role.key === 'administrator' ? 'default' : 'secondary'"
+                    v-for="tag in row.tags"
+                    :key="tag.id"
+                    :variant="tag.id === -3 ? 'default' : 'secondary'"
                   >
-                    {{ roleDisplayName(role, t) }}
+                    {{ assignedTagName(tag) }}
                   </Badge>
                 </div>
+                <span v-else class="text-xs text-muted-foreground">{{ t('普通用户', 'Standard user') }}</span>
                 <Badge :variant="isUserDisabled(row) ? 'destructive' : 'outline'">
                   {{ isUserDisabled(row) ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}
                 </Badge>
               </div>
-            </TableCell>
-            <TableCell>
-              <div v-if="row.tags?.length" class="flex flex-wrap gap-1">
-                <Badge v-for="tag in row.tags" :key="tag.id" variant="secondary">{{ tag.name }}</Badge>
-              </div>
-              <span v-else class="text-muted-foreground">—</span>
             </TableCell>
             <TableCell>
               <div class="flex min-w-0 flex-col gap-2">
@@ -537,8 +567,9 @@ onMounted(refresh)
               </div>
             </TableCell>
             <TableCell class="text-right">
-              <Button variant="ghost" size="icon-sm" :aria-label="t(`管理 ${userLabel(row)} 的额度卡`, `Manage cards for ${userLabel(row)}`)" @click="manageCards(row.id)"><WalletCards /></Button>
+              <Button v-if="canManageQuotas" variant="ghost" size="icon-sm" :aria-label="t(`管理 ${userLabel(row)} 的额度卡`, `Manage cards for ${userLabel(row)}`)" @click="manageCards(row.id)"><WalletCards /></Button>
               <Button
+                v-if="canEditAnyUser"
                 variant="ghost"
                 size="icon-sm"
                 class="row-actions-trigger"
@@ -574,7 +605,7 @@ onMounted(refresh)
               {{ editingUserId ? t('编辑用户', 'Edit user') : t('增加用户', 'Add user') }}
             </DialogTitle>
             <DialogDescription>
-              {{ t('配置登录身份、管理权限和分层余额。', 'Configure sign-in identity, administrator access, and balance buckets.') }}
+              {{ t('配置登录身份、用户标签和分层余额。', 'Configure sign-in identity, user tags, and balance buckets.') }}
             </DialogDescription>
           </DialogHeader>
 
@@ -586,7 +617,7 @@ onMounted(refresh)
           </Alert>
 
           <FieldGroup class="user-editor-form">
-            <FieldGroup class="identity-fields">
+            <FieldGroup v-if="canManageUsers" class="identity-fields">
               <Field>
                 <FieldLabel for="user-nickname">{{ t('用户昵称', 'User nickname') }}</FieldLabel>
                 <Input
@@ -624,75 +655,47 @@ onMounted(refresh)
             </FieldGroup>
 
             <FieldSet>
-              <FieldLegend>{{ t('平台角色', 'Platform roles') }}</FieldLegend>
-              <FieldDescription>
-                {{ canManageUserRoles
-                  ? t('一个用户可以分配多个角色，权限取并集。', 'A user can have multiple roles; effective permissions are combined.')
-                  : t('当前账号没有分配用户角色的权限，仅可查看已有角色。', 'This account cannot assign user roles and can only view existing roles.') }}
-              </FieldDescription>
-              <div v-if="roleOptions.length" class="grid gap-2 sm:grid-cols-2">
-                <label
-                  v-for="role in roleOptions"
-                  :key="role.id"
-                  class="flex items-start gap-3 rounded-lg border px-3 py-2"
-                  :class="canManageUserRoles ? 'cursor-pointer hover:bg-muted/50' : 'opacity-70'"
-                >
-                  <Checkbox
-                    :model-value="userRoleIds.includes(role.id)"
-                    :disabled="isSavingUser || !canManageUserRoles"
-                    :aria-label="t(`为用户分配 ${roleDisplayName(role, t)} 角色`, `Assign ${roleDisplayName(role, t)}`)"
-                    @update:model-value="toggleUserRole(role.id, $event)"
-                  />
-                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span class="flex flex-wrap items-center gap-1.5 text-sm font-medium">
-                      {{ roleDisplayName(role, t) }}
-                      <Badge v-if="role.is_system" variant="outline" class="text-[10px]">{{ t('内置', 'Built-in') }}</Badge>
-                    </span>
-                    <span class="truncate text-xs text-muted-foreground">{{ roleDisplayDescription(role, t) }}</span>
-                  </span>
-                </label>
-              </div>
-              <Alert v-else>
-                <AlertDescription>
-                  {{ canManageUserRoles
-                    ? t('暂无可分配的角色，请先在「角色管理」中创建。', 'No roles are available. Create one in Role Management first.')
-                    : editingUserId !== null
-                      ? t('该用户当前没有分配角色。', 'This user has no assigned roles.')
-                      : t('新建用户将默认分配普通用户角色。', 'New users receive the standard user role by default.') }}
-                </AlertDescription>
-              </Alert>
-            </FieldSet>
-
-            <FieldSet>
               <FieldLegend>{{ t('用户标签', 'User tags') }}</FieldLegend>
-              <div v-if="userTags.length" class="grid gap-2 sm:grid-cols-2">
+              <FieldDescription>
+                {{ canAssignUserTags
+                  ? t('标签同时决定平台管理权限和可用资源；多个标签的管理权限取并集。', 'Tags determine both platform management permissions and available resources; management permissions combine across tags.')
+                  : t('当前账号没有分配用户标签的权限，仅可查看该用户已有标签。', 'This account cannot assign user tags and can only view the user’s current tags.') }}
+              </FieldDescription>
+              <div v-if="editorTagOptions.length" class="grid gap-2 sm:grid-cols-2">
                 <label
-                  v-for="tag in userTags"
+                  v-for="tag in editorTagOptions"
                   :key="tag.id"
-                  class="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 hover:bg-muted/50"
+                  class="flex items-start gap-3 rounded-lg border px-3 py-2"
+                  :class="canAssignUserTags && !tagAssignmentLocked(tag.id) ? 'cursor-pointer hover:bg-muted/50' : 'opacity-70'"
                 >
                   <Checkbox
                     :model-value="userTagIds.includes(tag.id)"
-                    :aria-label="t(`将用户加入 ${tag.name}`, `Add user to ${tag.name}`)"
+                    :disabled="isSavingUser || tagAssignmentLocked(tag.id)"
+                    :aria-label="t(`为用户分配 ${tag.name} 标签`, `Assign ${tag.name} tag`)"
                     @update:model-value="toggleUserTag(tag.id, $event)"
                   />
                   <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span class="flex items-center gap-1.5 text-sm font-medium">
+                    <span class="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                       <FolderKanban class="size-3.5 text-muted-foreground" aria-hidden="true" />
                       {{ tag.name }}
+                      <Badge v-if="tag.id < 0" variant="outline" class="text-[10px]">{{ t('内置', 'Built-in') }}</Badge>
                     </span>
-                    <span class="truncate text-xs text-muted-foreground">{{ tag.description || t('暂无描述', 'No description') }}</span>
+                    <span class="truncate text-xs text-muted-foreground" :title="tagOptionDescription(tag)">{{ tagOptionDescription(tag) }}</span>
                   </span>
                 </label>
               </div>
               <Alert v-else>
                 <AlertDescription>
-                  {{ t('还没有用户标签。可先到「标签管理」创建用户标签，再来为用户分配。', 'No user tags exist yet. Create one in Tag Management first, then assign users here.') }}
+                  {{ canAssignUserTags
+                    ? t('暂无可分配的用户标签，请先在「标签管理」中创建。', 'No user tags are available. Create one in Tag Management first.')
+                    : editingUserId !== null
+                      ? t('该用户当前没有分配用户标签。', 'This user has no assigned user tags.')
+                      : t('新建用户默认不分配用户标签。', 'New users receive no user tags by default.') }}
                 </AlertDescription>
               </Alert>
             </FieldSet>
 
-            <Field v-if="editingUserId !== null" orientation="horizontal" class="switch-setting">
+            <Field v-if="editingUserId !== null && canManageUsers" orientation="horizontal" class="switch-setting">
               <FieldContent>
                 <FieldLabel for="user-enabled">{{ t('启用账号', 'Account enabled') }}</FieldLabel>
                 <FieldDescription>
@@ -702,7 +705,7 @@ onMounted(refresh)
               <Switch id="user-enabled" v-model="userEnabled" />
             </Field>
 
-            <FieldSet class="quota-fieldset">
+            <FieldSet v-if="canManageQuotas" class="quota-fieldset">
               <FieldLegend>{{ t('配额设置', 'Quota settings') }}</FieldLegend>
               <FieldDescription>
                 {{ t('关闭开关表示不限制该周期；开启且设为 0 表示该周期没有基础配额，仍可使用额度卡。', 'Turn a period off to remove its limit. An enabled zero limit has no base quota; credit cards remain usable.') }}
@@ -753,7 +756,7 @@ onMounted(refresh)
             </FieldSet>
           </FieldGroup>
 
-          <div v-if="editingUserId" class="flex flex-wrap gap-2">
+          <div v-if="editingUserId && canManageQuotas" class="flex flex-wrap gap-2">
             <Button type="button" variant="outline" :disabled="quotaBusy" @click="resetQuota(false, editingUserId)"><RotateCcw data-icon="inline-start" />{{ t('重置额度', 'Reset quotas') }}</Button>
             <Button type="button" variant="outline" @click="editorVisible = false; manageCards(editingUserId)"><WalletCards data-icon="inline-start" />{{ t('管理额度卡', 'Manage credit cards') }}</Button>
           </div>

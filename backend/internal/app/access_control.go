@@ -26,6 +26,7 @@ type accessUserTag struct {
 	CreatedAt   string
 	UpdatedAt   string
 	UserIDs     []int
+	Permissions []string
 	SystemKey   string
 	IsSystem    bool
 }
@@ -59,14 +60,15 @@ type accessState struct {
 	AllUserIDs   []int
 }
 type accessUserTagResponse struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
-	UserIDs     []int  `json:"user_ids"`
-	SystemKey   string `json:"system_key"`
-	IsSystem    bool   `json:"is_system"`
+	ID          int64    `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	CreatedAt   string   `json:"created_at"`
+	UpdatedAt   string   `json:"updated_at"`
+	UserIDs     []int    `json:"user_ids"`
+	Permissions []string `json:"permissions"`
+	SystemKey   string   `json:"system_key"`
+	IsSystem    bool     `json:"is_system"`
 }
 type accessResourceTagResponse struct {
 	ID          int64                      `json:"id"`
@@ -91,9 +93,10 @@ type accessPolicyResponse struct {
 	ResourceTagIDs []int  `json:"resource_tag_ids"`
 }
 type accessUserTagPayload struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	UserIDs     []int  `json:"user_ids"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	UserIDs     []int     `json:"user_ids"`
+	Permissions *[]string `json:"permissions"`
 }
 type accessResourceTagPayload struct {
 	Name        string   `json:"name"`
@@ -123,7 +126,11 @@ func accessUserTagResponseFromRecord(record accessUserTag) accessUserTagResponse
 	if userIDs == nil {
 		userIDs = []int{}
 	}
-	return accessUserTagResponse{ID: record.ID, Name: record.Name, Description: record.Description, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, UserIDs: userIDs, SystemKey: record.SystemKey, IsSystem: record.IsSystem}
+	permissions := append([]string(nil), record.Permissions...)
+	if permissions == nil {
+		permissions = []string{}
+	}
+	return accessUserTagResponse{ID: record.ID, Name: record.Name, Description: record.Description, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, UserIDs: userIDs, Permissions: permissions, SystemKey: record.SystemKey, IsSystem: record.IsSystem}
 }
 func accessResourceTagResponseFromRecord(record accessResourceTag) accessResourceTagResponse {
 	upstreams := make([]resourceGroupUpstreamRef, 0, len(record.Upstreams))
@@ -169,6 +176,7 @@ func (a *App) loadAccessState(ctx context.Context) (accessState, error) {
 			return state, err
 		}
 		item.UserIDs = []int{}
+		item.Permissions = []string{}
 		state.UserTags = append(state.UserTags, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -179,6 +187,26 @@ func (a *App) loadAccessState(ctx context.Context) (accessState, error) {
 	for i := range state.UserTags {
 		userTags[state.UserTags[i].ID] = &state.UserTags[i]
 	}
+	rows, err = a.db.QueryContext(ctx, `SELECT tag_id, permission_key FROM user_tag_permissions ORDER BY tag_id, permission_key`)
+	if err != nil {
+		return state, err
+	}
+	for rows.Next() {
+		var tagID int64
+		var permission string
+		if err := rows.Scan(&tagID, &permission); err != nil {
+			rows.Close()
+			return state, err
+		}
+		if tag := userTags[tagID]; tag != nil {
+			tag.Permissions = append(tag.Permissions, permission)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return state, err
+	}
+	rows.Close()
 	rows, err = a.db.QueryContext(ctx, `SELECT tag_id, user_id FROM user_tag_members ORDER BY tag_id, user_id`)
 	if err != nil {
 		return state, err
@@ -390,12 +418,27 @@ func validateAccessText(name, description string) error {
 }
 
 func (a *App) validateExistingAccessIDs(ctx context.Context, table string, ids []int) ([]int, error) {
-	for _, id := range ids {
-		if id <= 0 {
-			return nil, validationError("编号必须为正整数")
+	normalized := []int{}
+	if table == "user_tags" {
+		seen := map[int]bool{}
+		for _, id := range ids {
+			if id <= 0 && !isAssignableAccessUserTagID(int64(id)) {
+				return nil, validationError("标签编号无效")
+			}
+			if !seen[id] {
+				seen[id] = true
+				normalized = append(normalized, id)
+			}
 		}
+		slices.Sort(normalized)
+	} else {
+		for _, id := range ids {
+			if id <= 0 {
+				return nil, validationError("编号必须为正整数")
+			}
+		}
+		normalized = normalizeResourceGroupUserIDs(ids)
 	}
-	normalized := normalizeResourceGroupUserIDs(ids)
 	if len(normalized) == 0 {
 		return normalized, nil
 	}
@@ -432,6 +475,17 @@ func (a *App) validateUserTagPayload(ctx context.Context, payload *accessUserTag
 	payload.Description = strings.TrimSpace(payload.Description)
 	if err := validateAccessText(payload.Name, payload.Description); err != nil {
 		return err
+	}
+	for _, spec := range accessSystemUserTags {
+		englishName := map[string]string{
+			accessSystemAllUsersKey:           "All users",
+			accessSystemUngroupedUsersKey:     "Ungrouped users",
+			accessSystemAdministratorKey:      "Administrator",
+			accessSystemCredentialOperatorKey: "Credential Operator",
+		}[spec.Key]
+		if strings.EqualFold(payload.Name, spec.DisplayName) || (englishName != "" && strings.EqualFold(payload.Name, englishName)) {
+			return validationError("标签名称不能与内置标签相同")
+		}
 	}
 	ids, err := a.validateExistingAccessIDs(ctx, "users", payload.UserIDs)
 	if err != nil {
@@ -486,12 +540,46 @@ func (a *App) validatePolicyPayload(ctx context.Context, payload *accessPolicyPa
 	return nil
 }
 
-func (a *App) saveUserTag(w http.ResponseWriter, r *http.Request, id int64, payload accessUserTagPayload) error {
+func (a *App) saveUserTag(w http.ResponseWriter, r *http.Request, id int64, payload accessUserTagPayload, actor *AuthUser) error {
 	if isSystemAccessUserTagID(id) {
 		return validationError("内置标签不可编辑")
 	}
 	if err := a.validateUserTagPayload(r.Context(), &payload); err != nil {
 		return err
+	}
+	var permissions []string
+	if payload.Permissions != nil {
+		var err error
+		permissions, err = normalizeUserTagPermissions(*payload.Permissions)
+		if err != nil {
+			return err
+		}
+		if !actor.CanGrantPermissions(permissions) {
+			return forbiddenError("不能授予超出当前账号权限范围的权限")
+		}
+	}
+	if id > 0 {
+		rows, err := a.db.QueryContext(r.Context(), `SELECT permission_key FROM user_tag_permissions WHERE tag_id = ? ORDER BY permission_key`, id)
+		if err != nil {
+			return err
+		}
+		var existing []string
+		for rows.Next() {
+			var permission string
+			if err := rows.Scan(&permission); err != nil {
+				rows.Close()
+				return err
+			}
+			existing = append(existing, permission)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if !actor.CanGrantPermissions(existing) {
+			return forbiddenError("不能修改超出当前账号权限范围的标签")
+		}
 	}
 	a.resourceGroupMu.Lock()
 	defer a.resourceGroupMu.Unlock()
@@ -531,6 +619,16 @@ func (a *App) saveUserTag(w http.ResponseWriter, r *http.Request, id int64, payl
 	for _, userID := range payload.UserIDs {
 		if _, err := tx.ExecContext(r.Context(), `INSERT INTO user_tag_members(tag_id, user_id) VALUES (?, ?)`, id, userID); err != nil {
 			return err
+		}
+	}
+	if payload.Permissions != nil {
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM user_tag_permissions WHERE tag_id = ?`, id); err != nil {
+			return err
+		}
+		for _, permission := range permissions {
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO user_tag_permissions(tag_id, permission_key) VALUES (?, ?)`, id, permission); err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -882,47 +980,145 @@ func (a *App) deletePolicy(w http.ResponseWriter, r *http.Request, id int64) err
 	return nil
 }
 
-func (a *App) replaceUserTags(ctx context.Context, userID int, tagIDs []int) error {
-	a.resourceGroupMu.Lock()
-	defer a.resourceGroupMu.Unlock()
-	normalized, err := a.validateExistingAccessIDs(ctx, "user_tags", tagIDs)
+func normalizeAssignableUserTagIDs(ids []int) ([]int, error) {
+	seen := map[int]bool{}
+	normalized := []int{}
+	for _, id := range ids {
+		if id <= 0 && !isAssignableAccessUserTagID(int64(id)) {
+			return nil, validationError("标签编号无效")
+		}
+		if !seen[id] {
+			seen[id] = true
+			normalized = append(normalized, id)
+		}
+	}
+	slices.Sort(normalized)
+	return normalized, nil
+}
+
+func userTagPermissionKeys(ctx context.Context, queryer permissionExecer, tagIDs []int) ([]string, error) {
+	if len(tagIDs) == 0 {
+		return []string{}, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(tagIDs)), ",")
+	args := make([]any, 0, len(tagIDs))
+	for _, tagID := range tagIDs {
+		args = append(args, tagID)
+	}
+	rows, err := queryer.QueryContext(ctx, `SELECT DISTINCT permission_key FROM user_tag_permissions WHERE tag_id IN (`+placeholders+`) ORDER BY permission_key`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	permissions := []string{}
+	for rows.Next() {
+		var permission string
+		if err := rows.Scan(&permission); err != nil {
+			return nil, err
+		}
+		permissions = append(permissions, permission)
+	}
+	return permissions, rows.Err()
+}
+
+func replaceUserTagMemberships(ctx context.Context, exec permissionExecer, actor *AuthUser, userID int, tagIDs []int) error {
+	normalized, err := normalizeAssignableUserTagIDs(tagIDs)
 	if err != nil {
 		return err
 	}
+	valid := map[int]bool{}
+	rows, err := exec.QueryContext(ctx, `SELECT id FROM user_tags`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		valid[int(id)] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, id := range normalized {
+		if !valid[id] {
+			return validationError(fmt.Sprintf("标签不存在：%d", id))
+		}
+	}
+	permissions, err := userTagPermissionKeys(ctx, exec, normalized)
+	if err != nil {
+		return err
+	}
+	if actor != nil && !actor.CanGrantPermissions(permissions) {
+		return forbiddenError("不能分配超出当前账号权限范围的标签")
+	}
+	var disabled bool
+	err = exec.QueryRowContext(ctx, `SELECT disabled_at IS NOT NULL FROM users WHERE id = ?`, userID).Scan(&disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return notFoundError("用户不存在")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := exec.ExecContext(ctx, `DELETE FROM user_tag_members WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	for _, tagID := range normalized {
+		if _, err := exec.ExecContext(ctx, `INSERT INTO user_tag_members(tag_id, user_id) VALUES (?, ?)`, tagID, userID); err != nil {
+			return err
+		}
+	}
+	permissionApp := &App{}
+	if err := permissionApp.syncUserAdminFlagTx(ctx, exec, userID); err != nil {
+		return err
+	}
+	if !disabled {
+		activeAdmins, err := permissionApp.activeAdministratorCountWith(ctx, exec)
+		if err != nil {
+			return err
+		}
+		if activeAdmins == 0 {
+			return conflictError("至少需要保留一个启用的管理员标签用户")
+		}
+	}
+	return nil
+}
+
+func (a *App) replaceUserTags(ctx context.Context, actor *AuthUser, userID int, tagIDs []int) error {
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM user_tag_members WHERE user_id = ?`, userID); err != nil {
+	if err := replaceUserTagMemberships(ctx, tx, actor, userID, tagIDs); err != nil {
 		return err
-	}
-	for _, tagID := range normalized {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tag_members(tag_id, user_id) VALUES (?, ?)`, tagID, userID); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
 
 func (a *App) handleAccessControl(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	parts := splitPath(path, "/api/access/")
 	if len(parts) == 3 && parts[0] == "resource-tags" && r.Method == http.MethodPut &&
 		(parts[2] == "auth-files" || parts[2] == "upstreams") {
-		user, err := a.readyUser(r.Context(), r)
+		user, err := a.readyUser(ctx, r)
 		if err != nil {
 			return err
 		}
-		allowed := user.HasPermission(permissionAccessManage) || user.HasPermission(permissionResourceTagsAssign)
+		allowed := user.HasPermission(permissionResourceTagsManage)
 		if parts[2] == "auth-files" {
 			allowed = allowed || user.HasPermission(permissionCredentialsManage)
 		} else {
 			allowed = allowed || user.HasPermission(permissionUpstreamsManage)
 		}
 		if !allowed {
-			return forbiddenError(permissionRequiredMessage(permissionResourceTagsAssign))
+			return forbiddenError(permissionRequiredMessage(permissionResourceTagsManage))
 		}
 		id, err := strconv.ParseInt(parts[1], 10, 64)
 		if err != nil || id < 1 {
@@ -931,38 +1127,52 @@ func (a *App) handleAccessControl(w http.ResponseWriter, r *http.Request) error 
 		return a.updateResourceTagMembership(w, r, id, parts[2])
 	}
 	if len(parts) == 1 && parts[0] == "resource-tags" && r.Method == http.MethodGet {
-		user, err := a.readyUser(r.Context(), r)
+		user, err := a.readyUser(ctx, r)
 		if err != nil {
 			return err
 		}
-		if !user.HasPermission(permissionAccessManage) &&
-			!user.HasPermission(permissionResourceTagsAssign) &&
-			!user.HasPermission(permissionCredentialsManage) &&
-			!user.HasPermission(permissionUpstreamsManage) {
-			return forbiddenError(permissionRequiredMessage(permissionResourceTagsAssign))
+		if !user.HasPermission(permissionResourceTagsManage) &&
+			!user.HasPermission(permissionPoliciesManage) &&
+			!user.HasPermission(permissionCredentialsView) &&
+			!user.HasPermission(permissionUpstreamsView) {
+			return forbiddenError(permissionRequiredMessage(permissionResourceTagsManage))
 		}
-		return a.handleAccessTagPath(w, r, parts, false)
+		return a.handleAccessTagPath(w, r, parts, false, user)
 	}
 	if path == "/api/access/resources" && r.Method == http.MethodGet {
-		user, err := a.readyUser(r.Context(), r)
+		user, err := a.readyUser(ctx, r)
 		if err != nil {
 			return err
 		}
-		if !user.HasPermission(permissionAccessManage) &&
-			!user.HasPermission(permissionResourceTagsAssign) &&
-			!user.HasPermission(permissionUpstreamsManage) {
-			return forbiddenError(permissionRequiredMessage(permissionResourceTagsAssign))
+		if !user.HasPermission(permissionResourceTagsManage) &&
+			!user.HasPermission(permissionPoliciesManage) &&
+			!user.HasPermission(permissionUpstreamsView) {
+			return forbiddenError(permissionRequiredMessage(permissionResourceTagsManage))
 		}
 		return a.handleAccessResources(w, r)
 	}
-	if _, err := a.permissionUser(r.Context(), r, permissionAccessManage); err != nil {
-		return err
+	if len(parts) == 1 && parts[0] == "user-tags" && r.Method == http.MethodGet {
+		user, err := a.readyUser(ctx, r)
+		if err != nil {
+			return err
+		}
+		if !user.HasPermission(permissionUserTagsManage) &&
+			!user.HasPermission(permissionPoliciesManage) &&
+			!user.HasPermission(permissionUsersView) &&
+			!user.HasPermission(permissionUsersManage) &&
+			!user.HasPermission(permissionQuotasManage) {
+			return forbiddenError(permissionRequiredMessage(permissionUserTagsManage))
+		}
+		return a.handleAccessTagPath(w, r, parts, true, user)
 	}
 	if path == "/api/access/sync" {
+		if _, err := a.permissionUser(ctx, r, permissionPoliciesManage); err != nil {
+			return err
+		}
 		if err := requireMethod(r, http.MethodPost); err != nil {
 			return err
 		}
-		meta, err := a.syncResourceGroups(r.Context())
+		meta, err := a.syncResourceGroups(ctx)
 		if err != nil {
 			return err
 		}
@@ -972,47 +1182,67 @@ func (a *App) handleAccessControl(w http.ResponseWriter, r *http.Request) error 
 	if len(parts) == 0 {
 		return notFoundError("Not Found")
 	}
+	if len(parts) == 1 && parts[0] == "users" && r.Method == http.MethodGet {
+		user, err := a.readyUser(ctx, r)
+		if err != nil {
+			return err
+		}
+		if !user.HasPermission(permissionUserTagsManage) && !user.HasPermission(permissionUsersView) && !user.HasPermission(permissionUsersManage) {
+			return forbiddenError(permissionRequiredMessage(permissionUsersView))
+		}
+		return a.handleAccessUsers(w, r)
+	}
+	if len(parts) == 2 && parts[0] == "users" && r.Method == http.MethodPut {
+		actor, err := a.permissionUser(ctx, r, permissionUserTagsManage)
+		if err != nil {
+			return err
+		}
+		userID, err := strconv.Atoi(parts[1])
+		if err != nil || userID < 1 {
+			return validationError("用户编号无效")
+		}
+		var payload struct {
+			TagIDs         *[]int `json:"tag_ids"`
+			LegacyGroupIDs *[]int `json:"group_ids"`
+		}
+		if err := decodeJSON(r, &payload); err != nil {
+			return validationError("标签参数无效")
+		}
+		if payload.LegacyGroupIDs != nil && len(*payload.LegacyGroupIDs) > 0 {
+			return validationError("分组接口已停用，请刷新页面后使用用户标签")
+		}
+		if payload.TagIDs == nil {
+			return validationError("用户标签参数缺失，请刷新页面后重试")
+		}
+		if err := a.replaceUserTags(ctx, actor, userID, *payload.TagIDs); err != nil {
+			return err
+		}
+		a.resourceGroupMu.Lock()
+		meta, syncErr := a.syncResourceGroupsLocked(ctx)
+		a.resourceGroupMu.Unlock()
+		if syncErr != nil {
+			return syncErr
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": userID, "tag_ids": *payload.TagIDs, "sync": meta})
+		return nil
+	}
 	switch parts[0] {
-	case "users":
-		if len(parts) == 1 && r.Method == http.MethodGet {
-			return a.handleAccessUsers(w, r)
-		}
-		if len(parts) >= 2 && r.Method == http.MethodPut {
-			userID, err := strconv.Atoi(parts[1])
-			if err != nil || userID < 1 {
-				return validationError("用户编号无效")
-			}
-			var payload struct {
-				TagIDs         *[]int `json:"tag_ids"`
-				LegacyGroupIDs *[]int `json:"group_ids"`
-			}
-			if err := decodeJSON(r, &payload); err != nil {
-				return validationError("标签参数无效")
-			}
-			if payload.LegacyGroupIDs != nil && len(*payload.LegacyGroupIDs) > 0 {
-				return validationError("分组接口已停用，请刷新页面后使用用户标签")
-			}
-			if payload.TagIDs == nil {
-				return validationError("用户标签参数缺失，请刷新页面后重试")
-			}
-			if err := a.replaceUserTags(r.Context(), userID, *payload.TagIDs); err != nil {
-				return err
-			}
-			a.resourceGroupMu.Lock()
-			meta, syncErr := a.syncResourceGroupsLocked(r.Context())
-			a.resourceGroupMu.Unlock()
-			if syncErr != nil {
-				return syncErr
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"id": userID, "tag_ids": *payload.TagIDs, "sync": meta})
-			return nil
-		}
-		return methodNotAllowed()
 	case "user-tags":
-		return a.handleAccessTagPath(w, r, parts, true)
+		actor, err := a.permissionUser(ctx, r, permissionUserTagsManage)
+		if err != nil {
+			return err
+		}
+		return a.handleAccessTagPath(w, r, parts, true, actor)
 	case "resource-tags":
-		return a.handleAccessTagPath(w, r, parts, false)
+		actor, err := a.permissionUser(ctx, r, permissionResourceTagsManage)
+		if err != nil {
+			return err
+		}
+		return a.handleAccessTagPath(w, r, parts, false, actor)
 	case "policies":
+		if _, err := a.permissionUser(ctx, r, permissionPoliciesManage); err != nil {
+			return err
+		}
 		return a.handleAccessPolicyPath(w, r, parts)
 	default:
 		return notFoundError("Not Found")
@@ -1064,7 +1294,7 @@ func (a *App) handleAccessPolicyPath(w http.ResponseWriter, r *http.Request, par
 	}
 }
 
-func (a *App) handleAccessTagPath(w http.ResponseWriter, r *http.Request, parts []string, user bool) error {
+func (a *App) handleAccessTagPath(w http.ResponseWriter, r *http.Request, parts []string, user bool, actor *AuthUser) error {
 	if len(parts) == 1 {
 		if r.Method == http.MethodGet {
 			state, err := a.loadAccessState(r.Context())
@@ -1080,7 +1310,7 @@ func (a *App) handleAccessTagPath(w http.ResponseWriter, r *http.Request, parts 
 				for _, tag := range state.UserTags {
 					items = append(items, accessUserTagResponseFromRecord(tag))
 				}
-				writeJSON(w, http.StatusOK, map[string]any{"items": items, "sync": meta})
+				writeJSON(w, http.StatusOK, map[string]any{"items": items, "sync": meta, "permission_catalog": accessPermissionDefinitions()})
 			} else {
 				items := make([]accessResourceTagResponse, 0, len(state.ResourceTags))
 				for _, tag := range state.ResourceTags {
@@ -1096,7 +1326,7 @@ func (a *App) handleAccessTagPath(w http.ResponseWriter, r *http.Request, parts 
 				if err := decodeJSON(r, &payload); err != nil {
 					return validationError("用户标签参数无效")
 				}
-				return a.saveUserTag(w, r, 0, payload)
+				return a.saveUserTag(w, r, 0, payload, actor)
 			}
 			var payload accessResourceTagPayload
 			if err := decodeJSON(r, &payload); err != nil {
@@ -1128,7 +1358,7 @@ func (a *App) handleAccessTagPath(w http.ResponseWriter, r *http.Request, parts 
 			if err := decodeJSON(r, &payload); err != nil {
 				return validationError("用户标签参数无效")
 			}
-			return a.saveUserTag(w, r, id, payload)
+			return a.saveUserTag(w, r, id, payload, actor)
 		}
 		var payload accessResourceTagPayload
 		if err := decodeJSON(r, &payload); err != nil {
@@ -1149,7 +1379,7 @@ func (a *App) handleAccessUsers(w http.ResponseWriter, r *http.Request) error {
 	}
 	tagsByUser := map[int][]int{}
 	for _, tag := range state.UserTags {
-		if tag.IsSystem {
+		if tag.IsSystem && !isAssignableAccessUserTagID(tag.ID) {
 			continue
 		}
 		for _, userID := range tag.UserIDs {
@@ -1405,6 +1635,9 @@ func (a *App) listAccessUserTags(ctx context.Context) (map[int][]resourceGroupRe
 		var tag resourceGroupRef
 		if err := rows.Scan(&userID, &tag.ID, &tag.Name); err != nil {
 			return result, err
+		}
+		if spec, ok := accessSystemUserTagSpecByID(tag.ID); ok {
+			tag.Name = spec.DisplayName
 		}
 		result[userID] = append(result[userID], tag)
 	}

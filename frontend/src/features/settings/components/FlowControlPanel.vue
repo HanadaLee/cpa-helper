@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { parseDocument } from 'yaml'
 import { Gauge, Plus, RefreshCw, SaveIcon, TriangleAlertIcon } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -14,10 +13,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { useI18n } from '@/shared/i18n'
 import {
-  getCPAConfig,
   getCPAFlowControl,
   previewCPAFlowControlMigration,
-  updateCPAConfig,
+  updateCPAFlowControl,
   type CPAFlowControlMigrationPreview,
   type CPAFlowControlPolicy,
   type CPAFlowControlRule,
@@ -47,7 +45,6 @@ const loading = ref(false)
 const saving = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
-const statusError = ref('')
 const status = ref<CPAFlowControlStatus | null>(null)
 const basePolicy = ref<CPAFlowControlPolicy>({})
 const migration = ref<CPAFlowControlMigrationPreview | null>(null)
@@ -80,18 +77,6 @@ function cloneValue<T>(value: T): T {
 
 function textValue(value: unknown): string {
   return typeof value === 'number' || typeof value === 'string' ? String(value) : ''
-}
-
-function parseFlowDocument(source: string): { doc: ReturnType<typeof parseDocument>, policy: CPAFlowControlPolicy } {
-  const doc = parseDocument(source)
-  if (doc.errors.length) {
-    throw new Error(t('无法解析 CPA 配置 YAML，请先在 CPA 配置页修复源文件。', 'Cannot parse the CPA configuration YAML. Fix it in the CPA Configuration tab first.'))
-  }
-  const raw = doc.getIn(['flow-control'])
-  if (raw !== undefined && raw !== null && !asRecord(raw)) {
-    throw new Error(t('CPA 配置中的 flow-control 不是有效对象。', 'flow-control in the CPA configuration is not an object.'))
-  }
-  return { doc, policy: cloneValue((asRecord(raw) ?? {}) as CPAFlowControlPolicy) }
 }
 
 function fillForm(policy: CPAFlowControlPolicy) {
@@ -244,7 +229,11 @@ const ruleIssues = computed<string[]>(() => {
 const blockingIssues = computed(() => form.enabled ? [...numericIssues.value, ...ruleIssues.value] : numericIssues.value)
 const validationIssues = computed(() => [...numericIssues.value, ...ruleIssues.value])
 const supported = computed(() => status.value?.supported === true && (status.value?.['schema-version'] ?? 0) >= 3)
-const unsupported = computed(() => !statusError.value && status.value !== null && !supported.value)
+const writeSupported = computed(() => supported.value && status.value?.['write-supported'] === true && typeof status.value.policy_revision === 'string' && status.value.policy_revision.length > 0)
+const unsupported = computed(() => status.value !== null && !supported.value)
+const writeUnavailable = computed(() => supported.value && !writeSupported.value)
+const editingDisabled = computed(() => unsupported.value || writeUnavailable.value)
+const canSave = computed(() => loaded.value && supported.value && writeSupported.value)
 const configurationFailure = computed(() => status.value?.['configuration-failure'] ?? null)
 const configurationError = computed(() => status.value?.['configuration-error'] === true)
 const legacyPolicy = computed(() => status.value?.['legacy-policy'] === true)
@@ -275,21 +264,16 @@ function statePillLabel(value: boolean | undefined): string {
 async function reload() {
   loading.value = true
   loadError.value = ''
-  statusError.value = ''
   migration.value = null
   try {
-    const [configResult, statusResult] = await Promise.allSettled([getCPAConfig(), getCPAFlowControl()])
-    if (configResult.status === 'rejected') throw configResult.reason
-    const parsed = parseFlowDocument(configResult.value.content)
-    basePolicy.value = parsed.policy
-    fillForm(parsed.policy)
-    if (statusResult.status === 'fulfilled') status.value = statusResult.value
-    else {
-      status.value = null
-      statusError.value = errorText(statusResult.reason, '读取 CPA 流控状态失败', 'Failed to load CPA flow control status')
-    }
+    const result = await getCPAFlowControl()
+    status.value = result
+    const policy = cloneValue((asRecord(result['configured-policy']) ?? {}) as CPAFlowControlPolicy)
+    basePolicy.value = policy
+    fillForm(policy)
     loaded.value = true
   } catch (error) {
+    status.value = null
     loadError.value = errorText(error, '加载流控配置失败', 'Failed to load flow control configuration')
     loaded.value = false
   } finally {
@@ -298,7 +282,7 @@ async function reload() {
 }
 
 async function save() {
-  if (saving.value || !loaded.value) return
+  if (saving.value || !canSave.value) return
   if (blockingIssues.value.length) {
     const firstIssue = blockingIssues.value[0]
     if (firstIssue) toast.error(firstIssue)
@@ -306,15 +290,17 @@ async function save() {
   }
   saving.value = true
   try {
-    const latest = await getCPAConfig()
-    const parsed = parseFlowDocument(latest.content)
     const policy = buildPolicy()
-    parsed.doc.setIn(['flow-control'], policy)
-    await updateCPAConfig({ ...latest, content: parsed.doc.toString({ lineWidth: 0 }) })
-    basePolicy.value = policy
+    const revision = status.value?.policy_revision ?? ''
+    await updateCPAFlowControl({ policy, revision })
+    basePolicy.value = cloneValue(policy)
     toast.success(t('CPA 流控配置已保存', 'CPA flow control configuration saved'))
     const nextStatus = await getCPAFlowControl().catch(() => null)
-    if (nextStatus) status.value = nextStatus
+    if (nextStatus) {
+      status.value = nextStatus
+    } else if (status.value) {
+      status.value = { ...status.value, 'write-supported': false }
+    }
   } catch (error) {
     toast.error(errorText(error, '保存 CPA 流控配置失败', 'Failed to save CPA flow control configuration'))
   } finally {
@@ -359,7 +345,7 @@ onMounted(() => { void reload() })
         <CardDescription>{{ t('管理 CPA 本地联合作业的并发、滑动窗口与观察参数，保存时只更新 config.yaml 中的 flow-control 段。', 'Manage local request and attempt concurrency, rolling windows and observation settings. Saving only updates flow-control in config.yaml.') }}</CardDescription>
       </div>
       <CardAction>
-        <Button :disabled="!loaded || saving || unsupported" @click="save">
+        <Button :disabled="!canSave || saving" @click="save">
           <Spinner v-if="saving" data-icon="inline-start" /><SaveIcon v-else data-icon="inline-start" />
           {{ t('保存流控配置', 'Save flow control') }}
         </Button>
@@ -371,12 +357,6 @@ onMounted(() => { void reload() })
         <AlertTitle>{{ t('加载失败', 'Loading failed') }}</AlertTitle>
         <AlertDescription>{{ loadError }}</AlertDescription>
       </Alert>
-      <Alert v-if="statusError">
-        <TriangleAlertIcon />
-        <AlertTitle>{{ t('流控状态不可用', 'Flow control status unavailable') }}</AlertTitle>
-        <AlertDescription>{{ statusError }} {{ t('仍可编辑草稿并保存。', 'You can still edit and save the draft.') }}</AlertDescription>
-      </Alert>
-
       <div v-if="loading && !loaded" class="flow-control-loading">
         <Skeleton v-for="index in 6" :key="index" class="h-20 w-full" />
       </div>
@@ -385,6 +365,11 @@ onMounted(() => { void reload() })
           <TriangleAlertIcon />
           <AlertTitle>{{ t('当前 CPA 不支持流控配置', 'This CPA does not support flow control') }}</AlertTitle>
           <AlertDescription>{{ t('请升级 CPA-Core-LTS；当前页面不会写入不兼容的配置。', 'Upgrade CPA-Core-LTS first; this page will not write an incompatible configuration.') }}</AlertDescription>
+        </Alert>
+        <Alert v-if="writeUnavailable">
+          <TriangleAlertIcon />
+          <AlertTitle>{{ t('当前 CPA 不支持安全保存流控配置', 'This CPA does not support safe flow control updates') }}</AlertTitle>
+          <AlertDescription>{{ t('请升级到支持独立流控配置与版本校验的 CPA-Core-LTS 后刷新页面。', 'Upgrade to a CPA-Core-LTS release that supports isolated flow control updates with revision checks, then reload this page.') }}</AlertDescription>
         </Alert>
         <Alert v-if="configurationError" variant="destructive">
           <TriangleAlertIcon />
@@ -405,7 +390,7 @@ onMounted(() => { void reload() })
           </AlertDescription>
         </Alert>
 
-        <fieldset class="flow-control-fields" :disabled="unsupported || saving">
+        <fieldset class="flow-control-fields" :disabled="editingDisabled || saving">
           <section class="flow-summary-grid">
             <Card size="sm">
               <CardHeader><CardDescription>{{ t('Core 能力', 'Core capability') }}</CardDescription><CardTitle class="text-lg">{{ supported ? t('支持 V3', 'V3 supported') : t('不可用', 'Unavailable') }}</CardTitle></CardHeader>
@@ -520,7 +505,7 @@ onMounted(() => { void reload() })
                 <h3>{{ t('规则', 'Rules') }}</h3>
                 <p>{{ t('规则按 AND 叠加；同一字段内的集合为 OR。省略选择表示动态全部，显式空集合不匹配任何对象。', 'Rules combine with AND; selections within one field are OR. Omitted selections mean all current and future values, while an explicit empty set matches nothing.') }}</p>
               </div>
-              <Button type="button" variant="outline" :disabled="saving || unsupported" @click="addRule">
+              <Button type="button" variant="outline" :disabled="saving || editingDisabled" @click="addRule">
                 <Plus data-icon="inline-start" />{{ t('添加规则', 'Add rule') }}
               </Button>
             </div>
@@ -534,7 +519,7 @@ onMounted(() => { void reload() })
               :rule="rule"
               :index="index"
               :status="status"
-              :disabled="saving || unsupported"
+              :disabled="saving || editingDisabled"
               @change="updateRule(index, $event)"
               @remove="removeRule(index)"
             />

@@ -45,7 +45,7 @@ For clarity, model requests initiated by an Agent are still sent directly from t
 - **Usage analytics and cost estimation**: Track requests, tokens, success rate, latency, model distribution and estimated cost from global, per-user and current-account views.
 - **Upstream usage**: Administrators can review requests, failures, token usage, trends and model costs for each configured upstream within the detail retention period. Costs exclude the user quota multiplier. The dashboard combines hourly summaries updated every minute with new requests and partial hours. Ambiguous requests are not assigned to multiple upstreams.
 - **Request record tracing**: Admins can filter global request events by time, user, user tag, resource tag, API key description, model, endpoint and failure state; regular users inspect only their own account records.
-- **User and RBAC permission management**: Built-in administrator, credential-operator and regular-user roles combine page and API permissions. Administrators can create custom roles, assign one or more roles to users, and include credential management plus read-only insight access in operational roles.
+- **User-tag access control**: Platform management permissions and gateway resource authorization are both attached to user tags. Built-in dynamic All users and Ungrouped users tags and built-in Administrator and Credential Operator permission tags work alongside custom tags. Users may hold multiple tags whose permissions are combined; System settings permission also covers CPAMC access, and the Credential Operator tag grants credential management and read-only site-wide insights without user, tag, settings, model, upstream or proxy management.
 - **User balances and automatic key pause**: Users are unlimited by default; admins can configure monthly balance and lifetime balance, usage is priced in USD with current model prices, monthly balance is consumed first, and exhausted users only have their CPA API keys paused.
 - **API key lifecycle management**: Each user can independently create, edit, copy and delete their own API keys and synchronize them to CPA, with usage counted per user and per-key request guidance plus live request testing.
 - **Model pricing maintenance**: Maintain token-model input, output and cache prices in USD per million tokens; models whose name contains `image` are charged by a fixed USD price per successful request, with CPA model comparison for quickly filling models.dev / manual prices.
@@ -87,7 +87,7 @@ Administrators can filter the Usage Dashboard, Cost Accounting and Request Recor
 
 **User management**
 
-Admins can manage users, role assignments and user tags, and review daily usage, daily and weekly quotas, and credit card balances. The built-in Credential Operator role can manage credentials and inspect site-wide analytics without receiving user, settings, model, upstream or proxy-management permissions.
+Admins can manage users and user tags, and review daily usage, daily and weekly quotas, and credit card balances. Tags determine both platform management permissions and gateway resource access. The built-in Credential Operator tag can manage credentials and inspect site-wide analytics without receiving user, tag, settings, model, upstream or proxy-management permissions.
 
 ![User management](pictures/用户管理.png)
 
@@ -340,7 +340,7 @@ When `frontend/dist` exists, the backend serves the built single-page applicatio
 
 ### CAS / OIDC Sign-in
 
-Configure both providers under **System Settings → Authentication**. Select CAS or OIDC for automatic sign-in; `/login?skipsso=true` retains local recovery access. Match the OIDC username claim to the existing CAS username to keep the same account, roles, API keys and quotas. See the [SSO configuration and migration guide](docs/sso.md).
+Configure both providers under **System Settings → Authentication**. Select CAS or OIDC for automatic sign-in; `/login?skipsso=true` retains local recovery access. Match the OIDC username claim to the existing CAS username to keep the same account, user tags, API keys and quotas. See the [SSO configuration and migration guide](docs/sso.md).
 
 ### CLIProxyAPI / CPAMC
 

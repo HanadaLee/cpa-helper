@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { parseDocument } from 'yaml'
 import { Activity, Copy, Pencil, Plus, RefreshCw, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Badge } from '@/components/ui/badge'
@@ -15,8 +14,8 @@ import { apiClient } from '@/shared/api/apiClient'
 import { useI18n } from '@/shared/i18n'
 import { copyToClipboard } from '@/shared/utils/clipboard'
 import { formatDateTime } from '@/shared/utils/format'
-import { getCPAConfig, updateCPAConfig, type CPAConfigResponse } from '@/features/settings/api/settingsApi'
-import { cpaConfigPath } from '@/features/settings/components/cpaConfigPaths'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
 import ProxyEditorDialog from './ProxyEditorDialog.vue'
 import {
   listProxies,
@@ -33,6 +32,8 @@ import {
 type LatencyState = { status: 'idle' | 'loading' | 'ok' | 'error'; ms?: number; message?: string }
 
 const { errorText, t } = useI18n()
+const { currentUser } = useCurrentUser()
+const canManageProxies = computed(() => hasPermission(currentUser.value, PERMISSIONS.proxiesManage))
 const items = ref<ProxyServer[]>([])
 const globalUrl = ref<string | null>(null)
 const busy = ref(false)
@@ -52,22 +53,16 @@ const visible = computed(() => {
   })
 })
 
-function readProxy(config: CPAConfigResponse) {
-  const doc = parseDocument(config.content)
-  if (doc.errors.length) throw new Error(t('无法解析 CPA 配置', 'Cannot parse CPA configuration'))
-  const path = cpaConfigPath({ path: ['proxy-url'] }, config.api_version ?? 0)
-  return { doc, path, url: String(doc.getIn(path) ?? '').trim() }
-}
-
 async function reload() {
   busy.value = true
   globalUrl.value = null
   try {
     items.value = await listProxies()
     try {
-      globalUrl.value = readProxy(await getCPAConfig()).url
+      const response = await apiClient.get<{ url?: string }>('/proxies/global')
+      globalUrl.value = String(response.url ?? '').trim()
     } catch {
-      toast.error(t('无法读取全局代理，仍可管理代理列表', 'Global settings unavailable. The proxy list is still editable.'))
+      toast.error(t('无法读取全局代理', 'Unable to read the global proxy'))
     }
   } catch (error) {
     toast.error(errorText(error, '加载代理失败', 'Failed to load proxies'))
@@ -77,24 +72,25 @@ async function reload() {
 }
 
 function openEdit(item?: ProxyServer) {
+  if (!canManageProxies.value) return
   editorProxy.value = item ?? null
   editorOpen.value = true
 }
 
 async function setGlobalProxy(item: ProxyServer, enabled: boolean) {
+  if (!canManageProxies.value) return
   if (busy.value || globalUrl.value === null) return
   busy.value = true
   try {
-    const config = await getCPAConfig()
-    const { doc, path, url } = readProxy(config)
+    const current = await apiClient.get<{ url?: string }>('/proxies/global')
+    const url = String(current.url ?? '').trim()
     if (url !== globalUrl.value) {
       globalUrl.value = url
       throw new Error(t('全局代理已变化，请重新确认', 'Global proxy changed. Confirm again.'))
     }
     const next = enabled ? item.url : ''
-    doc.setIn(path, next)
-    const saved = await updateCPAConfig({ ...config, content: doc.toString({ lineWidth: 0 }) })
-    globalUrl.value = readProxy(saved).url
+    const saved = await apiClient.put<{ url?: string }>('/proxies/global', { url: next, expected_url: url })
+    globalUrl.value = String(saved.url ?? '').trim()
     if (globalUrl.value !== next) throw new Error(t('全局代理未生效，请检查设置', 'The global proxy did not take effect. Check settings.'))
     toast.success(enabled ? t('已设为全局代理', 'Set as global proxy') : t('已取消全局代理', 'Global proxy cleared'))
   } catch (error) {
@@ -105,6 +101,7 @@ async function setGlobalProxy(item: ProxyServer, enabled: boolean) {
 }
 
 async function deleteProxy() {
+  if (!canManageProxies.value) return
   const target = deleteTarget.value
   if (!target?.id || busy.value) return
   busy.value = true
@@ -195,7 +192,7 @@ onMounted(reload)
           {{ t('测试连接', 'Test connections') }}
         </Button>
         <Button variant="outline" :disabled="busy" @click="reload"><RefreshCw data-icon="inline-start" />{{ t('刷新', 'Refresh') }}</Button>
-        <Button :disabled="busy" @click="openEdit()"><Plus data-icon="inline-start" />{{ t('新增代理', 'Add proxy') }}</Button>
+        <Button v-if="canManageProxies" :disabled="busy" @click="openEdit()"><Plus data-icon="inline-start" />{{ t('新增代理', 'Add proxy') }}</Button>
       </div>
     </div>
 
@@ -233,7 +230,7 @@ onMounted(reload)
               <TableHead class="w-[11%]">{{ t('延迟', 'Latency') }}</TableHead>
               <TableHead class="w-[11%]">{{ t('创建时间', 'Created') }}</TableHead>
               <TableHead class="w-[7%] text-center">{{ t('全局', 'Global') }}</TableHead>
-              <TableHead class="w-[5%] text-right">{{ t('操作', 'Actions') }}</TableHead>
+              <TableHead v-if="canManageProxies" class="w-[5%] text-right">{{ t('操作', 'Actions') }}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -268,27 +265,27 @@ onMounted(reload)
               <TableCell class="text-center">
                 <Switch
                   :model-value="item.url === globalUrl"
-                  :disabled="busy || globalUrl === null"
+                  :disabled="!canManageProxies || busy || globalUrl === null"
                   :aria-label="t(`将 ${proxyLabel(item.url)} 设为全局代理`, `Set ${proxyLabel(item.url)} as global proxy`)"
                   @update:model-value="setGlobalProxy(item, $event)"
                 />
               </TableCell>
-              <TableCell>
+              <TableCell v-if="canManageProxies">
                 <div class="flex justify-end gap-0.5">
                   <Button variant="ghost" size="icon-sm" :disabled="busy" :aria-label="t(`编辑 ${item.name || proxyLabel(item.url)}`, `Edit ${item.name || proxyLabel(item.url)}`)" :title="t('编辑', 'Edit')" @click="openEdit(item)"><Pencil /></Button>
                   <Button variant="ghost" size="icon-sm" :disabled="busy" :aria-label="t(`删除 ${item.name || proxyLabel(item.url)}`, `Delete ${item.name || proxyLabel(item.url)}`)" :title="t('删除', 'Delete')" @click="deleteTarget = item"><Trash2 /></Button>
                 </div>
               </TableCell>
             </TableRow>
-            <TableEmpty v-if="!visible.length" :colspan="9">{{ busy ? t('加载中…', 'Loading…') : t('暂无匹配的代理', 'No matching proxies') }}</TableEmpty>
+            <TableEmpty v-if="!visible.length" :colspan="canManageProxies ? 9 : 8">{{ busy ? t('加载中…', 'Loading…') : t('暂无匹配的代理', 'No matching proxies') }}</TableEmpty>
           </TableBody>
         </Table>
       </div>
     </div>
 
-    <ProxyEditorDialog v-model:open="editorOpen" :proxy="editorProxy" @saved="reload" />
+    <ProxyEditorDialog v-if="canManageProxies" v-model:open="editorOpen" :proxy="editorProxy" @saved="reload" />
 
-    <Dialog :open="!!deleteTarget" @update:open="!$event && !busy && (deleteTarget = null)">
+    <Dialog v-if="canManageProxies" :open="!!deleteTarget" @update:open="!$event && !busy && (deleteTarget = null)">
       <DialogContent v-if="deleteTarget">
         <DialogHeader>
           <DialogTitle>{{ t('删除代理', 'Delete proxy') }}</DialogTitle>

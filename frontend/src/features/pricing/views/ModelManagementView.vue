@@ -94,6 +94,8 @@ import type {
 } from '@/shared/types/api'
 import { formatDateTime, formatInteger, formatModelPrice } from '@/shared/utils/format'
 import { billingUnitForModel, type RatePrefix } from '@/features/pricing/rates'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
 import { useI18n } from '@/shared/i18n'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
@@ -125,6 +127,11 @@ interface PriceDisplayRow {
 const message = toast
 const dialog = useConfirmDialog()
 const { errorText, serverText, t } = useI18n()
+const { currentUser } = useCurrentUser()
+const canManageModels = computed(() => hasPermission(currentUser.value, PERMISSIONS.modelsManage))
+const canSyncModels = computed(() => hasPermission(currentUser.value, PERMISSIONS.modelsSyncManage))
+const canRepriceModels = computed(() => hasPermission(currentUser.value, PERMISSIONS.modelsRepricingManage))
+const canRepriceUsage = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsBillingReprice))
 const isLoading = ref(false)
 const isSyncing = ref(false)
 const modalOpen = ref(false)
@@ -636,20 +643,20 @@ onMounted(() => {
     <div class="page-toolbar">
       <h1 data-page-title class="page-title">{{ t('模型管理', 'Model Management') }}</h1>
       <div class="flex flex-wrap items-center justify-end gap-2">
-        <Button variant="outline" :disabled="isSyncing" @click="syncPrices">
+        <Button v-if="canSyncModels" variant="outline" :disabled="isSyncing" @click="syncPrices">
           <Spinner v-if="isSyncing" data-icon="inline-start" />
           <RefreshCw v-else data-icon="inline-start" />
           {{ t('同步 models.dev', 'Sync models.dev') }}
         </Button>
-        <Button variant="outline" :disabled="isSyncing" @click="openProxySettings">
+        <Button v-if="canSyncModels" variant="outline" :disabled="isSyncing" @click="openProxySettings">
           <Settings2 data-icon="inline-start" />
           {{ t('代理配置', 'Proxy settings') }}
         </Button>
-        <Button variant="outline" @click="openCalendar">
+        <Button v-if="canSyncModels" variant="outline" @click="openCalendar">
           <CalendarDays data-icon="inline-start" />
           {{ t('节假日日历', 'Holiday calendar') }}
         </Button>
-        <Button @click="openEditor()">
+        <Button v-if="canManageModels" @click="openEditor()">
           <Plus data-icon="inline-start" />
           {{ t('新增价格', 'Add price') }}
         </Button>
@@ -799,7 +806,7 @@ onMounted(() => {
               <TableCell class="price-secondary-column text-right tabular-nums"><div class="rate-tier-stack"><div v-for="tier in priceTiers(row)" :key="tier.key" class="rate-tier-line">{{ tierPriceValue(row, tier, 'cache_creation') }}</div></div></TableCell>
               <TableCell class="text-right">
                 <div class="flex items-center justify-end">
-                  <DropdownMenu v-if="row.price">
+                  <DropdownMenu v-if="row.price && (canManageModels || (row.status !== 'missing' && canRepriceUsage) || canRepriceModels)">
                     <DropdownMenuTrigger as-child>
                       <Button
                         variant="ghost"
@@ -812,26 +819,26 @@ onMounted(() => {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" :side-offset="4" class="w-40">
                       <DropdownMenuGroup>
-                        <DropdownMenuItem @select="openEditor(row.price)">
+                        <DropdownMenuItem v-if="canManageModels" @select="openEditor(row.price)">
                           <Pencil />
                           <span>{{ t('编辑', 'Edit') }}</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem v-if="row.status !== 'missing'" @select="repricingModel = row.id">
+                        <DropdownMenuItem v-if="row.status !== 'missing' && canRepriceUsage" @select="repricingModel = row.id">
                           <ReceiptText />
                           <span>{{ t('补计费用', 'Settle usage') }}</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem @select="historyPrice = row.price">
+                        <DropdownMenuItem v-if="canRepriceModels" @select="historyPrice = row.price">
                           <History />
                           <span>{{ t('覆盖历史倍率', 'Apply to history') }}</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem variant="destructive" @select="confirmDelete(row.price)">
+                        <DropdownMenuItem v-if="canManageModels" variant="destructive" @select="confirmDelete(row.price)">
                           <Trash2 />
                           <span>{{ t('删除', 'Delete') }}</span>
                         </DropdownMenuItem>
                       </DropdownMenuGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <Button v-else variant="ghost" size="sm" @click="openCreateForRow(row)">{{ t('设价', 'Set') }}</Button>
+                  <Button v-else-if="!row.price && canManageModels" variant="ghost" size="sm" @click="openCreateForRow(row)">{{ t('设价', 'Set') }}</Button>
                 </div>
               </TableCell>
             </TableRow>

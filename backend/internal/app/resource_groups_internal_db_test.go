@@ -49,7 +49,7 @@ func TestResourceGroupDatabaseParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.UserTags) != 3 || len(snapshot.UserTags[2].UserIDs) != 1 || len(snapshot.ResourceTags) != 3 || len(snapshot.ResourceTags[2].Upstreams) != 1 || len(snapshot.ResourceTags[2].AuthFiles) != 1 {
+	if len(snapshot.UserTags) != 5 || len(snapshot.UserTags[4].UserIDs) != 1 || len(snapshot.ResourceTags) != 3 || len(snapshot.ResourceTags[2].Upstreams) != 1 || len(snapshot.ResourceTags[2].AuthFiles) != 1 {
 		t.Fatalf("access snapshot = %+v", snapshot)
 	}
 	meta, err := a.resourceGroupSyncMeta(ctx)

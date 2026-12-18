@@ -1,11 +1,13 @@
 export type ThemePreference = 'system' | 'light' | 'dark'
 export type SSODefaultLogin = '' | 'cas' | 'oidc'
 
-export interface RoleSummary {
+export interface UserTagSummary {
   id: number
-  key: string
   name: string
+  description: string
+  system_key: string
   is_system: boolean
+  permissions: string[]
 }
 
 export interface AuthUser {
@@ -22,36 +24,17 @@ export interface AuthUser {
   must_change_password: boolean
   can_view_account_status: boolean
   can_view_usage_history: boolean
-  roles: RoleSummary[]
+  tags: UserTagSummary[]
   permissions: string[]
 }
 
-export interface RbacPermissionDefinition {
+export interface PermissionDefinition {
   key: string
   group: string
   label: string
   label_en: string
   description: string
   description_en: string
-}
-
-export interface RbacRole extends RoleSummary {
-  description: string
-  permissions: string[]
-  user_count: number
-  created_at: string
-  updated_at: string
-}
-
-export interface RbacRolePayload {
-  name: string
-  description: string
-  permissions: string[]
-}
-
-export interface RbacRolesResponse {
-  items: RbacRole[]
-  permissions: RbacPermissionDefinition[]
 }
 
 export interface UserDefaultsResponse {
@@ -1079,7 +1062,6 @@ export interface UserSummary {
   id: number
   username: string
   is_admin: boolean
-  roles: RoleSummary[]
   nickname: string
   disabled_at: string | null
   password_set: boolean
@@ -1114,8 +1096,6 @@ export interface UserSummary {
 export interface UserPayload {
   username: string
   password?: string | undefined
-  is_admin?: boolean | undefined
-  role_ids?: number[] | undefined
   nickname: string
   tag_ids?: number[]
 }

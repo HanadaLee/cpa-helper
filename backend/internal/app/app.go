@@ -359,9 +359,6 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/model-prices/", a.wrap(a.handleModelPriceByPath))
 	mux.HandleFunc("/api/users", a.wrap(a.handleUsers))
 	mux.HandleFunc("/api/users/", a.wrap(a.handleUserByPath))
-	mux.HandleFunc("/api/rbac/permissions", a.wrap(a.handleRBACPermissions))
-	mux.HandleFunc("/api/rbac/roles", a.wrap(a.handleRBACRoles))
-	mux.HandleFunc("/api/rbac/roles/", a.wrap(a.handleRBACRoleByPath))
 	mux.HandleFunc("/api/account/quota", a.wrap(a.handleCurrentUserQuota))
 	mux.HandleFunc("/api/account/quota/", a.wrap(a.handleAccountQuotaByPath))
 	mux.HandleFunc("/api/quota/", a.wrap(a.handleAdminQuota))
@@ -375,6 +372,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/card-shops", a.wrap(a.handleCardShops))
 	mux.HandleFunc("/api/proxies", a.wrap(a.handleProxies))
 	mux.HandleFunc("/api/proxies/test", a.wrap(a.handleProxies))
+	mux.HandleFunc("/api/proxies/global", a.wrap(a.handleProxies))
 	mux.HandleFunc("/api/proxies/{id}", a.wrap(a.handleProxies))
 	mux.HandleFunc("/api/proxies/{id}/test", a.wrap(a.handleProxies))
 	mux.HandleFunc("/api/access", a.wrap(a.handleAccessControl))
@@ -1164,26 +1162,26 @@ func readSessionToken(token, secret string) (*security.Identity, bool) {
 }
 
 type AuthUser struct {
-	ID                   int           `json:"id"`
-	Username             string        `json:"username"`
-	Nickname             string        `json:"nickname"`
-	Email                string        `json:"email"`
-	Avatar               string        `json:"avatar"`
-	CreatedAt            string        `json:"created_at"`
-	IsAdmin              bool          `json:"is_admin"`
-	CASBound             bool          `json:"cas_bound"`
-	OIDCBound            bool          `json:"oidc_bound"`
-	CanChangePassword    bool          `json:"can_change_password"`
-	MustChangePassword   bool          `json:"must_change_password"`
-	CanViewAccountStatus bool          `json:"can_view_account_status"`
-	CanViewUsageHistory  bool          `json:"can_view_usage_history"`
-	Roles                []RoleSummary `json:"roles"`
-	Permissions          []string      `json:"permissions"`
+	ID                   int              `json:"id"`
+	Username             string           `json:"username"`
+	Nickname             string           `json:"nickname"`
+	Email                string           `json:"email"`
+	Avatar               string           `json:"avatar"`
+	CreatedAt            string           `json:"created_at"`
+	IsAdmin              bool             `json:"is_admin"`
+	CASBound             bool             `json:"cas_bound"`
+	OIDCBound            bool             `json:"oidc_bound"`
+	CanChangePassword    bool             `json:"can_change_password"`
+	MustChangePassword   bool             `json:"must_change_password"`
+	CanViewAccountStatus bool             `json:"can_view_account_status"`
+	CanViewUsageHistory  bool             `json:"can_view_usage_history"`
+	Tags                 []UserTagSummary `json:"tags"`
+	Permissions          []string         `json:"permissions"`
 }
 
 func applyAuthUserConfig(user *AuthUser, cfg AppConfig, hasLocalPassword bool) {
 	user.CanChangePassword = hasLocalPassword && defaultSSOLogin(cfg) == ""
-	user.CanViewAccountStatus = user.HasPermission(permissionCredentialsManage) || cfg.AllowUserAccountStatus
+	user.CanViewAccountStatus = user.HasPermission(permissionCredentialsView) || cfg.AllowUserAccountStatus
 	user.CanViewUsageHistory = user.HasPermission(permissionInsightsUsageRead) || cfg.AllowUserUsageHistory
 }
 
@@ -1233,7 +1231,7 @@ func (a *App) currentUser(ctx context.Context, r *http.Request) (*AuthUser, erro
 		}
 		return nil, err
 	}
-	if err := a.populateAuthUserRBAC(ctx, &user); err != nil {
+	if err := a.populateAuthUserPermissions(ctx, &user); err != nil {
 		return nil, err
 	}
 	applyAuthUserConfig(&user, cfg, passwordHash.Valid && passwordSalt.Valid)

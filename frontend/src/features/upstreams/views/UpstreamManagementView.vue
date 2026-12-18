@@ -277,6 +277,7 @@ const activeDefinition = computed(
 const isOpenAISection = computed(() => activeSection.value === 'openai-compatibility')
 const isClaudeSection = computed(() => activeSection.value === 'claude-api-key')
 const canDiscoverModels = computed(() => !['vertex-api-key', 'interactions-api-key', 'meta-api-key'].includes(activeSection.value))
+const canManageUpstreams = computed(() => hasPermission(currentUser.value, PERMISSIONS.upstreamsManage))
 const totalResources = computed(() => upstreamSectionNames.reduce((total, name) => total + sections[name].length, 0))
 const canViewUsageInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsUsageRead))
 const canViewBillingInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsBillingRead))
@@ -542,10 +543,12 @@ function sectionDefinitionFor(section: UpstreamSection): SectionDefinition {
 }
 
 function openCreateTypeDialog() {
+  if (!canManageUpstreams.value) return
   createTypeOpen.value = true
 }
 
 function createUpstreamOfType(section: UpstreamSection) {
+  if (!canManageUpstreams.value) return
   createTypeOpen.value = false
   activeSection.value = section
   void openEditor()
@@ -852,6 +855,7 @@ function openDetail(row: UpstreamTableRow) {
 }
 
 async function openEditor(row?: UpstreamTableRow) {
+  if (!canManageUpstreams.value) return
   if (row) activeSection.value = row.section
   editingIndex.value = row?.index ?? -1
   selectedItem.value = row?.item ?? null
@@ -1299,6 +1303,7 @@ async function planUpstreamTagChanges(
 }
 
 async function saveUpstream() {
+  if (!canManageUpstreams.value) return
   const payload = buildPayload()
   if (!payload) return
   const section = activeSection.value
@@ -1359,6 +1364,7 @@ async function saveUpstream() {
 }
 
 async function toggleUpstream(row: UpstreamTableRow, enabled: boolean) {
+  if (!canManageUpstreams.value) return
   mutatingKey.value = row.key
   try {
     const section = row.section
@@ -1390,6 +1396,7 @@ function handleToggleUpstream(row: UpstreamTableRow, value: unknown) {
 }
 
 function confirmDelete(row: UpstreamTableRow) {
+  if (!canManageUpstreams.value) return
   const section = row.section
   dialog.warning({
     title: t('删除上游', 'Delete upstream'),
@@ -1426,7 +1433,7 @@ void loadTagMemberships()
     <div class="page-toolbar upstream-header">
       <h1 data-page-title class="page-title">{{ t('上游管理', 'Upstream Management') }}</h1>
       <div class="upstream-header-actions">
-        <Button :disabled="isLoading" @click="openCreateTypeDialog">
+        <Button v-if="canManageUpstreams" :disabled="isLoading" @click="openCreateTypeDialog">
           <Plus data-icon="inline-start" />
           {{ t('新建', 'New') }}
         </Button>
@@ -1654,7 +1661,7 @@ void loadTagMemberships()
                     <div class="status-control">
                       <Switch
                         :model-value="!upstreamDisabled(row.section, row.item)"
-                        :disabled="isSaving || isLoading || mutatingKey === row.key"
+                        :disabled="!canManageUpstreams || isSaving || isLoading || mutatingKey === row.key"
                         :aria-label="t('切换上游状态', 'Toggle upstream status')"
                         @update:model-value="handleToggleUpstream(row, $event)"
                       />
@@ -1678,7 +1685,7 @@ void loadTagMemberships()
                             <Eye />
                             <span>{{ t('详情', 'Details') }}</span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem @select="openEditor(row)">
+                          <DropdownMenuItem v-if="canManageUpstreams" @select="openEditor(row)">
                             <Pencil />
                             <span>{{ t('编辑', 'Edit') }}</span>
                           </DropdownMenuItem>
@@ -1700,11 +1707,13 @@ void loadTagMemberships()
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
                         </template>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" @select="confirmDelete(row)">
-                          <Trash2 />
-                          <span>{{ t('删除', 'Delete') }}</span>
-                        </DropdownMenuItem>
+                        <template v-if="canManageUpstreams">
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" @select="confirmDelete(row)">
+                            <Trash2 />
+                            <span>{{ t('删除', 'Delete') }}</span>
+                          </DropdownMenuItem>
+                        </template>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>
@@ -1779,6 +1788,7 @@ void loadTagMemberships()
               :partial="usageResponse?.partial ?? false"
             />
             <Button
+              v-if="canManageUpstreams"
               class="w-full"
               @click="openEditor({ key: '', section: activeSection, index: editingIndex, item: selectedItem })"
             >

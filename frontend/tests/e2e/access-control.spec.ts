@@ -17,14 +17,16 @@ const longUserTagName = 'enterprise-cross-region-observability-production-critic
 const longResourceTagName = '资料归档与跨区域生产环境专用认证凭证高优先级资源标签名称'
 
 const regularUserTags = [
-  { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2], system_key: '', is_system: false },
-  { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false },
-  { id: 9, name: longUserTagName, description: 'Long tag name', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false },
+  { id: 7, name: 'VIP', description: 'Priority users', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [2], system_key: '', is_system: false, permissions: [] },
+  { id: 8, name: 'Ops', description: 'Operations', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false, permissions: [] },
+  { id: 9, name: longUserTagName, description: 'Long tag name', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: '', is_system: false, permissions: [] },
 ]
 
 const systemUserTags = [
-  { id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1, 2], system_key: 'all_users', is_system: true },
-  { id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'ungrouped_users', is_system: true },
+  { id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1, 2], system_key: 'all_users', is_system: true, permissions: [] },
+  { id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'ungrouped_users', is_system: true, permissions: [] },
+  { id: -3, name: '管理员', description: '拥有全部平台管理权限', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'administrator', is_system: true, permissions: ['*'] },
+  { id: -4, name: '凭证运维', description: '管理凭证并查看全站洞察数据', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: 'credential_operator', is_system: true, permissions: ['credentials.manage', 'insights.usage.read'] },
 ]
 
 const userTags = [...systemUserTags, ...regularUserTags]
@@ -74,7 +76,7 @@ async function expectNoDesktopVerticalOverflow(page: Page) {
 }
 
 async function expectTruncatedTagBadge(page: Page, name: string) {
-  const badge = page.locator('[data-slot="table-body"] tr').filter({ hasText: name }).locator('[data-slot="badge"]')
+  const badge = page.locator('[data-slot="table-body"] tr').filter({ hasText: name }).locator('[data-slot="badge"]').filter({ hasText: name }).first()
   await expect(badge).toHaveAttribute('title', name)
   const text = badge.locator('span')
   await expect(text).toHaveText(name)
@@ -104,7 +106,7 @@ test('sidebar fits full navigation at review height and scrolls internally witho
   const navigation = sidebar.locator('[data-navigation="true"]')
   const header = sidebar.locator('[data-sidebar="header"]')
   const footer = sidebar.locator('[data-sidebar="footer"]')
-  await expect(navigation).toHaveCount(18)
+  await expect(navigation).toHaveCount(17)
   await expect.poll(() => menu.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true)
   await expect.poll(() => navigation.evaluateAll(elements => elements.every(element => {
     const bounds = element.getBoundingClientRect()
@@ -135,7 +137,7 @@ test('sidebar fits full navigation at review height and scrolls internally witho
 
   await menu.evaluate(element => { element.scrollTop = 0 })
   await navigation.first().focus()
-  for (let index = 1; index < 18; index += 1) {
+  for (let index = 1; index < 17; index += 1) {
     await page.keyboard.press('Tab')
   }
   await expect(navigation.last()).toBeFocused()
@@ -192,7 +194,7 @@ test('tag management creates user and resource tags with the new API contract', 
   await expect(page.getByRole('tab', { name: '用户标签' })).toBeVisible()
   await expect(page.getByText('VIP').first()).toBeVisible()
   const builtInUserRows = page.locator('tr[data-system-tag="true"]')
-  await expect(builtInUserRows).toHaveCount(2)
+  await expect(builtInUserRows).toHaveCount(4)
   const allUsersRow = builtInUserRows.filter({ hasText: '所有用户' })
   await expect(allUsersRow).toContainText('内置')
   await expect(allUsersRow).toContainText('Admin、Alice')
@@ -202,6 +204,12 @@ test('tag management creates user and resource tags with the new API contract', 
   await expect(ungroupedUsersRow).toContainText('内置')
   await expect(ungroupedUsersRow).toContainText('Admin')
   await expect(ungroupedUsersRow.getByRole('button')).toHaveCount(0)
+  const adminTagRow = builtInUserRows.filter({ hasText: '管理员' })
+  await expect(adminTagRow).toContainText('全部权限')
+  await expect(adminTagRow.getByRole('button')).toHaveCount(0)
+  const credentialOperatorRow = builtInUserRows.filter({ hasText: '凭证运维' })
+  await expect(credentialOperatorRow).toContainText('2 项权限')
+  await expect(credentialOperatorRow.getByRole('button')).toHaveCount(0)
   await expectNoDesktopVerticalOverflow(page)
   const tagTabs = page.getByRole('tablist', { name: '标签类型' })
   await expect(page.locator('[data-slot="tabs"]').first()).toHaveCSS('flex-direction', 'column')
@@ -403,10 +411,10 @@ test('user editor saves user tag membership through tag_ids', async ({ page }) =
   await expectNoDesktopVerticalOverflow(page)
   await page.getByRole('button', { name: '编辑 Alice' }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByText('用户标签')).toBeVisible()
+  await expect(dialog.getByText('用户标签', { exact: true })).toBeVisible()
   await expect(dialog.getByText('所有用户', { exact: true })).toHaveCount(0)
   await expect(dialog.getByText('未分组用户', { exact: true })).toHaveCount(0)
-  await dialog.getByRole('checkbox', { name: '将用户加入 Ops' }).click()
+  await dialog.getByRole('checkbox', { name: '为用户分配 Ops 标签' }).click()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
 
   await expect.poll(() => updatedPayload).not.toBeNull()

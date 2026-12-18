@@ -54,9 +54,6 @@ func (a *App) resolveOIDCUser(ctx context.Context, cfg AppConfig, subject string
 				return AuthUser{}, err
 			}
 			id = int(userID)
-			if err := a.assignRoleByKey(ctx, tx, id, roleKeyMember); err != nil {
-				return AuthUser{}, err
-			}
 		} else if err != nil {
 			return AuthUser{}, err
 		}

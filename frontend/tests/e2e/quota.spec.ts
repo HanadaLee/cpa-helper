@@ -90,7 +90,7 @@ test('quota period switches round trip independently and unlimited requires both
   expect(updated.quota).toMatchObject({ unlimited: true, daily_quota_usd: null, weekly_quota_usd: null })
 })
 
-test('my usage shares its balance icon across roles and does not surface unpriced usage', async ({ page }) => {
+test('my usage shares its balance icon across account types and does not surface unpriced usage', async ({ page }) => {
   await login(page)
   const user = await member(page, 'balance-style')
   const quota = (await (await page.request.get('/api/users')).json()).find((item: { id: number }) => item.id === user.id).quota

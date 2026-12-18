@@ -263,6 +263,14 @@ func TestRunMigrationsCreatesGooseVersionAndFinalSchema(t *testing.T) {
 	if testColumnExists(t, app.db, "user_quota_charges", "total_deducted_usd") {
 		t.Fatal("old user_quota_charges.total_deducted_usd should not exist")
 	}
+	if !testTableExists(t, app.db, "user_tag_permissions") {
+		t.Fatal("user_tag_permissions was not created")
+	}
+	for _, table := range []string{"roles", "role_permissions", "user_roles"} {
+		if testTableExists(t, app.db, table) {
+			t.Fatalf("legacy role table %s should not exist", table)
+		}
+	}
 
 	var version int64
 	if err := app.db.QueryRow(`SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil {
@@ -676,7 +684,7 @@ func TestAccessTagsMigrationPreservesLegacyGroupsWithIDGaps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if userTags != 2 || resourceTags != 2 || policies != 2 || policyUsers != 2 || policyResources != 2 || syncStates != 1 {
+	if userTags != 4 || resourceTags != 2 || policies != 2 || policyUsers != 2 || policyResources != 2 || syncStates != 1 {
 		t.Fatalf("migrated counts user/resources/policies/policy users/resources/sync = %d/%d/%d/%d/%d/%d", userTags, resourceTags, policies, policyUsers, policyResources, syncStates)
 	}
 	var pending string
@@ -692,6 +700,70 @@ func TestAccessTagsMigrationPreservesLegacyGroupsWithIDGaps(t *testing.T) {
 	}
 	if _, err := db.Exec(`DELETE FROM resource_tags WHERE id=?`, mappedID); err == nil {
 		t.Fatal("deleting a policy-referenced resource tag must be rejected")
+	}
+}
+
+func TestMergeRolesIntoUserTagsMigrationPreservesMemberships(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "merge-permissions.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	goose.SetBaseFS(backendMigrations.FS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpToContext(ctx, db, ".", 202612180001); err != nil {
+		t.Fatalf("migrate to role schema: %v", err)
+	}
+	now := "2026-12-18T00:00:00+08:00"
+	if _, err := db.Exec(`INSERT INTO users(id,username,username_key,password_hash,password_salt,is_admin,nickname,created_at,updated_at) VALUES
+		(1,'admin','admin','h','s',1,'Admin',?,?),
+		(2,'operator','operator','h','s',0,'Operator',?,?),
+		(3,'member','member','h','s',0,'Member',?,?)`, now, now, now, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles(user_id, role_id)
+		SELECT 1, id FROM roles WHERE role_key='administrator'
+		UNION ALL SELECT 2, id FROM roles WHERE role_key='credential_operator'
+		UNION ALL SELECT 3, id FROM roles WHERE role_key='member'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpContext(ctx, db, "."); err != nil {
+		t.Fatalf("migrate roles into user tags: %v", err)
+	}
+	for _, query := range []string{
+		`SELECT COUNT(*) FROM user_tag_members WHERE tag_id=-3 AND user_id=1`,
+		`SELECT COUNT(*) FROM user_tag_members WHERE tag_id=-4 AND user_id=2`,
+		`SELECT COUNT(*) FROM user_tag_permissions WHERE tag_id=-3 AND permission_key='*'`,
+	} {
+		var count int
+		if err := db.QueryRow(query).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("migration check %q = %d, %v; want 1", query, count, err)
+		}
+	}
+	var operatorPermissions int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM user_tag_permissions WHERE tag_id=-4`).Scan(&operatorPermissions); err != nil || operatorPermissions != 7 {
+		t.Fatalf("credential operator permissions = %d, %v; want 7", operatorPermissions, err)
+	}
+	var memberTags int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM user_tag_members WHERE user_id=3`).Scan(&memberTags); err != nil || memberTags != 0 {
+		t.Fatalf("ordinary user should have no permission tag, got %d, %v", memberTags, err)
+	}
+	var adminFlag, operatorFlag int
+	if err := db.QueryRow(`SELECT is_admin FROM users WHERE id=1`).Scan(&adminFlag); err != nil || adminFlag != 1 {
+		t.Fatalf("admin flag = %d, %v", adminFlag, err)
+	}
+	if err := db.QueryRow(`SELECT is_admin FROM users WHERE id=2`).Scan(&operatorFlag); err != nil || operatorFlag != 0 {
+		t.Fatalf("operator admin flag = %d, %v", operatorFlag, err)
+	}
+	for _, table := range []string{"roles", "role_permissions", "user_roles"} {
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("legacy role table %s still exists: %d, %v", table, count, err)
+		}
 	}
 }
 

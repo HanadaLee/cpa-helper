@@ -95,6 +95,8 @@ export interface CPAFlowControlStatus {
   'schema-version'?: number
   supported?: boolean
   unavailable?: boolean
+  'write-supported'?: boolean
+  policy_revision?: string
   'configuration-error'?: boolean
   'configuration-failure'?: CPAFlowControlFailure | null
   'configured-enabled'?: boolean
@@ -116,6 +118,11 @@ export interface CPAFlowControlMigrationPreview {
   issues?: Array<{ rule?: string; reason: string }>
   ready?: boolean
   source?: string
+}
+
+export interface CPAFlowControlUpdatePayload {
+  policy: CPAFlowControlPolicy
+  revision: string
 }
 
 export function getBranding(): Promise<BrandingResponse> {
@@ -152,6 +159,10 @@ export function updateCPAConfig(payload: CPAConfigResponse): Promise<CPAConfigRe
 
 export function getCPAFlowControl(): Promise<CPAFlowControlStatus> {
   return apiClient.get<CPAFlowControlStatus>('/settings/cpa-flow-control')
+}
+
+export function updateCPAFlowControl(payload: CPAFlowControlUpdatePayload): Promise<{ saved: boolean }> {
+  return apiClient.put<{ saved: boolean }>('/settings/cpa-flow-control', payload)
 }
 
 export function previewCPAFlowControl(payload: unknown): Promise<unknown> {

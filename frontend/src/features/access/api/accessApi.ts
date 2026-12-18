@@ -1,4 +1,5 @@
 import { apiClient } from '@/shared/api/apiClient'
+import type { PermissionDefinition } from '@/shared/types/api'
 
 export interface AccessSyncMeta {
   last_success_at: string | null
@@ -21,6 +22,7 @@ export interface AccessUserTag {
   user_ids: number[]
   system_key: string
   is_system: boolean
+  permissions: string[]
 }
 
 export interface AccessResourceTag {
@@ -97,6 +99,10 @@ export interface AccessListResponse<T> {
   sync: AccessSyncMeta
 }
 
+export interface AccessUserTagsResponse extends AccessListResponse<AccessUserTag> {
+  permission_catalog?: PermissionDefinition[]
+}
+
 export interface AccessSaveResponse<T> {
   item: T
   sync: AccessSyncMeta
@@ -106,6 +112,7 @@ export interface AccessUserTagPayload {
   name: string
   description: string
   user_ids: number[]
+  permissions: string[]
 }
 
 export interface AccessResourceTagPayload {
@@ -132,8 +139,8 @@ export function updateAccessUserTags(userId: number, tagIds: number[]): Promise<
   return apiClient.put(`/access/users/${userId}`, { tag_ids: tagIds })
 }
 
-export function listUserTags(): Promise<AccessListResponse<AccessUserTag>> {
-  return apiClient.get<AccessListResponse<AccessUserTag>>('/access/user-tags')
+export function listUserTags(): Promise<AccessUserTagsResponse> {
+  return apiClient.get<AccessUserTagsResponse>('/access/user-tags')
 }
 
 export function createUserTag(payload: AccessUserTagPayload): Promise<AccessSaveResponse<AccessUserTag>> {

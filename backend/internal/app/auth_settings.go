@@ -181,7 +181,7 @@ func (a *App) handleSetupFirstAdmin(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	id, _ := result.LastInsertId()
-	if err := a.assignRoleByKey(r.Context(), tx, int(id), roleKeyAdministrator); err != nil {
+	if err := a.assignUserTagByID(r.Context(), tx, int(id), accessSystemUserAdministratorTagID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -202,7 +202,7 @@ func (a *App) handleSetupFirstAdmin(w http.ResponseWriter, r *http.Request) erro
 		IsAdmin:           true,
 		CanChangePassword: true,
 	}
-	if err := a.populateAuthUserRBAC(r.Context(), &user); err != nil {
+	if err := a.populateAuthUserPermissions(r.Context(), &user); err != nil {
 		return err
 	}
 	applyAuthUserConfig(&user, cfg, true)
@@ -315,7 +315,7 @@ func (a *App) userCredentialsByUsername(ctx context.Context, username string) (A
 	if err != nil {
 		return AuthUser{}, nil, nil, false, err
 	}
-	if err := a.populateAuthUserRBAC(ctx, &user); err != nil {
+	if err := a.populateAuthUserPermissions(ctx, &user); err != nil {
 		return AuthUser{}, nil, nil, false, err
 	}
 	return user, nullableString(passwordHash), nullableString(passwordSalt), disabledAt.Valid, nil

@@ -74,6 +74,16 @@ func proxyUseRequest(r *http.Request) bool {
 	return strings.HasSuffix(r.URL.Path, "/test") && r.Method == http.MethodPost
 }
 
+func proxyViewRequest(r *http.Request) bool {
+	rawID := r.PathValue("id")
+	if rawID == "" {
+		return r.URL.Path == "/api/proxies/global" && r.Method == http.MethodGet ||
+			r.URL.Path == "/api/proxies" && r.Method == http.MethodGet ||
+			r.URL.Path == "/api/proxies/test" && r.Method == http.MethodPost
+	}
+	return strings.HasSuffix(r.URL.Path, "/test") && r.Method == http.MethodPost
+}
+
 func (a *App) handleProxies(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	user, err := a.readyUser(ctx, r)
@@ -81,10 +91,14 @@ func (a *App) handleProxies(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if !user.HasPermission(permissionProxiesManage) &&
+		!(user.HasPermission(permissionProxiesView) && proxyViewRequest(r)) &&
 		!(user.HasPermission(permissionProxiesUse) && proxyUseRequest(r)) {
 		return forbiddenError(permissionRequiredMessage(permissionProxiesManage))
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/api/proxies/global" {
+		return a.handleGlobalProxy(w, r, user)
+	}
 	if r.URL.Path == "/api/proxies/test" {
 		if err := requireMethod(r, http.MethodPost); err != nil {
 			return err
@@ -234,6 +248,84 @@ func (a *App) handleProxies(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+func (a *App) handleGlobalProxy(w http.ResponseWriter, r *http.Request, user *AuthUser) error {
+	cfg, err := a.loadConfig(r.Context())
+	if err != nil {
+		return err
+	}
+	timeout := time.Duration(cfg.CodexKeeper.CPATimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	path := "/v8/management/config/requests/proxy-url"
+	switch r.Method {
+	case http.MethodGet:
+		response, payload, err := a.keeperRawRequest(r.Context(), cfg, http.MethodGet, path, nil, nil, "", timeout, cpaConfigMaxBytes)
+		if err != nil {
+			return err
+		}
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return notFoundError("当前 CPA 版本不支持全局代理接口")
+		}
+		var current string
+		if string(payload) != "null" && strings.TrimSpace(string(payload)) != "" {
+			if err := json.Unmarshal(payload, &current); err != nil {
+				return validationError("CPA 全局代理配置响应格式无效")
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"url": strings.TrimSpace(current)})
+		return nil
+	case http.MethodPut:
+		if !user.HasPermission(permissionProxiesManage) {
+			return forbiddenError(permissionRequiredMessage(permissionProxiesManage))
+		}
+		var payload struct {
+			URL         string  `json:"url"`
+			ExpectedURL *string `json:"expected_url"`
+		}
+		if err := decodeJSON(r, &payload); err != nil {
+			return validationError("全局代理参数无效")
+		}
+		newURL := strings.TrimSpace(payload.URL)
+		if newURL != "" && !validProxyServer(newURL) {
+			return validationError("代理服务器地址格式无效")
+		}
+		response, currentPayload, err := a.keeperRawRequest(r.Context(), cfg, http.MethodGet, path, nil, nil, "", timeout, cpaConfigMaxBytes)
+		if err != nil {
+			return err
+		}
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return notFoundError("当前 CPA 版本不支持全局代理接口")
+		}
+		revision := cpaConfigRevisionFromETag(response.Header.Get("ETag"))
+		if revision == "" {
+			return validationError("CPA V8 配置响应缺少有效版本，请检查 CPA Core 或反向代理配置")
+		}
+		var current string
+		if string(currentPayload) != "null" && strings.TrimSpace(string(currentPayload)) != "" {
+			if err := json.Unmarshal(currentPayload, &current); err != nil {
+				return validationError("CPA 全局代理配置响应格式无效")
+			}
+		}
+		current = strings.TrimSpace(current)
+		if payload.ExpectedURL != nil && current != strings.TrimSpace(*payload.ExpectedURL) {
+			return conflictError("全局代理已变化，请重新确认")
+		}
+		body, _ := json.Marshal(newURL)
+		response, _, err = a.keeperRawRequest(r.Context(), cfg, http.MethodPut, path, nil, body, "application/json", timeout, cpaConfigMaxBytes, http.Header{"If-Match": {revision}})
+		if response != nil && (response.StatusCode == http.StatusPreconditionFailed || response.StatusCode == http.StatusPreconditionRequired) {
+			return conflictError("CPA 配置已被修改，请刷新后重试")
+		}
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"url": newURL})
+		return nil
+	default:
+		return methodNotAllowed()
+	}
 }
 
 // Only inspect known proxy fields, never arbitrary headers or model metadata.

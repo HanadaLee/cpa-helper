@@ -6,7 +6,7 @@ func (a *App) handleCPAMCConfig(w http.ResponseWriter, r *http.Request) error {
 	if err := requireMethod(r, http.MethodGet); err != nil {
 		return err
 	}
-	if _, err := a.permissionUser(r.Context(), r, permissionCPAMCAccess); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionSettingsManage); err != nil {
 		return err
 	}
 	cfg, err := a.loadConfig(r.Context())

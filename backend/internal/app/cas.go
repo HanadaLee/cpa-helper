@@ -364,7 +364,7 @@ func (a *App) resolveCASUser(ctx context.Context, cfg AppConfig, profile casProf
 		user.Email = normalizeCASProfileValue(profile.Email, 320)
 		user.Avatar = normalizeCASProfileValue(profile.Avatar, 2048)
 		user.CASBound = true
-		if err := a.populateAuthUserRBAC(ctx, &user); err != nil {
+		if err := a.populateAuthUserPermissions(ctx, &user); err != nil {
 			return AuthUser{}, err
 		}
 		applyAuthUserConfig(&user, cfg, hash != nil && salt != nil)
@@ -407,9 +407,6 @@ func (a *App) resolveCASUser(ctx context.Context, cfg AppConfig, profile casProf
 		user.CASBound = true
 	} else {
 		id, _ := result.LastInsertId()
-		if err := a.assignRoleByKey(ctx, a.db, int(id), roleKeyMember); err != nil {
-			return AuthUser{}, err
-		}
 		user = AuthUser{
 			ID:        int(id),
 			Username:  profile.Username,
@@ -419,7 +416,7 @@ func (a *App) resolveCASUser(ctx context.Context, cfg AppConfig, profile casProf
 			CreatedAt: now,
 			CASBound:  true,
 		}
-		if err := a.populateAuthUserRBAC(ctx, &user); err != nil {
+		if err := a.populateAuthUserPermissions(ctx, &user); err != nil {
 			return AuthUser{}, err
 		}
 		a.invalidateUsageUsers()

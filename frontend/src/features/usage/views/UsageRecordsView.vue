@@ -37,6 +37,7 @@ import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 import { getUsageOptions, getUsageRecord, getUsageRecords } from '@/features/usage/api/usageApi'
 import UsageFilterBar from '@/features/usage/components/UsageFilterBar.vue'
 import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
+import { withLockedSourceOption } from '@/features/usage/utils/sourceLock'
 import type {
   RankingItem,
   UsageFilters,
@@ -169,6 +170,11 @@ const filterForm = reactive({
   endpoint: typeof route.query.endpoint === 'string' ? route.query.endpoint : null,
   failed: failedFromQuery(),
 })
+const sourceLabel = computed(() => (
+  typeof route.query.source_label === 'string' && route.query.source_label
+    ? route.query.source_label
+    : null
+))
 
 const quickRangeOptions = computed<Array<{ key: QuickRangeKey; label: string }>>(() => [
   { key: 'today', label: t('今日', 'Today') },
@@ -272,7 +278,12 @@ const selectOptions = computed(() => ({
     value: item.key,
   })),
   models: options.value.models.map((item) => ({ label: item, value: item })),
-  sources: options.value.sources.map((item) => ({ label: item.label, value: item.key })),
+  sources: withLockedSourceOption(
+    options.value.sources.map((item) => ({ label: item.label, value: item.key })),
+    filterForm.source_key,
+    sourceLabel.value,
+    t,
+  ),
   endpoints: options.value.endpoints.map((item) => ({ label: item, value: item })),
   userTags: (options.value.user_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
   resourceTags: (options.value.resource_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
@@ -445,6 +456,10 @@ function filtersToQuery(
     query.range = 'all'
   } else if (rangeKey) {
     query.quick_range = rangeKey
+  }
+  const currentSourceKey = typeof route.query.source_key === 'string' ? route.query.source_key : null
+  if (filters.source_key && filters.source_key === currentSourceKey && sourceLabel.value) {
+    query.source_label = sourceLabel.value
   }
   return query
 }

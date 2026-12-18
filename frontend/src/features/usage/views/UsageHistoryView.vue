@@ -28,6 +28,8 @@ import {
 } from '@lucide/vue'
 
 import { getUsageObservability, getUsageOptions, getUsageOverview } from '@/features/usage/api/usageApi'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
 import { getCurrentUserQuota } from '@/features/users/api/usersApi'
 import ChartPanel from '@/features/usage/components/ChartPanel.vue'
 import UsageFilterBar from '@/features/usage/components/UsageFilterBar.vue'
@@ -36,6 +38,7 @@ import UsageDashboardSkeleton from '@/features/usage/components/UsageDashboardSk
 import UsageObservabilitySection from '@/features/usage/components/UsageObservabilitySection.vue'
 import UsageTrendChart from '@/features/usage/components/UsageTrendChart.vue'
 import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
+import { withLockedSourceOption } from '@/features/usage/utils/sourceLock'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import type {
   DistributionItem,
@@ -119,6 +122,7 @@ const DISTRIBUTION_CHART_COLORS = [
 
 const route = useRoute()
 const router = useRouter()
+const { currentUser } = useCurrentUser()
 const message = toast
 const props = defineProps<Props>()
 const { currentLanguage, errorText, t } = useI18n()
@@ -317,6 +321,11 @@ const dateRange = ref<[number, number] | null>(
 const activeQuickRange = ref<QuickRangeKey | null>(
   inferredQuickRange ?? (initialDateRange === null ? 'today' : null),
 )
+const sourceLabel = computed(() => (
+  typeof route.query.source_label === 'string' && route.query.source_label
+    ? route.query.source_label
+    : null
+))
 const filterForm = reactive({
   user_id: numberFromQuery(route.query.user_id),
   user_tag_id: numberFromQuery(route.query.user_tag_id),
@@ -347,7 +356,12 @@ const selectOptions = computed(() => ({
     value: item.key,
   })),
   models: options.value.models.map((item) => ({ label: item, value: item })),
-  sources: options.value.sources.map((item) => ({ label: item.label, value: item.key })),
+  sources: withLockedSourceOption(
+    options.value.sources.map((item) => ({ label: item.label, value: item.key })),
+    filterForm.source_key,
+    sourceLabel.value,
+    t,
+  ),
   endpoints: options.value.endpoints.map((item) => ({ label: item, value: item })),
   userTags: (options.value.user_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
   resourceTags: (options.value.resource_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
@@ -355,7 +369,10 @@ const selectOptions = computed(() => ({
 
 const isAccountScope = computed(() => props.scope === 'account')
 const isAdminScope = computed(() => props.scope === 'admin')
-const canOpenRecords = computed(() => props.scope !== 'shared')
+const canOpenRecords = computed(() => (
+  props.scope === 'account'
+  || (props.scope === 'admin' && hasPermission(currentUser.value, PERMISSIONS.insightsRecordsRead))
+))
 const pageTitle = computed(() =>
   isAccountScope.value ? t('我的用量', 'My usage') : t('用量分析', 'Usage analytics'),
 )
@@ -509,6 +526,10 @@ function filtersToQuery(
   })
   if (quickRangeKey) {
     query.quick_range = quickRangeKey
+  }
+  const currentSourceKey = typeof route.query.source_key === 'string' ? route.query.source_key : null
+  if (filters.source_key && filters.source_key === currentSourceKey && sourceLabel.value) {
+    query.source_label = sourceLabel.value
   }
   return query
 }

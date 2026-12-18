@@ -164,6 +164,14 @@ export function updateResourceTag(id: number, payload: AccessResourceTagPayload)
   return apiClient.put<AccessSaveResponse<AccessResourceTag>>(`/access/resource-tags/${id}`, payload)
 }
 
+export function updateResourceTagAuthFiles(id: number, authFiles: string[]): Promise<AccessSaveResponse<AccessResourceTag>> {
+  return apiClient.put<AccessSaveResponse<AccessResourceTag>>(`/access/resource-tags/${id}/auth-files`, { auth_files: authFiles })
+}
+
+export function updateResourceTagUpstreams(id: number, upstreams: string[]): Promise<AccessSaveResponse<AccessResourceTag>> {
+  return apiClient.put<AccessSaveResponse<AccessResourceTag>>(`/access/resource-tags/${id}/upstreams`, { upstreams })
+}
+
 export function deleteResourceTag(id: number): Promise<{ sync: AccessSyncMeta }> {
   return apiClient.delete(`/access/resource-tags/${id}`)
 }

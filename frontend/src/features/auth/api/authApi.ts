@@ -5,15 +5,30 @@ import type {
   ChangeCredentialsPayload,
   FirstAdminSetupPayload,
   LoginPayload,
+  RoleSummary,
   SetupState,
 } from '@/shared/types/api'
 
-export function isAuthUser(value: unknown): value is AuthUser {
+function normalizeRole(value: unknown): RoleSummary | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (
+    typeof record.id !== 'number'
+    || typeof record.key !== 'string'
+    || typeof record.name !== 'string'
+    || typeof record.is_system !== 'boolean'
+  ) {
+    return null
+  }
+  return { id: record.id, key: record.key, name: record.name, is_system: record.is_system }
+}
+
+export function normalizeAuthUser(value: unknown): AuthUser | null {
   if (!value || typeof value !== 'object') {
-    return false
+    return null
   }
   const record = value as Record<string, unknown>
-  return (
+  if (!(
     typeof record.id === 'number' &&
     typeof record.username === 'string' &&
     typeof record.nickname === 'string' &&
@@ -26,14 +41,53 @@ export function isAuthUser(value: unknown): value is AuthUser {
     typeof record.must_change_password === 'boolean' &&
     typeof record.can_view_account_status === 'boolean' &&
     typeof record.can_view_usage_history === 'boolean'
-  )
+  )) {
+    return null
+  }
+  const legacyAdmin = record.is_admin === true
+  const hasRoles = Array.isArray(record.roles)
+  const roles = hasRoles
+    ? (record.roles as unknown[]).map(normalizeRole).filter((role): role is RoleSummary => role !== null)
+    : legacyAdmin
+      ? [{ id: 0, key: 'administrator', name: '管理员', is_system: true }]
+      : [{ id: 0, key: 'member', name: '普通用户', is_system: true }]
+  const permissions = Array.isArray(record.permissions)
+    ? record.permissions.filter((permission): permission is string => typeof permission === 'string')
+    : legacyAdmin
+      ? ['*']
+      : []
+  const isAdmin = legacyAdmin
+    || permissions.includes('*')
+    || roles.some(role => role.key === 'administrator')
+  return {
+    id: record.id,
+    username: record.username,
+    nickname: record.nickname,
+    email: record.email,
+    avatar: record.avatar,
+    created_at: record.created_at,
+    is_admin: isAdmin,
+    cas_bound: record.cas_bound,
+    oidc_bound: typeof record.oidc_bound === 'boolean' ? record.oidc_bound : false,
+    can_change_password: record.can_change_password,
+    must_change_password: record.must_change_password,
+    can_view_account_status: record.can_view_account_status,
+    can_view_usage_history: record.can_view_usage_history,
+    roles,
+    permissions,
+  }
+}
+
+export function isAuthUser(value: unknown): value is AuthUser {
+  return normalizeAuthUser(value) !== null
 }
 
 function toAuthUser(value: unknown): AuthUser {
-  if (!isAuthUser(value)) {
+  const user = normalizeAuthUser(value)
+  if (!user) {
     throw new Error(localize('登录状态缺少角色信息，请重启后端服务后重新登录', 'Your session is missing role information. Restart the backend and sign in again.'))
   }
-  return value
+  return user
 }
 
 export function login(payload: LoginPayload): Promise<AuthUser> {

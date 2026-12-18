@@ -119,8 +119,9 @@ import {
   uploadCodexKeeperAuthFiles,
 } from '@/features/codex-keeper/api/codexKeeperApi'
 import CodexKeeperLogsPanel from '@/features/codex-keeper/components/CodexKeeperLogsPanel.vue'
-import { listResourceTags, updateResourceTag, type AccessResourceTag } from '@/features/access/api/accessApi'
+import { listResourceTags, updateResourceTagAuthFiles, type AccessResourceTag } from '@/features/access/api/accessApi'
 import { regularAccessTags } from '@/features/access/accessTags'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import type {
   CodexKeeperAccount,
@@ -233,7 +234,11 @@ const message = toast
 const { credentialServerText, errorText, keeperStatusText, t } = useI18n()
 const { currentUser } = useCurrentUser()
 const router = useRouter()
-const canManageAccounts = computed(() => currentUser.value?.is_admin === true)
+const canManageAccounts = computed(() => hasPermission(currentUser.value, PERMISSIONS.credentialsManage))
+const canViewUsageInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsUsageRead))
+const canViewBillingInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsBillingRead))
+const canViewRecordInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsRecordsRead))
+const hasInsightShortcuts = computed(() => canViewUsageInsights.value || canViewBillingInsights.value || canViewRecordInsights.value)
 const accountPageTitle = computed(() =>
   canManageAccounts.value ? t('凭证管理', 'Credential Management') : t('凭证状态', 'Credential Status'),
 )
@@ -241,8 +246,13 @@ const accountTableScrollX = computed(() =>
   canManageAccounts.value ? accountManageTableScrollX : accountReadOnlyTableScrollX,
 )
 
-function openAdminShortcut(path: '/admin/usage' | '/admin/billing' | '/admin/records') {
-  void router.push(path)
+function openAdminShortcut(path: '/admin/usage' | '/admin/billing' | '/admin/records', account: CodexKeeperAccount) {
+  const query: Record<string, string> = {}
+  if (account.usage_source_key) {
+    query.source_key = account.usage_source_key
+    query.source_label = account.email?.trim() || account.name
+  }
+  void router.push({ path, query })
 }
 const isLoading = ref(false)
 const isBulkDeleting = ref(false)
@@ -2219,12 +2229,7 @@ async function updateAuthFileResourceTags(fileName: string, selectedTagIds: numb
     const authFiles = tag.auth_files.filter((name) => name.trim().toLowerCase() !== normalizedName)
     if (selected.has(tag.id)) authFiles.push(fileName)
     try {
-      const response = await updateResourceTag(tag.id, {
-        name: tag.name,
-        description: tag.description,
-        upstreams: normalizedStringList(tag.upstreams.map((ref) => ref.key)),
-        auth_files: normalizedStringList(authFiles),
-      })
+      const response = await updateResourceTagAuthFiles(tag.id, normalizedStringList(authFiles))
       if (response.sync.last_error) {
         syncErrors.push({ tag, message: response.sync.last_error })
       }
@@ -3526,9 +3531,6 @@ onBeforeUnmount(() => {
                       <DropdownMenuContent align="end" :side-offset="4" class="w-40">
                         <DropdownMenuGroup>
                           <DropdownMenuItem @select="openDetail(row)"><Eye /><span>{{ t('详情', 'Details') }}</span></DropdownMenuItem>
-                          <DropdownMenuItem @select="openAdminShortcut('/admin/usage')"><BarChart3 /><span>{{ t('用量分析', 'Usage Analytics') }}</span></DropdownMenuItem>
-                          <DropdownMenuItem @select="openAdminShortcut('/admin/billing')"><ReceiptText /><span>{{ t('费用核算', 'Cost Accounting') }}</span></DropdownMenuItem>
-                          <DropdownMenuItem @select="openAdminShortcut('/admin/records')"><List /><span>{{ t('请求明细', 'Request Records') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openAuthFileEditor(row)">
                             <FileCog data-icon="inline-start" />
                             <span>{{ t('认证文件管理', 'Auth File Management') }}</span>
@@ -3537,6 +3539,12 @@ onBeforeUnmount(() => {
                             <SlidersHorizontal data-icon="inline-start" />
                             <span>{{ t('修改优先级', 'Change Priority') }}</span>
                           </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator v-if="hasInsightShortcuts && row.usage_source_key" />
+                        <DropdownMenuGroup v-if="hasInsightShortcuts && row.usage_source_key">
+                          <DropdownMenuItem v-if="canViewUsageInsights" @select="openAdminShortcut('/admin/usage', row)"><BarChart3 /><span>{{ t('用量分析', 'Usage Analytics') }}</span></DropdownMenuItem>
+                          <DropdownMenuItem v-if="canViewBillingInsights" @select="openAdminShortcut('/admin/billing', row)"><ReceiptText /><span>{{ t('费用核算', 'Cost Accounting') }}</span></DropdownMenuItem>
+                          <DropdownMenuItem v-if="canViewRecordInsights" @select="openAdminShortcut('/admin/records', row)"><List /><span>{{ t('请求明细', 'Request Records') }}</span></DropdownMenuItem>
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator v-if="isCredentialMutable(row)" />
                         <DropdownMenuGroup v-if="isCredentialMutable(row)">

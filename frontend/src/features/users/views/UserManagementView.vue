@@ -57,13 +57,16 @@ import {
 } from '@/features/users/api/usersApi'
 import QuotaCardsPanel from '@/features/quota/components/QuotaCardsPanel.vue'
 import QuotaProgress from '@/features/quota/components/QuotaProgress.vue'
-import { getSettings } from '@/features/settings/api/settingsApi'
+import { getUserDefaults } from '@/features/settings/api/settingsApi'
 import { resetQuotas, revokeQuotaCards } from '@/features/quota/api/quotaApi'
 import { listUserTags, type AccessUserTag } from '@/features/access/api/accessApi'
 import { regularAccessTags } from '@/features/access/accessTags'
+import { hasPermission, orderRoles, PERMISSIONS, roleDisplayDescription, roleDisplayName } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
+import { listRbacRoles } from '@/features/rbac/api/rbacApi'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { useI18n } from '@/shared/i18n'
-import type { UserSummary } from '@/shared/types/api'
+import type { RbacRole, RoleSummary, UserPayload, UserSummary } from '@/shared/types/api'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 import { formatCompact, formatDateTime, formatInteger } from '@/shared/utils/format'
@@ -76,15 +79,19 @@ const cardsUserId = ref<number | undefined>()
 const quotaBusy = ref(false)
 const allUsersSelected = computed(() => pagedUsers.value.length > 0 && pagedUsers.value.every(user => selectedUsers.value.includes(user.id)))
 const { errorText, t } = useI18n()
+const { currentUser } = useCurrentUser()
+const canManageUserRoles = computed(() => hasPermission(currentUser.value, PERMISSIONS.rbacManage))
 const isLoading = ref(false)
 const isSavingUser = ref(false)
 const users = ref<UserSummary[]>([])
 const userTags = ref<AccessUserTag[]>([])
+const availableRoles = ref<RbacRole[]>([])
+const editingUserRoles = ref<RoleSummary[]>([])
 const editorVisible = ref(false)
 const editingUserId = ref<number | null>(null)
 const userAccount = ref('')
 const userPassword = ref('')
-const isUserAdmin = ref(false)
+const userRoleIds = ref<number[]>([])
 const userEnabled = ref(true)
 const originalUserEnabled = ref(true)
 const userNickname = ref('')
@@ -99,7 +106,9 @@ const tagFilter = ref('all')
 const page = ref(1)
 const pageSize = ref(10)
 const pageSizeOptions = [10, 20, 50, 100]
-const isEditingFirstUser = computed(() => editingUserId.value === 1)
+const roleOptions = computed(() => (
+  canManageUserRoles.value ? availableRoles.value : editingUserRoles.value
+))
 
 function userLabel(row: UserSummary): string {
   return row.nickname.trim() || row.username.trim() || t('未知用户', 'Unknown user')
@@ -197,7 +206,8 @@ function resetEditor() {
   editingUserId.value = null
   userAccount.value = ''
   userPassword.value = ''
-  isUserAdmin.value = false
+  userRoleIds.value = []
+  editingUserRoles.value = []
   userEnabled.value = true
   originalUserEnabled.value = true
   userNickname.value = ''
@@ -212,14 +222,18 @@ async function openCreateUser() {
   resetEditor()
   userPassword.value = 'password'
   try {
-    const settings = await getSettings()
-    quotaDailyEnabled.value = !settings.new_user_quota_unlimited
-    quotaWeeklyEnabled.value = !settings.new_user_quota_unlimited
-    quotaDailyUsd.value = settings.new_user_quota_daily_usd
-    quotaWeeklyUsd.value = settings.new_user_quota_weekly_usd
+    const defaults = await getUserDefaults()
+    quotaDailyEnabled.value = !defaults.new_user_quota_unlimited
+    quotaWeeklyEnabled.value = !defaults.new_user_quota_unlimited
+    quotaDailyUsd.value = defaults.new_user_quota_daily_usd
+    quotaWeeklyUsd.value = defaults.new_user_quota_weekly_usd
   } catch (error) {
     message.error(errorText(error, '加载默认配额失败', 'Failed to load default quotas'))
     return
+  }
+  if (canManageUserRoles.value) {
+    const memberRole = availableRoles.value.find(role => role.key === 'member')
+    if (memberRole) userRoleIds.value = [memberRole.id]
   }
   editorVisible.value = true
 }
@@ -228,7 +242,8 @@ function editUser(row: UserSummary) {
   editingUserId.value = row.id
   userAccount.value = row.username
   userPassword.value = ''
-  isUserAdmin.value = row.id === 1 ? true : row.is_admin
+  userRoleIds.value = orderRoles(row.roles).map(role => role.id).filter(id => id > 0)
+  editingUserRoles.value = orderRoles(userRoles(row))
   userEnabled.value = !isUserDisabled(row)
   originalUserEnabled.value = userEnabled.value
   userNickname.value = row.nickname
@@ -243,12 +258,16 @@ function editUser(row: UserSummary) {
 async function refresh() {
   isLoading.value = true
   try {
-    const [userList, tagResponse] = await Promise.all([
+    const [userList, tagResponse, roleResponse] = await Promise.all([
       listUsers(),
       listUserTags().catch(() => ({ items: [], sync: { last_success_at: null, last_error: '', updated_at: null } })),
+      canManageUserRoles.value
+        ? listRbacRoles().catch(() => ({ items: [], permissions: [] }))
+        : Promise.resolve({ items: [], permissions: [] }),
     ])
     users.value = userList
     userTags.value = Array.isArray(tagResponse.items) ? regularAccessTags(tagResponse.items) : []
+    availableRoles.value = Array.isArray(roleResponse.items) ? roleResponse.items : []
     const lastPage = Math.max(1, Math.ceil(filteredUsers.value.length / pageSize.value))
     page.value = Math.min(page.value, lastPage)
   } catch (error) {
@@ -284,10 +303,10 @@ async function saveUser() {
     const payload = {
       username,
       password: password || undefined,
-      is_admin: isEditingFirstUser.value ? true : isUserAdmin.value,
       nickname,
       tag_ids: [...userTagIds.value],
-    }
+      ...(canManageUserRoles.value ? { role_ids: [...userRoleIds.value] } : {}),
+    } satisfies UserPayload
     const saved =
       editingUserId.value !== null
         ? await updateUser(editingUserId.value, payload)
@@ -296,7 +315,7 @@ async function saveUser() {
       weekly_quota_usd: quotaWeeklyEnabled.value ? quotaWeeklyUsd.value : null,
       daily_quota_usd: quotaDailyEnabled.value ? quotaDailyUsd.value : null,
     })
-    if (isEditing && !isEditingFirstUser.value && userEnabled.value !== originalUserEnabled.value) {
+    if (isEditing && userEnabled.value !== originalUserEnabled.value) {
       if (userEnabled.value) await enableUser(saved.id)
       else await disableUser(saved.id)
     }
@@ -321,6 +340,20 @@ function toggleUserTag(tagId: number, checked: boolean | 'indeterminate') {
   } else {
     userTagIds.value = userTagIds.value.filter(id => id !== tagId)
   }
+}
+
+function toggleUserRole(roleId: number, checked: boolean | 'indeterminate') {
+  if (!canManageUserRoles.value) return
+  if (checked === true) {
+    if (!userRoleIds.value.includes(roleId)) userRoleIds.value.push(roleId)
+  } else {
+    userRoleIds.value = userRoleIds.value.filter(id => id !== roleId)
+  }
+}
+
+function userRoles(row: UserSummary) {
+  if (row.roles?.length) return orderRoles(row.roles)
+  return [{ id: 0, key: row.is_admin ? 'administrator' : 'member', name: row.is_admin ? '管理员' : '普通用户', is_system: true }]
 }
 
 function selectPage(checked: boolean | 'indeterminate') {
@@ -441,9 +474,15 @@ onMounted(refresh)
             </TableCell>
             <TableCell>
               <div class="metric-stack is-compact">
-                <Badge :variant="row.is_admin ? 'default' : 'secondary'">
-                  {{ row.is_admin ? t('管理员', 'Admin') : t('普通用户', 'Standard user') }}
-                </Badge>
+                <div class="flex flex-wrap gap-1">
+                  <Badge
+                    v-for="role in userRoles(row)"
+                    :key="`${role.id}-${role.key}`"
+                    :variant="role.key === 'administrator' ? 'default' : 'secondary'"
+                  >
+                    {{ roleDisplayName(role, t) }}
+                  </Badge>
+                </div>
                 <Badge :variant="isUserDisabled(row) ? 'destructive' : 'outline'">
                   {{ isUserDisabled(row) ? t('已禁用', 'Disabled') : t('启用中', 'Enabled') }}
                 </Badge>
@@ -584,15 +623,45 @@ onMounted(refresh)
               </Field>
             </FieldGroup>
 
-            <Field orientation="horizontal" class="switch-setting" :data-disabled="isEditingFirstUser || undefined">
-              <FieldContent>
-                <FieldLabel for="user-admin">{{ t('管理员权限', 'Administrator access') }}</FieldLabel>
-                <FieldDescription>
-                  {{ t('管理员可以管理用户、价格、上游和系统设置。', 'Administrators can manage users, prices, upstreams, and system settings.') }}
-                </FieldDescription>
-              </FieldContent>
-              <Switch id="user-admin" v-model="isUserAdmin" :disabled="isEditingFirstUser" />
-            </Field>
+            <FieldSet>
+              <FieldLegend>{{ t('平台角色', 'Platform roles') }}</FieldLegend>
+              <FieldDescription>
+                {{ canManageUserRoles
+                  ? t('一个用户可以分配多个角色，权限取并集。', 'A user can have multiple roles; effective permissions are combined.')
+                  : t('当前账号没有分配用户角色的权限，仅可查看已有角色。', 'This account cannot assign user roles and can only view existing roles.') }}
+              </FieldDescription>
+              <div v-if="roleOptions.length" class="grid gap-2 sm:grid-cols-2">
+                <label
+                  v-for="role in roleOptions"
+                  :key="role.id"
+                  class="flex items-start gap-3 rounded-lg border px-3 py-2"
+                  :class="canManageUserRoles ? 'cursor-pointer hover:bg-muted/50' : 'opacity-70'"
+                >
+                  <Checkbox
+                    :model-value="userRoleIds.includes(role.id)"
+                    :disabled="isSavingUser || !canManageUserRoles"
+                    :aria-label="t(`为用户分配 ${roleDisplayName(role, t)} 角色`, `Assign ${roleDisplayName(role, t)}`)"
+                    @update:model-value="toggleUserRole(role.id, $event)"
+                  />
+                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span class="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                      {{ roleDisplayName(role, t) }}
+                      <Badge v-if="role.is_system" variant="outline" class="text-[10px]">{{ t('内置', 'Built-in') }}</Badge>
+                    </span>
+                    <span class="truncate text-xs text-muted-foreground">{{ roleDisplayDescription(role, t) }}</span>
+                  </span>
+                </label>
+              </div>
+              <Alert v-else>
+                <AlertDescription>
+                  {{ canManageUserRoles
+                    ? t('暂无可分配的角色，请先在「角色管理」中创建。', 'No roles are available. Create one in Role Management first.')
+                    : editingUserId !== null
+                      ? t('该用户当前没有分配角色。', 'This user has no assigned roles.')
+                      : t('新建用户将默认分配普通用户角色。', 'New users receive the standard user role by default.') }}
+                </AlertDescription>
+              </Alert>
+            </FieldSet>
 
             <FieldSet>
               <FieldLegend>{{ t('用户标签', 'User tags') }}</FieldLegend>
@@ -623,7 +692,7 @@ onMounted(refresh)
               </Alert>
             </FieldSet>
 
-            <Field v-if="editingUserId !== null && !isEditingFirstUser" orientation="horizontal" class="switch-setting">
+            <Field v-if="editingUserId !== null" orientation="horizontal" class="switch-setting">
               <FieldContent>
                 <FieldLabel for="user-enabled">{{ t('启用账号', 'Account enabled') }}</FieldLabel>
                 <FieldDescription>

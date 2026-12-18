@@ -48,8 +48,8 @@ type repricingSelection struct {
 }
 
 func (a *App) handleUsageRepricing(w http.ResponseWriter, r *http.Request, admin *AuthUser, filters UsageFilters) error {
-	if !admin.IsAdmin || filters.Scope != "admin" {
-		return forbiddenError("只有管理员可以补计费用")
+	if !admin.HasPermission(permissionInsightsBillingReprice) || filters.Scope != "admin" {
+		return forbiddenError(permissionRequiredMessage(permissionInsightsBillingReprice))
 	}
 	if filters.Start == nil || filters.End == nil {
 		return validationError("请指定补计起止时间")

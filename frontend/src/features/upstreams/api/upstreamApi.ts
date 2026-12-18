@@ -49,6 +49,7 @@ export interface UpstreamUsageModel {
 }
 
 export interface UpstreamUsageRow {
+  source_key?: string
   records: number
   failed_records: number
   input_tokens: number

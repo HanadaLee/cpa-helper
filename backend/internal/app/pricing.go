@@ -133,7 +133,7 @@ type modelCatalogAPIKey struct {
 }
 
 func (a *App) handleModelPrices(w http.ResponseWriter, r *http.Request) error {
-	if _, err := a.adminUser(r.Context(), r); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 		return err
 	}
 	switch r.Method {
@@ -166,7 +166,7 @@ func (a *App) handleModelPrices(w http.ResponseWriter, r *http.Request) error {
 func (a *App) handleModelPriceByPath(w http.ResponseWriter, r *http.Request) error {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/model-prices/"), "/")
 	if path == "sync/models-dev" {
-		if _, err := a.adminUser(r.Context(), r); err != nil {
+		if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 			return err
 		}
 		if err := requireMethod(r, http.MethodPost); err != nil {
@@ -175,31 +175,31 @@ func (a *App) handleModelPriceByPath(w http.ResponseWriter, r *http.Request) err
 		return a.handleSyncModelsDevPrices(w, r)
 	}
 	if path == "sync-proxy" {
-		if _, err := a.adminUser(r.Context(), r); err != nil {
+		if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 			return err
 		}
 		return a.handlePricingSyncProxySettings(w, r)
 	}
 	if path == "holiday-calendar" {
-		if _, err := a.adminUser(r.Context(), r); err != nil {
+		if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 			return err
 		}
 		return a.handlePricingHolidayCalendar(w, r)
 	}
 	if path == "holiday-calendar/sync" {
-		if _, err := a.adminUser(r.Context(), r); err != nil {
+		if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 			return err
 		}
 		return a.handlePricingHolidayCalendarSync(w, r)
 	}
 	if path == "holiday-calendar/settings" {
-		if _, err := a.adminUser(r.Context(), r); err != nil {
+		if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 			return err
 		}
 		return a.handlePricingCalendarSettings(w, r)
 	}
 	if path == "catalog" {
-		if _, err := a.adminUser(r.Context(), r); err != nil {
+		if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 			return err
 		}
 		if err := requireMethod(r, http.MethodGet); err != nil {
@@ -220,7 +220,7 @@ func (a *App) handleModelPriceByPath(w http.ResponseWriter, r *http.Request) err
 		}
 		return a.handleQuotaMultiplierHistory(w, r, id)
 	}
-	if _, err := a.adminUser(r.Context(), r); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionModelsManage); err != nil {
 		return err
 	}
 	idText := path

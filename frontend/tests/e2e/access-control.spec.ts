@@ -104,14 +104,14 @@ test('sidebar fits full navigation at review height and scrolls internally witho
   const navigation = sidebar.locator('[data-navigation="true"]')
   const header = sidebar.locator('[data-sidebar="header"]')
   const footer = sidebar.locator('[data-sidebar="footer"]')
-  await expect(navigation).toHaveCount(17)
+  await expect(navigation).toHaveCount(18)
   await expect.poll(() => menu.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true)
   await expect.poll(() => navigation.evaluateAll(elements => elements.every(element => {
     const bounds = element.getBoundingClientRect()
     return bounds.top >= 0 && bounds.bottom <= window.innerHeight
   }))).toBe(true)
   expect(await navigation.evaluateAll(elements => [...new Set(elements.map(element => `${getComputedStyle(element).fontSize}/${element.getBoundingClientRect().height}`))])).toEqual(['14px/32'])
-  expect(await sidebar.locator('[data-sidebar="group-label"]').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))).toEqual([24, 24, 24, 24, 24])
+  expect(await sidebar.locator('[data-sidebar="group-label"]').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height))).toEqual([20, 20, 20, 20, 20])
   await page.screenshot({ path: 'test-results/sidebar-review-821.png', animations: 'disabled' })
 
   await page.setViewportSize({ width: 1012, height: 640 })
@@ -135,7 +135,7 @@ test('sidebar fits full navigation at review height and scrolls internally witho
 
   await menu.evaluate(element => { element.scrollTop = 0 })
   await navigation.first().focus()
-  for (let index = 1; index < 17; index += 1) {
+  for (let index = 1; index < 18; index += 1) {
     await page.keyboard.press('Tab')
   }
   await expect(navigation.last()).toBeFocused()

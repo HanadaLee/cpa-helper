@@ -7,6 +7,7 @@ const ADMIN_FILTER_KEYS = [
   'user_id',
   'model',
   'source_key',
+  'source_label',
   'user_tag_id',
   'resource_tag_id',
   'endpoint',

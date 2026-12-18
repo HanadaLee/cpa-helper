@@ -1,5 +1,12 @@
 import { apiClient } from '@/shared/api/apiClient'
-import type { BrandingResponse, CollectorStatus, SettingsResponse, SettingsUpdatePayload } from '@/shared/types/api'
+import type {
+  BrandingResponse,
+  CollectorStatus,
+  CPAMCConfigResponse,
+  SettingsResponse,
+  SettingsUpdatePayload,
+  UserDefaultsResponse,
+} from '@/shared/types/api'
 
 export interface CPAConfigResponse {
   content: string
@@ -117,6 +124,14 @@ export function getBranding(): Promise<BrandingResponse> {
 
 export function getSettings(): Promise<SettingsResponse> {
   return apiClient.get<SettingsResponse>('/settings')
+}
+
+export function getUserDefaults(): Promise<UserDefaultsResponse> {
+  return apiClient.get<UserDefaultsResponse>('/settings/user-defaults')
+}
+
+export function getCPAMCConfig(): Promise<CPAMCConfigResponse> {
+  return apiClient.get<CPAMCConfigResponse>('/cpamc/config')
 }
 
 export function updateSettings(payload: SettingsUpdatePayload): Promise<SettingsResponse> {

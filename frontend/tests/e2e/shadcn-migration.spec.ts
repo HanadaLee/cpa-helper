@@ -5,6 +5,7 @@ const adminRoutes = [
   ['/admin/usage', /用量分析|Usage Analytics/i],
   ['/admin/records', /请求明细|Request Records/i],
   ['/admin/users', /用户管理|Users/i],
+  ['/admin/roles', /角色管理|Role Management/i],
   ['/admin/tags', /标签管理|Tag Management/i],
   ['/admin/access-policies', /授权策略|Authorization Policies/i],
   ['/admin/models', /模型管理|Model Management/i],
@@ -870,10 +871,8 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.getByRole('button', { name: /打开 .*操作菜单|Open actions for/ })).toHaveCount(0)
   await page.getByRole('button', { name: /增加用户|Add user/ }).click()
   await expect(page.getByText(/增加用户|Add user/, { exact: true }).last()).toBeVisible()
-  const adminSwitch = page.locator('button[role="switch"]').first()
-  await adminSwitch.click()
-  await expect(adminSwitch).toHaveAttribute('data-state', 'checked')
-  await expect(adminSwitch.locator('[data-slot="switch-thumb"]')).toHaveCSS('border-top-width', '1px')
+  const defaultRoleCheckbox = page.getByRole('checkbox', { name: /为用户分配 .*角色|Assign .*/ }).first()
+  await expect(defaultRoleCheckbox).toBeChecked()
   await page.getByRole('button', { name: /取消|Cancel/ }).click()
 
   const usageRecordFixture = {

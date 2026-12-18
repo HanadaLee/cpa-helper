@@ -181,6 +181,9 @@ func (a *App) handleSetupFirstAdmin(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	id, _ := result.LastInsertId()
+	if err := a.assignRoleByKey(r.Context(), tx, int(id), roleKeyAdministrator); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -191,16 +194,19 @@ func (a *App) handleSetupFirstAdmin(w http.ResponseWriter, r *http.Request) erro
 	if err := setSessionCookie(w, int(id), cfg.SessionSecret); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, AuthUser{
-		ID:                   int(id),
-		Username:             username,
-		Nickname:             nickname,
-		CreatedAt:            now,
-		IsAdmin:              true,
-		CanChangePassword:    true,
-		CanViewAccountStatus: true,
-		CanViewUsageHistory:  true,
-	})
+	user := AuthUser{
+		ID:                int(id),
+		Username:          username,
+		Nickname:          nickname,
+		CreatedAt:         now,
+		IsAdmin:           true,
+		CanChangePassword: true,
+	}
+	if err := a.populateAuthUserRBAC(r.Context(), &user); err != nil {
+		return err
+	}
+	applyAuthUserConfig(&user, cfg, true)
+	writeJSON(w, http.StatusOK, user)
 	return nil
 }
 
@@ -307,6 +313,9 @@ func (a *App) userCredentialsByUsername(ctx context.Context, username string) (A
 		&user.OIDCBound,
 	)
 	if err != nil {
+		return AuthUser{}, nil, nil, false, err
+	}
+	if err := a.populateAuthUserRBAC(ctx, &user); err != nil {
 		return AuthUser{}, nil, nil, false, err
 	}
 	return user, nullableString(passwordHash), nullableString(passwordSalt), disabledAt.Valid, nil
@@ -435,7 +444,7 @@ type modelRequestTestResponse struct {
 }
 
 func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) error {
-	if _, err := a.adminUser(r.Context(), r); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionSettingsManage); err != nil {
 		return err
 	}
 	switch r.Method {
@@ -1081,7 +1090,7 @@ func (a *App) handleCollectorStatus(w http.ResponseWriter, r *http.Request) erro
 	if err := requireMethod(r, http.MethodGet); err != nil {
 		return err
 	}
-	if _, err := a.adminUser(r.Context(), r); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionSettingsManage); err != nil {
 		return err
 	}
 	state, err := a.collectorState(r.Context())

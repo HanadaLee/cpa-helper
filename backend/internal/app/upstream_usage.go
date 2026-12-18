@@ -45,6 +45,7 @@ type upstreamUsageRow struct {
 	BaseCostUSD     float64              `json:"base_cost_usd"`
 	UnpricedRecords int64                `json:"unpriced_records"`
 	Ambiguous       bool                 `json:"ambiguous"`
+	SourceKey       string               `json:"source_key,omitempty"`
 	Trends          []upstreamUsageTrend `json:"trends"`
 	Models          []upstreamUsageModel `json:"models"`
 }
@@ -276,6 +277,12 @@ func newUpstreamUsageCatalog(snapshot upstreamSectionsSnapshot) *upstreamUsageCa
 			if !ok || item == nil {
 				continue
 			}
+			sourceKeys := upstreamUsageSourceKeys(section, item)
+			if len(sourceKeys) == 1 {
+				for sourceKey := range sourceKeys {
+					rows[i].SourceKey = sourceKey
+				}
+			}
 
 			authIndexes := map[string]struct{}{}
 			addAuthIndex := func(raw any) {
@@ -314,7 +321,7 @@ func newUpstreamUsageCatalog(snapshot upstreamSectionsSnapshot) *upstreamUsageCa
 			// Hash fallback is limited to unindexed rows. An indexed native row
 			// must never collapse a different endpoint that reuses an API key.
 			if len(authIndexes) == 0 {
-				for sourceKey := range upstreamUsageSourceKeys(section, item) {
+				for sourceKey := range sourceKeys {
 					catalog.bySourceKey[sourceKey] = appendUniqueUpstreamUsageAccumulator(catalog.bySourceKey[sourceKey], acc)
 				}
 			}

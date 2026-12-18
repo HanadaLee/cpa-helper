@@ -13,6 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 import { Spinner } from '@/components/ui/spinner'
 import { getSetupState, login, setupFirstAdmin } from '@/features/auth/api/authApi'
 import AuthShell from '@/features/auth/components/AuthShell.vue'
+import { homePathForUser } from '@/features/auth/permissions'
 import { setCurrentUser } from '@/features/auth/state/currentUser'
 import { useI18n } from '@/shared/i18n'
 
@@ -72,12 +73,12 @@ async function handleSubmit() {
         nickname: form.nickname,
       })
       setCurrentUser(user)
-      homePath = user.is_admin ? '/admin/usage' : '/account/usage'
+      homePath = homePathForUser(user)
       toast.success(t('管理员账号已创建', 'Admin account created'))
     } else {
       const user = await login({ username: form.username, password: form.password })
       setCurrentUser(user)
-      homePath = user.is_admin ? '/admin/usage' : '/account/usage'
+      homePath = homePathForUser(user)
       toast.success(t('登录成功', 'Signed in'))
     }
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : homePath

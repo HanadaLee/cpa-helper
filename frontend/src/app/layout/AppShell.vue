@@ -53,11 +53,13 @@ import {
   ReceiptText,
   Settings,
   Sun,
+  UserCog,
   UserRound,
   Users,
 } from '@lucide/vue'
 
-import { getMe, isAuthUser, logout } from '@/features/auth/api/authApi'
+import { getMe, logout, normalizeAuthUser } from '@/features/auth/api/authApi'
+import { hasPermission, orderRoles, PERMISSIONS, roleDisplayName } from '@/features/auth/permissions'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import { usageFilterNavigationQuery } from '@/features/usage/utils/filterNavigation'
 import { brandName, brandSubtitle } from '@/app/state/branding'
@@ -106,8 +108,8 @@ onMounted(() => {
 })
 
 function handleAccountUpdated(event: Event) {
-  const nextUser = (event as CustomEvent<unknown>).detail
-  if (isAuthUser(nextUser)) {
+  const nextUser = normalizeAuthUser((event as CustomEvent<unknown>).detail)
+  if (nextUser) {
     setCurrentUser(nextUser)
     hasLoadedUser.value = true
     return
@@ -124,6 +126,7 @@ interface NavigationItem {
   label: string
   key: string
   icon: Component
+  permission?: string
 }
 
 interface NavigationSection {
@@ -135,42 +138,50 @@ const adminNavigationSections = computed<NavigationSection[]>(() => [
   {
     label: t('洞察', 'Insights'),
     items: [
-      { label: t('用量分析', 'Usage Analytics'), key: '/admin/usage', icon: BarChart3 },
-      { label: t('费用核算', 'Cost Accounting'), key: '/admin/billing', icon: ReceiptText },
-      { label: t('请求明细', 'Request Records'), key: '/admin/records', icon: List },
+      { label: t('用量分析', 'Usage Analytics'), key: '/admin/usage', icon: BarChart3, permission: PERMISSIONS.insightsUsageRead },
+      { label: t('费用核算', 'Cost Accounting'), key: '/admin/billing', icon: ReceiptText, permission: PERMISSIONS.insightsBillingRead },
+      { label: t('请求明细', 'Request Records'), key: '/admin/records', icon: List, permission: PERMISSIONS.insightsRecordsRead },
     ],
   },
   {
     label: t('访问控制', 'Access Control'),
     items: [
-      { label: t('用户管理', 'Users'), key: '/admin/users', icon: Users },
-      { label: t('标签管理', 'Tag Management'), key: '/admin/tags', icon: Tags },
-      { label: t('授权策略', 'Authorization Policies'), key: '/admin/access-policies', icon: ShieldCheck },
+      { label: t('用户管理', 'Users'), key: '/admin/users', icon: Users, permission: PERMISSIONS.usersManage },
+      { label: t('角色管理', 'Roles'), key: '/admin/roles', icon: UserCog, permission: PERMISSIONS.rbacManage },
+      { label: t('标签管理', 'Tag Management'), key: '/admin/tags', icon: Tags, permission: PERMISSIONS.accessManage },
+      { label: t('授权策略', 'Authorization Policies'), key: '/admin/access-policies', icon: ShieldCheck, permission: PERMISSIONS.accessManage },
     ],
   },
   {
     label: t('网关资源', 'Gateway Resources'),
     items: [
-      { label: t('模型管理', 'Model Management'), key: '/admin/models', icon: Boxes },
-      { label: t('上游管理', 'Upstreams'), key: '/admin/upstreams', icon: Network },
-      { label: t('凭证管理', 'Credential Management'), key: '/admin/credential-mgmt', icon: ListChecks },
-      { label: t('代理管理', 'Proxy Management'), key: '/admin/proxies', icon: Waypoints },
-      { label: 'CPAMC', key: '/admin/cpamc', icon: Monitor },
+      { label: t('模型管理', 'Model Management'), key: '/admin/models', icon: Boxes, permission: PERMISSIONS.modelsManage },
+      { label: t('上游管理', 'Upstreams'), key: '/admin/upstreams', icon: Network, permission: PERMISSIONS.upstreamsManage },
+      { label: t('凭证管理', 'Credential Management'), key: '/admin/credential-mgmt', icon: ListChecks, permission: PERMISSIONS.credentialsManage },
+      { label: t('代理管理', 'Proxy Management'), key: '/admin/proxies', icon: Waypoints, permission: PERMISSIONS.proxiesManage },
+      { label: 'CPAMC', key: '/admin/cpamc', icon: Monitor, permission: PERMISSIONS.cpamcAccess },
     ],
   },
   {
     label: t('系统', 'System'),
     items: [
-      { label: t('系统设置', 'System Settings'), key: '/admin/settings', icon: Settings },
+      { label: t('系统设置', 'System Settings'), key: '/admin/settings', icon: Settings, permission: PERMISSIONS.settingsManage },
     ],
   },
-])
+].map(section => ({
+  ...section,
+  items: section.items.filter(item => hasPermission(currentUser.value, item.permission ?? '')),
+})).filter(section => section.items.length > 0))
 
 const showAccountStatusForUser = computed(
-  () => currentUser.value?.is_admin === false && currentUser.value.can_view_account_status,
+  () => currentUser.value
+    ? !hasPermission(currentUser.value, PERMISSIONS.credentialsManage) && currentUser.value.can_view_account_status
+    : false,
 )
 const showUsageHistoryForUser = computed(
-  () => currentUser.value?.is_admin === false && currentUser.value.can_view_usage_history,
+  () => currentUser.value
+    ? !hasPermission(currentUser.value, PERMISSIONS.insightsUsageRead) && currentUser.value.can_view_usage_history
+    : false,
 )
 
 const accountMenuItems = computed<NavigationItem[]>(() => [
@@ -187,16 +198,15 @@ const accountMenuItems = computed<NavigationItem[]>(() => [
     : []),
 ])
 
-const isAdmin = computed(() => {
+const roleText = computed(() => {
   if (currentUser.value) {
-    return currentUser.value.is_admin
+    const roles = orderRoles(currentUser.value.roles)
+    if (roles.length) return roles.map(role => roleDisplayName(role, t)).join(' / ')
+    return currentUser.value.is_admin ? t('管理员', 'Admin') : t('普通用户', 'User')
   }
-  if (!hasLoadedUser.value) {
-    return route.path.startsWith('/admin')
-  }
-  return false
+  if (!hasLoadedUser.value && route.path.startsWith('/admin')) return t('管理员', 'Admin')
+  return t('普通用户', 'User')
 })
-const roleText = computed(() => (isAdmin.value ? t('管理员', 'Admin') : t('普通用户', 'User')))
 const accountText = computed(() => currentUser.value?.nickname?.trim() || currentUser.value?.username || t('当前账号', 'Current account'))
 const accountSecondaryText = computed(() => currentUser.value?.email?.trim() || currentUser.value?.username || roleText.value)
 const avatarInitials = computed(() => {
@@ -205,7 +215,7 @@ const avatarInitials = computed(() => {
 })
 
 const navigationSections = computed<NavigationSection[]>(() => [
-  ...(isAdmin.value ? adminNavigationSections.value : []),
+  ...adminNavigationSections.value,
   { label: t('我的网关', 'My Gateway'), items: accountMenuItems.value },
 ])
 const leafMenuOptions = computed(() => navigationSections.value.flatMap(section => section.items))
@@ -328,8 +338,8 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
       </SidebarHeader>
 
       <SidebarContent class="sider-menu overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto">
-        <SidebarGroup v-for="section in navigationSections" :key="section.label" class="px-2 py-px">
-          <SidebarGroupLabel class="h-6 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-6">{{ section.label }}</SidebarGroupLabel>
+        <SidebarGroup v-for="section in navigationSections" :key="section.label" class="px-2 py-0">
+          <SidebarGroupLabel class="h-5 overflow-hidden whitespace-nowrap group-data-[collapsible=icon]:-mt-5">{{ section.label }}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem v-for="item in section.items" :key="item.key">

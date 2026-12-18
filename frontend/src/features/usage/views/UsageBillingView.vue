@@ -13,9 +13,12 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { exportUsageBilling, getUsageBilling, getUsageOptions } from '@/features/usage/api/usageApi'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
 import UsageFilterBar from '@/features/usage/components/UsageFilterBar.vue'
 import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDialog.vue'
 import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
+import { withLockedSourceOption } from '@/features/usage/utils/sourceLock'
 import { useI18n } from '@/shared/i18n'
 import type { UsageBillingItem, UsageBillingResponse, UsageFilters, UsageOptionsResponse } from '@/shared/types/api'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
@@ -25,7 +28,10 @@ import { beijingDayRange, clampDateRangeToNow, formatCompact, formatDateTime, fo
 type QuickRange = 'today' | 'yesterday' | 'last24h' | 'last3d' | 'last7d' | 'last30d'
 const route = useRoute()
 const router = useRouter()
+const { currentUser } = useCurrentUser()
 const { t, errorText, language } = useI18n()
+const canViewRecords = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsRecordsRead))
+const canReprice = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsBillingReprice))
 const response = ref<UsageBillingResponse | null>(null)
 const options = ref<UsageOptionsResponse | null>(null)
 const error = ref('')
@@ -79,7 +85,9 @@ function buildRange(): [number, number] {
 }
 
 async function setFilter(key: string, value: string | number | null) {
-  await router.replace({ query: { ...route.query, [key]: value === null ? undefined : String(value) } })
+  const nextQuery = { ...route.query, [key]: value === null ? undefined : String(value) }
+  if (key === 'source_key') delete nextQuery.source_label
+  await router.replace({ query: nextQuery })
 }
 
 function setQuickRange(value: unknown) {
@@ -123,7 +131,12 @@ const filterControls = computed<Partial<Record<UsageFilterKey, UsageFilterContro
   source_key: {
     icon: Database,
     value: queryValue('source_key'),
-    options: (options.value?.sources ?? []).map(source => ({ value: source.key, label: source.label })),
+    options: withLockedSourceOption(
+      (options.value?.sources ?? []).map(source => ({ value: source.key, label: source.label })),
+      queryValue('source_key'),
+      queryValue('source_label'),
+      t,
+    ),
     placeholder: t('来源', 'Source'),
     searchPlaceholder: t('搜索来源', 'Search sources'),
     emptyText: t('没有匹配的来源', 'No matching sources'),
@@ -237,6 +250,8 @@ function openRecords(item: UsageBillingItem) {
   for (const [key, value] of Object.entries(loadedFilters.value)) {
     if (key !== 'scope' && key !== 'user_id' && value !== undefined) query[key] = String(value)
   }
+  const sourceLabel = queryValue('source_label')
+  if (sourceLabel) query.source_label = sourceLabel
   void router.push({ path: '/admin/records', query })
 }
 function changePageSize(value: number) { pageSize.value = value; page.value = 1 }
@@ -319,7 +334,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
       <AlertTitle>{{ t('存在未定价用量', 'Unpriced usage exists') }}</AlertTitle>
       <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
         {{ t(`有 ${response.summary.unpriced_records} 条请求未定价，费用合计不包含这些请求。`, `${response.summary.unpriced_records} requests are unpriced and excluded from the cost total.`) }}
-        <Button size="sm" variant="outline" :disabled="loading" @click="repricingFilters = { ...loadedFilters }">{{ t('补计费用', 'Settle usage') }}</Button>
+        <Button v-if="canReprice" size="sm" variant="outline" :disabled="loading" @click="repricingFilters = { ...loadedFilters }">{{ t('补计费用', 'Settle usage') }}</Button>
       </AlertDescription>
     </Alert>
     <UsageRepricingDialog v-if="repricingFilters" :filters="repricingFilters" @close="repricingFilters = null" @saved="refresh()" />
@@ -356,7 +371,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
                 <TableCell class="text-right tabular-nums">{{ formatUsd(item.cost_usd) }}</TableCell>
                 <TableCell><div class="flex min-w-28 items-center gap-2"><Progress :model-value="costShare(item)" :aria-label="t('费用占比', 'Cost share')" /><span class="text-xs tabular-nums">{{ costShare(item).toFixed(1) }}%</span></div></TableCell>
                 <TableCell v-if="response && response.summary.unpriced_records > 0" class="text-right tabular-nums">{{ formatInteger(item.unpriced_records) }}</TableCell>
-                <TableCell class="text-right"><Button v-if="item.user_id !== null" variant="ghost" size="sm" @click="openRecords(item)">{{ t('明细', 'Records') }}</Button></TableCell>
+                <TableCell class="text-right"><Button v-if="canViewRecords && item.user_id !== null" variant="ghost" size="sm" @click="openRecords(item)">{{ t('明细', 'Records') }}</Button></TableCell>
               </TableRow>
             </TableBody>
           </Table>

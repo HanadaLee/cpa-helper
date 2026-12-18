@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { getMe, getSetupState } from '@/features/auth/api/authApi'
+import { hasPermission, homePathForUser, PERMISSIONS } from '@/features/auth/permissions'
 import { getCurrentUser, setCurrentUser } from '@/features/auth/state/currentUser'
 import { isUnauthorizedApiError } from '@/shared/api/apiClient'
 import type { AuthUser } from '@/shared/types/api'
@@ -8,7 +9,7 @@ import type { AuthUser } from '@/shared/types/api'
 let skipNextBackgroundAuthRefresh = false
 
 function homePath(user: AuthUser): string {
-  return user.is_admin ? '/admin/usage' : '/account/usage'
+  return homePathForUser(user)
 }
 
 function stringMeta(to: { meta: Record<string, unknown> }, key: string): string | null {
@@ -53,44 +54,50 @@ export const router = createRouter({
           name: 'admin-usage',
           component: () => import('@/features/usage/views/UsageHistoryView.vue'),
           props: { scope: 'admin' },
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.insightsUsageRead },
         },
         {
           path: 'admin/billing',
           name: 'admin-billing',
           component: () => import('@/features/usage/views/UsageBillingView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.insightsBillingRead },
         },
         {
           path: 'admin/records',
           name: 'admin-records',
           component: () => import('@/features/usage/views/UsageRecordsView.vue'),
           props: { scope: 'admin' },
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.insightsRecordsRead },
         },
         {
           path: 'admin/cpamc',
           name: 'admin-cpamc',
           component: () => import('@/features/cpamc/views/CpamcView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.cpamcAccess },
         },
         {
           path: 'admin/users',
           name: 'admin-users',
           component: () => import('@/features/users/views/UserManagementView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.usersManage },
+        },
+        {
+          path: 'admin/roles',
+          name: 'admin-roles',
+          component: () => import('@/features/rbac/views/RoleManagementView.vue'),
+          meta: { permission: PERMISSIONS.rbacManage },
         },
         {
           path: 'admin/tags',
           name: 'admin-tags',
           component: () => import('@/features/access/views/AccessTagsView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.accessManage },
         },
         {
           path: 'admin/access-policies',
           name: 'admin-access-policies',
           component: () => import('@/features/access/views/AccessPoliciesView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.accessManage },
         },
         {
           path: 'admin/groups',
@@ -100,25 +107,25 @@ export const router = createRouter({
           path: 'admin/credential-mgmt',
           name: 'admin-credential-mgmt',
           component: () => import('@/features/codex-keeper/views/CodexKeeperStatusView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.credentialsManage },
         },
         {
           path: 'admin/proxies',
           name: 'admin-proxies',
           component: () => import('@/features/proxies/ProxyManagementView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.proxiesManage },
         },
         {
           path: 'admin/upstreams',
           name: 'admin-upstreams',
           component: () => import('@/features/upstreams/views/UpstreamManagementView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.upstreamsManage },
         },
         {
           path: 'admin/models',
           name: 'admin-models',
           component: () => import('@/features/pricing/views/ModelManagementView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.modelsManage },
         },
         {
           path: 'admin/pricing',
@@ -128,7 +135,7 @@ export const router = createRouter({
           path: 'admin/settings',
           name: 'admin-settings',
           component: () => import('@/features/settings/views/SettingsView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { permission: PERMISSIONS.settingsManage },
         },
         {
           path: 'account/usage',
@@ -181,19 +188,19 @@ export const router = createRouter({
       path: '/usage',
       name: 'legacy-usage',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { adminTarget: '/admin/usage', accountTarget: '/account/usage' },
+      meta: { permission: PERMISSIONS.insightsUsageRead, adminTarget: '/admin/usage', accountTarget: '/account/usage' },
     },
     {
       path: '/records',
       name: 'legacy-records',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { adminTarget: '/admin/records', accountTarget: '/account/records' },
+      meta: { permission: PERMISSIONS.insightsRecordsRead, adminTarget: '/admin/records', accountTarget: '/account/records' },
     },
     {
       path: '/users',
       name: 'legacy-users',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { adminTarget: '/admin/users', accountTarget: '/account/usage' },
+      meta: { permission: PERMISSIONS.usersManage, adminTarget: '/admin/users', accountTarget: '/account/usage' },
     },
     {
       path: '/keys',
@@ -205,13 +212,13 @@ export const router = createRouter({
       path: '/pricing',
       name: 'legacy-pricing',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { adminTarget: '/admin/models', accountTarget: '/account/usage' },
+      meta: { permission: PERMISSIONS.modelsManage, adminTarget: '/admin/models', accountTarget: '/account/usage' },
     },
     {
       path: '/settings',
       name: 'legacy-settings',
       component: () => import('@/app/layout/AppShell.vue'),
-      meta: { adminTarget: '/admin/settings', accountTarget: '/account/usage' },
+      meta: { permission: PERMISSIONS.settingsManage, adminTarget: '/admin/settings', accountTarget: '/account/usage' },
     },
   ],
 })
@@ -246,12 +253,15 @@ router.beforeEach(async (to) => {
     if (!user.must_change_password && to.name === 'change-credentials') {
       return homePath(user)
     }
-    const target = user.is_admin ? stringMeta(to, 'adminTarget') : stringMeta(to, 'accountTarget')
+    const requiredPermission = stringMeta(to, 'permission')
+    const target = requiredPermission && hasPermission(user, requiredPermission)
+      ? stringMeta(to, 'adminTarget')
+      : stringMeta(to, 'accountTarget')
     if (target) {
       return { path: target, query: to.query }
     }
-    if (to.meta.requiresAdmin && !user.is_admin) {
-      return { path: '/account/usage' }
+    if (requiredPermission && !hasPermission(user, requiredPermission)) {
+      return { path: homePath(user) }
     }
     if (to.meta.requiresAccountStatus && !user.can_view_account_status) {
       return { path: '/account/usage' }
@@ -293,8 +303,9 @@ router.afterEach((to) => {
       void router.replace(homePath(user))
       return
     }
-    if (to.meta.requiresAdmin && !user.is_admin) {
-      void router.replace('/account/usage')
+    const requiredPermission = stringMeta(to, 'permission')
+    if (requiredPermission && !hasPermission(user, requiredPermission)) {
+      void router.replace(homePath(user))
       return
     }
     if (to.meta.requiresAccountStatus && !user.can_view_account_status) {

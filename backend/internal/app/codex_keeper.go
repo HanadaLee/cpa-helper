@@ -223,6 +223,7 @@ type keeperAccountResponse struct {
 	ProjectID              *string                         `json:"project_id"`
 	UserID                 *string                         `json:"user_id"`
 	AuthIndex              *string                         `json:"auth_index"`
+	UsageSourceKey         string                          `json:"usage_source_key,omitempty"`
 	AccountType            *string                         `json:"account_type"`
 	PlanType               *string                         `json:"plan_type"`
 	Weight                 *int                            `json:"weight"`
@@ -973,8 +974,8 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 		return notFoundError("Not Found")
 	}
 	readOnlyStatusRequest := r.Method == http.MethodGet && len(parts) == 1 && (parts[0] == "status" || parts[0] == "accounts")
-	if !user.IsAdmin && (!user.CanViewAccountStatus || !readOnlyStatusRequest) {
-		return forbiddenError("需要管理员权限")
+	if !user.HasPermission(permissionCredentialsManage) && (!user.CanViewAccountStatus || !readOnlyStatusRequest) {
+		return forbiddenError(permissionRequiredMessage(permissionCredentialsManage))
 	}
 	switch {
 	case len(parts) == 3 && parts[0] == "accounts" && (parts[2] == "core-refresh" || parts[2] == "core-verify" || parts[2] == "siwc-bind"):
@@ -1025,8 +1026,18 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		windowUsages, usageStatus := a.readKeeperWindowRollup(r.Context(), cfg.Collector.CLIProxyURL, accounts, time.Now(), !degraded)
+		sourceKeys := map[string]string{}
+		if resolved, resolveErr := a.keeperUsageSourceKeys(r.Context(), accounts); resolveErr != nil {
+			log.Printf("resolve keeper usage source keys: %v", resolveErr)
+		} else {
+			sourceKeys = resolved
+		}
+		responses := a.keeperAccountResponses(accounts, windowUsages)
+		for index := range responses {
+			responses[index].UsageSourceKey = sourceKeys[responses[index].Name]
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"items":               a.keeperAccountResponses(accounts, windowUsages),
+			"items":               responses,
 			"priority_rules":      sortedPriorityRules(cfg.CodexKeeperPriorityRule),
 			"degraded":            degraded,
 			"window_usage_status": usageStatus,

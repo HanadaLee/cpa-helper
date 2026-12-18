@@ -13,6 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 import { Spinner } from '@/components/ui/spinner'
 import { changeCredentials, getMe } from '@/features/auth/api/authApi'
 import AuthShell from '@/features/auth/components/AuthShell.vue'
+import { homePathForUser } from '@/features/auth/permissions'
 import { setCurrentUser } from '@/features/auth/state/currentUser'
 import { useI18n } from '@/shared/i18n'
 
@@ -47,7 +48,7 @@ async function handleSubmit() {
     })
     setCurrentUser(user)
     toast.success(t('密码已更新', 'Password updated'))
-    await router.push(user.is_admin ? '/admin/usage' : '/account/usage')
+    await router.push(homePathForUser(user))
   } catch (error) {
     errorMessage.value = errorText(error, '更新失败', 'Update failed')
   } finally {

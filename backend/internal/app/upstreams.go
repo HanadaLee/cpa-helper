@@ -48,12 +48,8 @@ type discoveredUpstreamModel struct {
 }
 
 func (a *App) handleUpstreams(w http.ResponseWriter, r *http.Request) error {
-	user, err := a.readyUser(r.Context(), r)
-	if err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsManage); err != nil {
 		return err
-	}
-	if !user.IsAdmin {
-		return forbiddenError("需要管理员权限")
 	}
 
 	if r.URL.Path == "/api/upstreams/usage" {

@@ -5,7 +5,7 @@ import { onMounted, ref } from 'vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { getSettings } from '@/features/settings/api/settingsApi'
+import { getCPAMCConfig } from '@/features/settings/api/settingsApi'
 import { useI18n } from '@/shared/i18n'
 
 const { errorText, t } = useI18n()
@@ -19,8 +19,8 @@ async function loadCPAMC() {
   isLoading.value = true
   loadError.value = ''
   try {
-    const settings = await getSettings()
-    cpamcUrl.value = settings.cpamc_url || '/management.html'
+    const config = await getCPAMCConfig()
+    cpamcUrl.value = config.cpamc_url || '/management.html'
     isFrameLoading.value = true
     frameKey.value += 1
   } catch (error) {

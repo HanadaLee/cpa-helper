@@ -1,6 +1,13 @@
 export type ThemePreference = 'system' | 'light' | 'dark'
 export type SSODefaultLogin = '' | 'cas' | 'oidc'
 
+export interface RoleSummary {
+  id: number
+  key: string
+  name: string
+  is_system: boolean
+}
+
 export interface AuthUser {
   id: number
   username: string
@@ -15,6 +22,46 @@ export interface AuthUser {
   must_change_password: boolean
   can_view_account_status: boolean
   can_view_usage_history: boolean
+  roles: RoleSummary[]
+  permissions: string[]
+}
+
+export interface RbacPermissionDefinition {
+  key: string
+  group: string
+  label: string
+  label_en: string
+  description: string
+  description_en: string
+}
+
+export interface RbacRole extends RoleSummary {
+  description: string
+  permissions: string[]
+  user_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface RbacRolePayload {
+  name: string
+  description: string
+  permissions: string[]
+}
+
+export interface RbacRolesResponse {
+  items: RbacRole[]
+  permissions: RbacPermissionDefinition[]
+}
+
+export interface UserDefaultsResponse {
+  new_user_quota_unlimited: boolean
+  new_user_quota_daily_usd: number
+  new_user_quota_weekly_usd: number
+}
+
+export interface CPAMCConfigResponse {
+  cpamc_url: string
 }
 
 export interface LoginPayload {
@@ -387,6 +434,7 @@ export interface CodexKeeperAccount {
   cooldown_reason?: string | null
   cooldown_status_code?: number | null
   cooldown_keyword?: string | null
+  usage_source_key?: string
 }
 
 export interface CodexKeeperAuthFileFields {
@@ -1031,6 +1079,7 @@ export interface UserSummary {
   id: number
   username: string
   is_admin: boolean
+  roles: RoleSummary[]
   nickname: string
   disabled_at: string | null
   password_set: boolean
@@ -1065,7 +1114,8 @@ export interface UserSummary {
 export interface UserPayload {
   username: string
   password?: string | undefined
-  is_admin: boolean
+  is_admin?: boolean | undefined
+  role_ids?: number[] | undefined
   nickname: string
   tag_ids?: number[]
 }

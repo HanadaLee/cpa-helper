@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { exchangeRate } from './helpers/exchange-rate'
 
 const account = {
-  name: 'fixture.json', provider: 'codex', email: 'fixture@example.invalid', auth_index: 'fixture-index',
+  name: 'fixture.json', provider: 'codex', email: 'fixture@example.invalid', auth_index: 'fixture-index', usage_source_key: 'fixture-account-source',
   v8_supported: true, requires_sign_in: true, renewal_state: 'sign_in_required', recovery_stage: 'sign_in_required',
   siwc_bind_supported: true, siwc_status: 'off', disabled: false, unavailable: false, runtime_only: false,
   priority: 3, status: 'active', success: 0, failed: 0,
@@ -65,10 +65,12 @@ test('admin credential row menus navigate to usage pages', async ({ page }) => {
     const item = page.getByRole('menuitem', { name: label, exact: true })
     await expect(item).toBeVisible()
     await Promise.all([
-      page.waitForURL(`**${path}`),
+      page.waitForURL(url => url.pathname === path),
       item.click(),
     ])
-    await expect(page).toHaveURL(new RegExp(`${path.replaceAll('/', '\\/')}$`))
+    const destination = new URL(page.url())
+    expect(destination.searchParams.get('source_key')).toBe('fixture-account-source')
+    expect(destination.searchParams.get('source_label')).toBe('fixture@example.invalid')
   }
 })
 
@@ -161,6 +163,19 @@ test('auth file editor and resource tag management synchronize regular tag membe
     if (path === '/api/access/resource-tags' && request.method() === 'GET') return route.fulfill({ json: { items: resourceTags, sync } })
     if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
     if (path === '/api/access/user-tags') return route.fulfill({ json: { items: [], sync } })
+    const scopedTagMatch = path.match(/^\/api\/access\/resource-tags\/(\d+)\/auth-files$/)
+    if (scopedTagMatch && request.method() === 'PUT') {
+      const id = Number(scopedTagMatch[1])
+      const payload = request.postDataJSON() as { auth_files: string[] }
+      const current = resourceTags.find(tag => tag.id === id)
+      if (!current) return route.fulfill({ status: 404, json: {} })
+      const upstreams = current.upstreams.map(ref => ref.key)
+      tagWrites.push({ id, payload: { upstreams, auth_files: payload.auth_files } })
+      resourceTags = resourceTags.map((tag) => tag.id === id
+        ? { ...tag, auth_files: [...payload.auth_files] }
+        : tag)
+      return route.fulfill({ json: { item: resourceTags.find((tag) => tag.id === id), sync } })
+    }
     if (path.startsWith('/api/access/resource-tags/') && request.method() === 'PUT') {
       const id = Number(path.split('/').at(-1))
       const payload = request.postDataJSON() as { name: string; description: string; upstreams: string[]; auth_files: string[] }

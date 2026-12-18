@@ -98,7 +98,7 @@ test('flow control settings edit rules and merge only the flow-control key', asy
   const savedRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/settings/cpa-config' && request.method() === 'PUT')
   await page.getByRole('button', { name: '保存流控配置', exact: true }).click()
   await savedRequest
-  expect(writes).toHaveLength(1)
+  await expect.poll(() => writes.length).toBe(1)
   const saved = parse(writes[0]!.content as string) as Record<string, unknown>
   const flow = saved['flow-control'] as Record<string, unknown>
   expect(flow.enabled).toBe(true)

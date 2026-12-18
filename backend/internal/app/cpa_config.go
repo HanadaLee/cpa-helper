@@ -20,7 +20,7 @@ type cpaConfigPayload struct {
 }
 
 func (a *App) handleCPAConfig(w http.ResponseWriter, r *http.Request) error {
-	if _, err := a.adminUser(r.Context(), r); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionSettingsManage); err != nil {
 		return err
 	}
 

@@ -11,7 +11,7 @@ import (
 const cpaFlowControlMaxBytes = 4 << 20
 
 func (a *App) handleCPAFlowControl(w http.ResponseWriter, r *http.Request) error {
-	if _, err := a.adminUser(r.Context(), r); err != nil {
+	if _, err := a.permissionUser(r.Context(), r, permissionSettingsManage); err != nil {
 		return err
 	}
 	cfg, err := a.loadConfig(r.Context())

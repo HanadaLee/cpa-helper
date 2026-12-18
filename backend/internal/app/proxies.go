@@ -65,10 +65,24 @@ func validProxyServer(raw string) bool {
 	return false
 }
 
+func proxyUseRequest(r *http.Request) bool {
+	rawID := r.PathValue("id")
+	if rawID == "" {
+		return r.URL.Path == "/api/proxies" && (r.Method == http.MethodGet || r.Method == http.MethodPost) ||
+			r.URL.Path == "/api/proxies/test" && r.Method == http.MethodPost
+	}
+	return strings.HasSuffix(r.URL.Path, "/test") && r.Method == http.MethodPost
+}
+
 func (a *App) handleProxies(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	if _, err := a.adminUser(ctx, r); err != nil {
+	user, err := a.readyUser(ctx, r)
+	if err != nil {
 		return err
+	}
+	if !user.HasPermission(permissionProxiesManage) &&
+		!(user.HasPermission(permissionProxiesUse) && proxyUseRequest(r)) {
+		return forbiddenError(permissionRequiredMessage(permissionProxiesManage))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Path == "/api/proxies/test" {

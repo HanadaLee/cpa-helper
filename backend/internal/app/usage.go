@@ -125,11 +125,14 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch parts[0] {
 	case "billing":
-		if !user.IsAdmin {
-			return forbiddenError("费用核算仅限管理员查看")
-		}
 		if len(parts) == 2 && parts[1] == "reprice" {
+			if !user.HasPermission(permissionInsightsBillingReprice) {
+				return forbiddenError(permissionRequiredMessage(permissionInsightsBillingReprice))
+			}
 			return a.handleUsageRepricing(w, r, user, filters)
+		}
+		if !user.HasPermission(permissionInsightsBillingRead) {
+			return forbiddenError(permissionRequiredMessage(permissionInsightsBillingRead))
 		}
 		if err := requireMethod(r, http.MethodGet); err != nil {
 			return err
@@ -305,8 +308,25 @@ func normalizedUsageFiltersAt(filters UsageFilters, now time.Time) (UsageFilters
 }
 
 func accessScope(user *AuthUser, requested string) usageAccessScope {
+	return accessScopeWithPermission(user, requested, permissionInsightsUsageRead)
+}
+
+func accessScopeWithPermission(user *AuthUser, requested string, permission string) usageAccessScope {
+	return accessScopeWithAnyPermission(user, requested, permission)
+}
+
+func accessScopeWithAnyPermission(user *AuthUser, requested string, permissions ...string) usageAccessScope {
 	sharedScope := requested == "shared" && user.CanViewUsageHistory
-	accountScoped := requested == "account" || (!user.IsAdmin && !sharedScope)
+	globalAllowed := sharedScope
+	if requested == "admin" && !globalAllowed {
+		for _, permission := range permissions {
+			if user.HasPermission(permission) {
+				globalAllowed = true
+				break
+			}
+		}
+	}
+	accountScoped := requested == "account" || (!globalAllowed && !sharedScope)
 	return usageAccessScope{
 		UserID:   user.ID,
 		Username: user.Username,
@@ -463,7 +483,7 @@ func (a *App) usageOverview(w http.ResponseWriter, r *http.Request, filters Usag
 }
 
 func (a *App) usageRecords(w http.ResponseWriter, r *http.Request, filters UsageFilters, user *AuthUser) error {
-	scope := accessScope(user, filters.Scope)
+	scope := accessScopeWithPermission(user, filters.Scope, permissionInsightsRecordsRead)
 	normalized, err := normalizedUsageFilters(filters)
 	if err != nil {
 		return err
@@ -519,7 +539,7 @@ func (a *App) usageRecords(w http.ResponseWriter, r *http.Request, filters Usage
 }
 
 func (a *App) usageRecordDetail(w http.ResponseWriter, r *http.Request, recordID int, user *AuthUser) error {
-	scope := accessScope(user, r.URL.Query().Get("scope"))
+	scope := accessScopeWithPermission(user, r.URL.Query().Get("scope"), permissionInsightsRecordsRead)
 	record, err := a.getUsageRecord(r.Context(), recordID)
 	if err != nil {
 		return err
@@ -543,7 +563,9 @@ func (a *App) usageOptions(w http.ResponseWriter, r *http.Request, filters Usage
 	if err != nil {
 		return err
 	}
-	response, err := a.usageOptionsResponse(r.Context(), user, optionsFilters)
+	scope := accessScopeWithAnyPermission(user, optionsFilters.Scope,
+		permissionInsightsUsageRead, permissionInsightsBillingRead, permissionInsightsRecordsRead)
+	response, err := a.usageOptionsResponseWithScope(r.Context(), scope, optionsFilters)
 	if err != nil {
 		return err
 	}
@@ -561,6 +583,10 @@ func usageOptionFilters(filters UsageFilters) (UsageFilters, error) {
 
 func (a *App) usageOptionsResponse(ctx context.Context, user *AuthUser, filters UsageFilters) (map[string]any, error) {
 	scope := accessScope(user, filters.Scope)
+	return a.usageOptionsResponseWithScope(ctx, scope, filters)
+}
+
+func (a *App) usageOptionsResponseWithScope(ctx context.Context, scope usageAccessScope, filters UsageFilters) (map[string]any, error) {
 	scoped, err := a.scopedFilters(ctx, filters, scope)
 	if err != nil {
 		return nil, err

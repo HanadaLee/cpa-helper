@@ -296,7 +296,7 @@ func quotaPage(r *http.Request) (int, int) {
 }
 
 func (a *App) handleAdminQuota(w http.ResponseWriter, r *http.Request) error {
-	actor, err := a.adminUser(r.Context(), r)
+	actor, err := a.permissionUser(r.Context(), r, permissionUsersManage)
 	if err != nil {
 		return err
 	}

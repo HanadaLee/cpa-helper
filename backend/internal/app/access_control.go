@@ -684,6 +684,112 @@ func (a *App) saveResourceTag(w http.ResponseWriter, r *http.Request, id int64, 
 	return notFoundError("资源标签不存在")
 }
 
+// updateResourceTagMembership allows resource operators to adjust only the
+// membership they manage without granting full tag or authorization control.
+func (a *App) updateResourceTagMembership(w http.ResponseWriter, r *http.Request, id int64, field string) error {
+	if isSystemAccessResourceTagID(id) {
+		return validationError("内置标签不可编辑")
+	}
+	ctx := r.Context()
+	var authFiles []string
+	var upstreams []resourceGroupUpstreamRecord
+	switch field {
+	case "auth-files":
+		var payload struct {
+			AuthFiles *[]string `json:"auth_files"`
+		}
+		if err := decodeJSON(r, &payload); err != nil {
+			return validationError("认证文件参数无效")
+		}
+		if payload.AuthFiles == nil {
+			return validationError("缺少认证文件列表")
+		}
+		authFiles = normalizeResourceGroupAuthFiles(*payload.AuthFiles)
+		for _, name := range authFiles {
+			if !validResourceGroupAuthFile(name) {
+				return validationError("认证文件名称无效：" + name)
+			}
+		}
+	case "upstreams":
+		var payload struct {
+			Upstreams *[]string `json:"upstreams"`
+		}
+		if err := decodeJSON(r, &payload); err != nil {
+			return validationError("上游参数无效")
+		}
+		if payload.Upstreams == nil {
+			return validationError("缺少上游列表")
+		}
+		cfg, err := a.loadConfig(ctx)
+		if err != nil {
+			return err
+		}
+		normalized := normalizeResourceGroupUpstreamInputs(*payload.Upstreams)
+		upstreams, err = a.resolveResourceGroupUpstreamPayload(ctx, cfg, normalized)
+		if err != nil {
+			return err
+		}
+	default:
+		return notFoundError("Not Found")
+	}
+
+	a.resourceGroupMu.Lock()
+	defer a.resourceGroupMu.Unlock()
+	var exists bool
+	if err := a.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM resource_tags WHERE id = ?)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return notFoundError("资源标签不存在")
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := dbTime(time.Now())
+	if _, err := tx.ExecContext(ctx, `UPDATE resource_tags SET updated_at = ? WHERE id = ?`, now, id); err != nil {
+		return err
+	}
+	if field == "auth-files" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM resource_tag_auth_files WHERE tag_id = ?`, id); err != nil {
+			return err
+		}
+		for _, name := range authFiles {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO resource_tag_auth_files(tag_id, auth_file) VALUES (?, ?)`, id, name); err != nil {
+				return err
+			}
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM resource_tag_upstreams WHERE tag_id = ?`, id); err != nil {
+			return err
+		}
+		for _, upstream := range upstreams {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO resource_tag_upstreams(tag_id, credential_id, fingerprint) VALUES (?, ?, ?)`, id, upstream.CredentialID, upstream.Fingerprint); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	meta, syncErr := a.syncResourceGroupsLocked(ctx)
+	if syncErr != nil {
+		meta.LastError = syncErr.Error()
+	}
+	state, err := a.loadAccessState(ctx)
+	if err != nil {
+		return err
+	}
+	for _, tag := range state.ResourceTags {
+		if tag.ID == id {
+			writeJSON(w, http.StatusOK, map[string]any{"item": accessResourceTagResponseFromRecord(tag), "sync": meta})
+			return nil
+		}
+	}
+	return notFoundError("资源标签不存在")
+}
+
 func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, id int64, payload accessPolicyPayload) error {
 	a.resourceGroupMu.Lock()
 	defer a.resourceGroupMu.Unlock()
@@ -800,11 +906,58 @@ func (a *App) replaceUserTags(ctx context.Context, userID int, tagIDs []int) err
 }
 
 func (a *App) handleAccessControl(w http.ResponseWriter, r *http.Request) error {
-	if _, err := a.adminUser(r.Context(), r); err != nil {
-		return err
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	path := strings.TrimSuffix(r.URL.Path, "/")
+	parts := splitPath(path, "/api/access/")
+	if len(parts) == 3 && parts[0] == "resource-tags" && r.Method == http.MethodPut &&
+		(parts[2] == "auth-files" || parts[2] == "upstreams") {
+		user, err := a.readyUser(r.Context(), r)
+		if err != nil {
+			return err
+		}
+		allowed := user.HasPermission(permissionAccessManage) || user.HasPermission(permissionResourceTagsAssign)
+		if parts[2] == "auth-files" {
+			allowed = allowed || user.HasPermission(permissionCredentialsManage)
+		} else {
+			allowed = allowed || user.HasPermission(permissionUpstreamsManage)
+		}
+		if !allowed {
+			return forbiddenError(permissionRequiredMessage(permissionResourceTagsAssign))
+		}
+		id, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || id < 1 {
+			return validationError("标签编号无效")
+		}
+		return a.updateResourceTagMembership(w, r, id, parts[2])
+	}
+	if len(parts) == 1 && parts[0] == "resource-tags" && r.Method == http.MethodGet {
+		user, err := a.readyUser(r.Context(), r)
+		if err != nil {
+			return err
+		}
+		if !user.HasPermission(permissionAccessManage) &&
+			!user.HasPermission(permissionResourceTagsAssign) &&
+			!user.HasPermission(permissionCredentialsManage) &&
+			!user.HasPermission(permissionUpstreamsManage) {
+			return forbiddenError(permissionRequiredMessage(permissionResourceTagsAssign))
+		}
+		return a.handleAccessTagPath(w, r, parts, false)
+	}
+	if path == "/api/access/resources" && r.Method == http.MethodGet {
+		user, err := a.readyUser(r.Context(), r)
+		if err != nil {
+			return err
+		}
+		if !user.HasPermission(permissionAccessManage) &&
+			!user.HasPermission(permissionResourceTagsAssign) &&
+			!user.HasPermission(permissionUpstreamsManage) {
+			return forbiddenError(permissionRequiredMessage(permissionResourceTagsAssign))
+		}
+		return a.handleAccessResources(w, r)
+	}
+	if _, err := a.permissionUser(r.Context(), r, permissionAccessManage); err != nil {
+		return err
+	}
 	if path == "/api/access/sync" {
 		if err := requireMethod(r, http.MethodPost); err != nil {
 			return err
@@ -816,13 +969,6 @@ func (a *App) handleAccessControl(w http.ResponseWriter, r *http.Request) error 
 		writeJSON(w, http.StatusOK, map[string]any{"sync": meta})
 		return nil
 	}
-	if path == "/api/access/resources" {
-		if err := requireMethod(r, http.MethodGet); err != nil {
-			return err
-		}
-		return a.handleAccessResources(w, r)
-	}
-	parts := splitPath(path, "/api/access/")
 	if len(parts) == 0 {
 		return notFoundError("Not Found")
 	}

@@ -109,7 +109,7 @@ type quotaMultiplierHistoryPlan struct {
 }
 
 func (a *App) handleQuotaMultiplierHistory(w http.ResponseWriter, r *http.Request, id int) error {
-	admin, err := a.adminUser(r.Context(), r)
+	admin, err := a.permissionUser(r.Context(), r, permissionModelsManage)
 	if err != nil {
 		return err
 	}

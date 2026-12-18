@@ -2,6 +2,7 @@
 import ProxyInput from '@/features/proxies/ProxyInput.vue'
 import type { Component } from 'vue'
 import { computed, defineAsyncComponent, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -75,18 +76,21 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
   Activity,
+  BarChart3,
   Bot,
   Cloud,
   Code2,
   Download,
   Eye,
   KeyRound,
+  List,
   MoreHorizontal,
   Network,
   PauseCircle,
   Pencil,
   Plus,
   RefreshCw,
+  ReceiptText,
   Search,
   Sparkles,
   Trash2,
@@ -109,11 +113,13 @@ import {
 import {
   getAccessResources,
   listResourceTags,
-  updateResourceTag,
+  updateResourceTagUpstreams,
   type AccessResourceTag,
   type AccessUpstreamOption,
 } from '@/features/access/api/accessApi'
 import { regularAccessTags } from '@/features/access/accessTags'
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
 import { useI18n } from '@/shared/i18n'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
@@ -202,6 +208,8 @@ interface UpstreamForm {
 type DrawerMode = 'detail' | 'edit' | 'create'
 
 const message = toast
+const router = useRouter()
+const { currentUser } = useCurrentUser()
 const UpstreamUsageDetail = defineAsyncComponent(() => import('@/features/upstreams/components/UpstreamUsageDetail.vue'))
 const dialog = useConfirmDialog()
 const { errorText, t } = useI18n()
@@ -270,6 +278,10 @@ const isOpenAISection = computed(() => activeSection.value === 'openai-compatibi
 const isClaudeSection = computed(() => activeSection.value === 'claude-api-key')
 const canDiscoverModels = computed(() => !['vertex-api-key', 'interactions-api-key', 'meta-api-key'].includes(activeSection.value))
 const totalResources = computed(() => upstreamSectionNames.reduce((total, name) => total + sections[name].length, 0))
+const canViewUsageInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsUsageRead))
+const canViewBillingInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsBillingRead))
+const canViewRecordInsights = computed(() => hasPermission(currentUser.value, PERMISSIONS.insightsRecordsRead))
+const hasInsightShortcuts = computed(() => canViewUsageInsights.value || canViewBillingInsights.value || canViewRecordInsights.value)
 const existingModelNameSet = computed(() => new Set(
   form.models.map((model) => model.name.trim().toLowerCase()).filter(Boolean),
 ))
@@ -454,6 +466,16 @@ function upstreamSearchText(item: UpstreamItem): string {
 function usageForRow(row: UpstreamTableRow): UpstreamUsageRow | null {
   if (!usageRevisionMatches.value) return null
   return usageResponse.value?.sections[row.section]?.[row.index] ?? null
+}
+
+function openInsightShortcut(path: '/admin/usage' | '/admin/billing' | '/admin/records', row: UpstreamTableRow) {
+  const query: Record<string, string> = {}
+  const sourceKey = usageForRow(row)?.source_key
+  if (sourceKey) {
+    query.source_key = sourceKey
+    query.source_label = upstreamTitle(row.section, row.item, row.index)
+  }
+  void router.push({ path, query })
 }
 
 function formatUsageRangeLabel(): string {
@@ -764,12 +786,7 @@ async function persistUpstreamResourceTags(updates: Array<{ tag: AccessResourceT
   const syncErrors: Array<{ tag: AccessResourceTag; message: string }> = []
   for (const update of updates) {
     try {
-      const response = await updateResourceTag(update.tag.id, {
-        name: update.tag.name,
-        description: update.tag.description,
-        upstreams: normalizedLowercaseList(update.upstreams),
-        auth_files: normalizedStringList(update.tag.auth_files),
-      })
+      const response = await updateResourceTagUpstreams(update.tag.id, normalizedLowercaseList(update.upstreams))
       if (response.sync.last_error) {
         syncErrors.push({ tag: update.tag, message: response.sync.last_error })
       }
@@ -1655,7 +1672,7 @@ void loadTagMemberships()
                           <MoreHorizontal />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" class="w-40">
+                      <DropdownMenuContent align="end" class="w-44">
                         <DropdownMenuGroup>
                           <DropdownMenuItem @select="openDetail(row)">
                             <Eye />
@@ -1666,6 +1683,23 @@ void loadTagMemberships()
                             <span>{{ t('编辑', 'Edit') }}</span>
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
+                        <template v-if="hasInsightShortcuts && usageForRow(row)?.source_key">
+                          <DropdownMenuSeparator />
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem v-if="canViewUsageInsights" @select="openInsightShortcut('/admin/usage', row)">
+                              <BarChart3 />
+                              <span>{{ t('用量分析', 'Usage Analytics') }}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem v-if="canViewBillingInsights" @select="openInsightShortcut('/admin/billing', row)">
+                              <ReceiptText />
+                              <span>{{ t('费用核算', 'Cost Accounting') }}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem v-if="canViewRecordInsights" @select="openInsightShortcut('/admin/records', row)">
+                              <List />
+                              <span>{{ t('请求明细', 'Request Records') }}</span>
+                            </DropdownMenuItem>
+                          </DropdownMenuGroup>
+                        </template>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem variant="destructive" @select="confirmDelete(row)">
                           <Trash2 />

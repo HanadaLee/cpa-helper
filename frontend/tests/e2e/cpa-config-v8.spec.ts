@@ -574,6 +574,22 @@ test('upstream editor and resource tag management share regular tags bidirection
     }
     if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
     if (path === '/api/access/user-tags') return route.fulfill({ json: { items: [], sync } })
+    const scopedTagMatch = path.match(/^\/api\/access\/resource-tags\/(\d+)\/(upstreams|auth-files)$/)
+    if (scopedTagMatch && request.method() === 'PUT') {
+      const id = Number(scopedTagMatch[1])
+      const scope = scopedTagMatch[2]
+      const payload = request.postDataJSON() as Partial<{ upstreams: string[]; auth_files: string[] }>
+      const current = resourceTags.find(tag => tag.id === id)
+      if (!current) return route.fulfill({ status: 404, json: {} })
+      const nextUpstreams = scope === 'upstreams' ? (payload.upstreams ?? []) : current.upstreams.map(ref => ref.key)
+      const nextAuthFiles = scope === 'auth-files' ? (payload.auth_files ?? []) : current.auth_files
+      tagWrites.push({ id, payload: { upstreams: nextUpstreams, auth_files: nextAuthFiles } })
+      events.push(`tag:${id}`)
+      resourceTags = resourceTags.map((tag) => tag.id === id
+        ? { ...tag, upstreams: nextUpstreams.map(reference), auth_files: [...nextAuthFiles] }
+        : tag)
+      return route.fulfill({ json: { item: resourceTags.find((tag) => tag.id === id), sync } })
+    }
     if (path.startsWith('/api/access/resource-tags/') && request.method() === 'PUT') {
       const id = Number(path.split('/').at(-1))
       const payload = request.postDataJSON() as { name: string; description: string; upstreams: string[]; auth_files: string[] }
@@ -681,13 +697,14 @@ test('OpenAI-compatible editor maps regular resource tags per credential id', as
     const path = new URL(request.url()).pathname
     if (path === '/api/access/resource-tags' && request.method() === 'GET') return route.fulfill({ json: { items: resourceTags, sync } })
     if (path === '/api/access/resources') return route.fulfill({ json: accessResources })
-    if (path.startsWith('/api/access/resource-tags/') && request.method() === 'PUT') {
-      const id = Number(path.split('/').at(-1))
-      const payload = request.postDataJSON() as { name: string; description: string; upstreams: string[]; auth_files: string[] }
+    const scopedTagMatch = path.match(/^\/api\/access\/resource-tags\/(\d+)\/upstreams$/)
+    if (scopedTagMatch && request.method() === 'PUT') {
+      const id = Number(scopedTagMatch[1])
+      const payload = request.postDataJSON() as { upstreams: string[] }
       tagWrites.push({ id, upstreams: payload.upstreams })
       events.push(`tag:${id}`)
       resourceTags = resourceTags.map((tag) => tag.id === id
-        ? { ...tag, ...payload, upstreams: payload.upstreams.map(reference) }
+        ? { ...tag, upstreams: payload.upstreams.map(reference) }
         : tag)
       return route.fulfill({ json: { item: resourceTags.find((tag) => tag.id === id), sync } })
     }

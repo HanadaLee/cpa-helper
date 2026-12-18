@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Pencil, Plus, RefreshCw, Tags, Trash2, Users } from '@lucide/vue'
+import { Lock, Pencil, Plus, RefreshCw, Tags, Trash2, Users } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -31,7 +31,7 @@ import {
   type AccessUserRow,
   type AccessUserTag,
 } from '@/features/access/api/accessApi'
-import { regularAccessTags } from '@/features/access/accessTags'
+import { accessTagDescription, accessTagName, isSystemAccessTag, orderAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatDateTime } from '@/shared/utils/format'
@@ -56,7 +56,7 @@ const userById = computed(() => new Map(users.value.map(user => [user.id, user])
 const filteredTags = computed(() => {
   const query = search.value.trim().toLowerCase()
   if (!query) return tags.value
-  return tags.value.filter(tag => `${tag.name} ${tag.description}`.toLowerCase().includes(query))
+  return tags.value.filter(tag => `${accessTagName(tag, t)} ${accessTagDescription(tag, t)}`.toLowerCase().includes(query))
 })
 const filteredUsers = computed(() => {
   const query = memberSearch.value.trim().toLowerCase()
@@ -78,7 +78,7 @@ async function load() {
   loading.value = true
   try {
     const [tagResponse, userResponse] = await Promise.all([listUserTags(), listAccessUsers()])
-    tags.value = Array.isArray(tagResponse.items) ? regularAccessTags(tagResponse.items) : []
+    tags.value = Array.isArray(tagResponse.items) ? orderAccessTags(tagResponse.items) : []
     sync.value = tagResponse.sync
     users.value = Array.isArray(userResponse.items) ? userResponse.items : []
   } catch (error) {
@@ -99,6 +99,7 @@ function openCreate() {
 }
 
 function openEdit(tag: AccessUserTag) {
+  if (isSystemAccessTag(tag)) return
   editingId.value = tag.id
   formName.value = tag.name
   formDescription.value = tag.description
@@ -144,6 +145,7 @@ async function save() {
 }
 
 function remove(tag: AccessUserTag) {
+  if (isSystemAccessTag(tag)) return
   confirm.warning({
     title: t(`删除标签「${tag.name}」`, `Delete tag ${tag.name}`),
     content: t('系统会自动解除关联，并删除不再包含用户标签的策略。不会删除用户账号。', 'The tag will be unlinked automatically. Policies left without user tags will be deleted. User accounts will be kept.'),
@@ -206,18 +208,32 @@ onMounted(load)
           <TableEmpty v-else-if="!filteredTags.length" :colspan="5">
             {{ search.trim() ? t('没有匹配的用户标签', 'No matching user tags') : t('暂无用户标签', 'No user tags yet') }}
           </TableEmpty>
-          <TableRow v-for="tag in filteredTags" v-else :key="tag.id" class="tag-row">
+          <TableRow
+            v-for="tag in filteredTags"
+            v-else
+            :key="tag.id"
+            class="tag-row"
+            :data-system-tag="isSystemAccessTag(tag) ? 'true' : undefined"
+          >
             <TableCell>
-              <Badge variant="secondary" class="max-w-full min-w-0" :title="tag.name">
-                <span class="min-w-0 truncate">{{ tag.name }}</span>
-              </Badge>
+              <div class="flex min-w-0 items-center gap-1.5">
+                <Badge variant="secondary" class="max-w-full min-w-0" :title="accessTagName(tag, t)">
+                  <span class="min-w-0 truncate">{{ accessTagName(tag, t) }}</span>
+                </Badge>
+                <Badge v-if="isSystemAccessTag(tag)" variant="outline" class="shrink-0">{{ t('内置', 'Built-in') }}</Badge>
+              </div>
             </TableCell>
-            <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="tag.description">{{ tag.description || '—' }}</span></TableCell>
+            <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="accessTagDescription(tag, t)">{{ accessTagDescription(tag, t) || '—' }}</span></TableCell>
             <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="tagMembers(tag)">{{ tagMembers(tag) }}</span></TableCell>
             <TableCell><span class="text-xs text-muted-foreground">{{ formatDateTime(tag.updated_at) }}</span></TableCell>
             <TableCell class="tag-actions text-right">
-              <Button variant="ghost" size="icon-sm" :aria-label="t(`编辑 ${tag.name}`, `Edit ${tag.name}`)" @click="openEdit(tag)"><Pencil /></Button>
-              <Button variant="ghost" size="icon-sm" :aria-label="t(`删除 ${tag.name}`, `Delete ${tag.name}`)" @click="remove(tag)"><Trash2 /></Button>
+              <span v-if="isSystemAccessTag(tag)" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Lock class="size-3" aria-hidden="true" />{{ t('只读', 'Read-only') }}
+              </span>
+              <template v-else>
+                <Button variant="ghost" size="icon-sm" :aria-label="t(`编辑 ${tag.name}`, `Edit ${tag.name}`)" @click="openEdit(tag)"><Pencil /></Button>
+                <Button variant="ghost" size="icon-sm" :aria-label="t(`删除 ${tag.name}`, `Delete ${tag.name}`)" @click="remove(tag)"><Trash2 /></Button>
+              </template>
             </TableCell>
           </TableRow>
         </TableBody>

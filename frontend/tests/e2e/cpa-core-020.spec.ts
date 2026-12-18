@@ -15,6 +15,7 @@ async function mockCore(
   windowStatus?: { pending: boolean; updated_at: string | null },
   accounts: Record<string, unknown>[] = [account],
   isAdmin = true,
+  onAccountAction?: (name: string, action: string) => void,
 ) {
   const actions: string[] = []
   const oauthRequests: Record<string, unknown>[] = []
@@ -27,7 +28,10 @@ async function mockCore(
     if (path === '/api/codex-keeper/accounts') return route.fulfill({ json: { items: accounts, priority_rules: [], degraded: false, window_usage_status: windowStatus } })
     if (path === '/api/codex-keeper/status') return route.fulfill({ json: { running: false, running_modes: [], daemon_running: false, state: 'idle', detail: '', mode: null, stats: {}, logs: [] } })
     if (/\/accounts\/[^/]+\/(core-refresh|core-verify|siwc-bind|enable|disable)$/.test(path)) {
-      actions.push(path.split('/').at(-1)!)
+      const action = path.split('/').at(-1)!
+      const accountName = decodeURIComponent(path.split('/').at(-2) ?? '')
+      actions.push(action)
+      onAccountAction?.(accountName, action)
       return route.fulfill({ json: path.endsWith('siwc-bind') ? { url: 'https://auth.example.invalid/authorize', state: 'fixture-state' } : { ok: true } })
     }
     if (path === '/api/codex-keeper/oauth/start') {
@@ -42,34 +46,39 @@ async function mockCore(
   return { actions, oauthRequests }
 }
 
-test('admin credential management header shortcuts navigate to usage pages', async ({ page }) => {
+test('admin credential row menus navigate to usage pages', async ({ page }) => {
   await mockCore(page)
   await page.goto('/admin/credential-mgmt')
-  const shortcuts = page.locator('.account-page-header .header-actions')
+  const headerShortcuts = page.locator('.account-page-header .header-actions')
+  const actionsButton = page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true })
   const items = [
     ['用量分析', '/admin/usage'],
     ['费用核算', '/admin/billing'],
     ['请求明细', '/admin/records'],
   ] as const
   for (const [label] of items) {
-    await expect(shortcuts.getByRole('button', { name: label, exact: true })).toBeVisible()
+    await expect(headerShortcuts.getByRole('button', { name: label, exact: true })).toHaveCount(0)
   }
   for (const [label, path] of items) {
     await page.goto('/admin/credential-mgmt')
+    await actionsButton.click()
+    const item = page.getByRole('menuitem', { name: label, exact: true })
+    await expect(item).toBeVisible()
     await Promise.all([
       page.waitForURL(`**${path}`),
-      shortcuts.getByRole('button', { name: label, exact: true }).click(),
+      item.click(),
     ])
     await expect(page).toHaveURL(new RegExp(`${path.replaceAll('/', '\\/')}$`))
   }
 })
 
-test('read-only credential status does not expose admin header shortcuts', async ({ page }) => {
+test('read-only credential status does not expose admin shortcuts', async ({ page }) => {
   await mockCore(page, undefined, [account], false)
   await page.goto('/account/credential-status')
   await expect(page.getByRole('heading', { name: '凭证状态', exact: true })).toBeVisible()
   const shortcuts = page.locator('.account-page-header .header-actions')
   await expect(shortcuts.getByRole('button', { name: '重新加载', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开 fixture@example.invalid 的操作菜单', exact: true })).toHaveCount(0)
   for (const label of ['用量分析', '费用核算', '请求明细']) {
     await expect(shortcuts.getByRole('button', { name: label, exact: true })).toHaveCount(0)
   }
@@ -342,7 +351,7 @@ test('credential status tags distinguish primary states while keeping 401 and SI
   await expect(tags('quota.json')).toHaveText(['配额受限'])
   await expect(tags('busy.json')).toHaveText(['上游繁忙'])
   await expect(tags('unavailable.json')).toHaveText(['暂不可用', 'SIWC 异常'])
-  await expect(tags('disabled.json')).toHaveText(['手动禁用', '401'])
+  await expect(tags('disabled.json')).toHaveText(['手动禁用'])
   await expect(tags('automatic.json')).toHaveText(['自动禁用', '401'])
   await expect(tags('cooling.json')).toHaveText(['冷却中'])
   await expect(page.locator('body')).not.toContainText('启用中')
@@ -350,6 +359,16 @@ test('credential status tags distinguish primary states while keeping 401 and SI
   await expect(page.locator('body')).not.toContainText('状态警告')
   await expect(page.locator('body')).not.toContainText('401报错')
   await expect(page.locator('body')).not.toContainText('续期已验证')
+
+  await row('disabled.json').getByRole('button', { name: '打开 disabled@example.invalid 的操作菜单', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '启用', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '禁用', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await row('automatic.json').getByRole('button', { name: '打开 automatic@example.invalid 的操作菜单', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '启用', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '禁用', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
 
   const coolingRow = row('cooling.json')
   const coolingActions = coolingRow.getByRole('button', { name: '打开 cooling@example.invalid 的操作菜单', exact: true })
@@ -397,6 +416,91 @@ test('credential status tags distinguish primary states while keeping 401 and SI
   await signInCard.click()
   await expect(credentialTable.locator('tbody tr')).toHaveCount(1)
   await expect(credentialTable.locator('tbody tr')).toContainText('signin.json')
+})
+
+test('auto-disabled credentials can be manually disabled and drop secondary status tags', async ({ page }) => {
+  const accounts = [
+    {
+      ...account,
+      name: 'auto-disabled.json',
+      email: 'auto-disabled@example.invalid',
+      disabled: true,
+      disabled_source: 'automatic',
+      requires_sign_in: true,
+      unavailable: true,
+      status: 'error',
+      last_status_code: 401,
+      status_message: 'unauthorized',
+    },
+    {
+      ...account,
+      name: 'manual-disabled.json',
+      email: 'manual-disabled@example.invalid',
+      disabled: true,
+      disabled_source: 'manual',
+      requires_sign_in: true,
+      unavailable: true,
+      status: 'error',
+      last_status_code: 401,
+      status_message: 'unauthorized',
+    },
+  ]
+  const { actions } = await mockCore(page, undefined, accounts, true, (name, action) => {
+    const target = accounts.find(item => item.name === name)
+    if (!target) return
+    if (action === 'disable') {
+      target.disabled = true
+      target.disabled_source = 'manual'
+    } else if (action === 'enable') {
+      target.disabled = false
+      target.disabled_source = ''
+    }
+  })
+  await page.goto('/admin/credential-mgmt')
+  const table = page.locator('.account-table')
+  const row = (name: string) => table.locator('tbody tr').filter({ hasText: name })
+  const tags = (name: string) => row(name).locator('.account-table-meta .account-table-chip')
+  const openMenu = (email: string) => page.getByRole('button', { name: `打开 ${email} 的操作菜单`, exact: true })
+
+  await expect(tags('manual-disabled.json')).toHaveText(['手动禁用'])
+  await expect(tags('auto-disabled.json')).toHaveText(['自动禁用', '401'])
+
+  await openMenu('manual-disabled@example.invalid').click()
+  await expect(page.getByRole('menuitem', { name: '启用', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '禁用', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await openMenu('auto-disabled@example.invalid').click()
+  await expect(page.getByRole('menuitem', { name: '启用', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '禁用', exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: '详情', exact: true }).click()
+  const detail = page.locator('[data-slot="sheet-content"]')
+  await expect(detail.getByRole('button', { name: '启用', exact: true })).toBeVisible()
+  await expect(detail.getByRole('button', { name: '禁用', exact: true })).toBeVisible()
+  await detail.getByRole('button', { name: '返回', exact: true }).click()
+  await expect(detail).toBeHidden()
+
+  await row('auto-disabled.json').getByRole('checkbox', { name: '选择 auto-disabled@example.invalid', exact: true }).click()
+  const bulkDisable = page.locator('.account-section-actions').getByRole('button', { name: '禁用', exact: true })
+  await expect(bulkDisable).toBeEnabled()
+  await row('auto-disabled.json').getByRole('checkbox', { name: '选择 auto-disabled@example.invalid', exact: true }).click()
+
+  await openMenu('auto-disabled@example.invalid').click()
+  await page.getByRole('menuitem', { name: '禁用', exact: true }).click()
+  const confirm = page.getByRole('dialog', { name: '禁用凭证', exact: true })
+  await expect(confirm).toContainText('auto-disabled.json')
+  await confirm.getByRole('button', { name: '确认禁用', exact: true }).click()
+  await expect.poll(() => actions).toEqual(['disable'])
+  await expect(tags('auto-disabled.json')).toHaveText(['手动禁用'])
+  await expect(detail).toBeVisible()
+  await expect(detail.getByRole('button', { name: '启用', exact: true })).toBeVisible()
+  await expect(detail.getByRole('button', { name: '禁用', exact: true })).toHaveCount(0)
+  await detail.getByRole('button', { name: '返回', exact: true }).click()
+  await expect(detail).toBeHidden()
+
+  await openMenu('auto-disabled@example.invalid').click()
+  await expect(page.getByRole('menuitem', { name: '启用', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '禁用', exact: true })).toHaveCount(0)
 })
 
 test('PAT provider labels, Google AI Ultra OAuth and HTTP-to-WebSockets editing are available', async ({ page }) => {

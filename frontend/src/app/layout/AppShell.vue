@@ -59,6 +59,7 @@ import {
 
 import { getMe, isAuthUser, logout } from '@/features/auth/api/authApi'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
+import { usageFilterNavigationQuery } from '@/features/usage/utils/filterNavigation'
 import { brandName, brandSubtitle } from '@/app/state/branding'
 import { isUnauthorizedApiError } from '@/shared/api/apiClient'
 import { useThemePreference } from '@/shared/composables/useThemePreference'
@@ -222,14 +223,6 @@ const isMenuNavigationPending = computed(() => navigationTarget.value !== null)
 const isAwaitingRouteCommit = computed(
   () => navigationTarget.value !== null && route.path !== navigationTarget.value,
 )
-const recordsRoutePaths = ['/admin/records', '/account/records'] as const
-const isRecordsScrollMode = computed(
-  () =>
-    recordsRoutePaths.some((path) => route.path === path) ||
-    (navigationTarget.value !== null &&
-      recordsRoutePaths.some((path) => navigationTarget.value === path)),
-)
-
 function finishNavigationFeedback(target: string) {
   if (navigationFeedbackTimer !== undefined) {
     window.clearTimeout(navigationFeedbackTimer)
@@ -265,13 +258,17 @@ async function handleMenuUpdate(key: string) {
   }
   navigationTarget.value = key
   await nextTick()
+  const destination = {
+    path: key,
+    query: usageFilterNavigationQuery(route.path, key, route.query),
+  }
   try {
-    const result = await router.push(key)
+    const result = await router.push(destination)
     if (
       isNavigationFailure(result, NavigationFailureType.cancelled) &&
       route.path !== key
     ) {
-      await router.push(key)
+      await router.push(destination)
     }
   } finally {
     finishNavigationFeedback(key)
@@ -430,7 +427,6 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
         :class="{
           'is-route-pending': isMenuNavigationPending,
           'is-route-transitioning': isRouteTransitioning,
-          'is-records-scroll-mode': isRecordsScrollMode,
         }"
       >
         <div v-if="isMenuNavigationPending" class="route-progress" aria-hidden="true" />
@@ -825,7 +821,7 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
   min-height: 0;
   overflow: auto;
   padding: 28px 32px 36px;
-  scrollbar-gutter: auto;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--content-scrollbar-thumb) transparent;
   background: var(--cpa-canvas);
@@ -863,15 +859,6 @@ const themeAriaLabel = computed(() => t('切换主题', 'Switch theme'))
 .content.is-route-pending .content-scroll,
 .content.is-route-transitioning .content-scroll {
   overflow: hidden;
-}
-
-.content.is-records-scroll-mode .content-scroll {
-  scrollbar-gutter: auto;
-  scrollbar-width: none;
-}
-
-.content.is-records-scroll-mode .content-scroll::-webkit-scrollbar {
-  display: none;
 }
 
 @media (max-width: 768px) {

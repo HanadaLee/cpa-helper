@@ -640,7 +640,7 @@ const selectedDisabledAccounts = computed(() =>
   selectedAccounts.value.filter((account) => account.disabled),
 )
 const selectedDisableAccounts = computed(() =>
-  selectedAccounts.value.filter((account) => !account.disabled || isAccountCooling(account)),
+  selectedAccounts.value.filter((account) => canDisableAccount(account)),
 )
 const selectedAccountCount = computed(() => selectedAccountNames.value.length)
 const canBulkDelete = computed(() =>
@@ -1333,6 +1333,13 @@ function isAccountCooling(account: CodexKeeperAccount): boolean {
   return Number.isFinite(until) && until > Date.now()
 }
 
+function canDisableAccount(account: CodexKeeperAccount): boolean {
+  if (!account.disabled) {
+    return true
+  }
+  return isAccountCooling(account) || account.disabled_source === 'automatic'
+}
+
 function accountPrimaryStatus(account: CodexKeeperAccount): AccountPrimaryStatus | null {
   if (isAccountCooling(account)) {
     return 'cooling'
@@ -1489,7 +1496,11 @@ function siwcStatusTag(account: CodexKeeperAccount): AccountStatusTag | null {
 }
 
 function accountStatusTags(account: CodexKeeperAccount): AccountStatusTag[] {
-  return [accountPrimaryStatusTag(account), unauthorizedStatusTag(account), siwcStatusTag(account)].filter(
+  const primary = accountPrimaryStatusTag(account)
+  if (account.disabled && account.disabled_source === 'manual') {
+    return primary ? [primary] : []
+  }
+  return [primary, unauthorizedStatusTag(account), siwcStatusTag(account)].filter(
     (tag): tag is AccountStatusTag => tag !== null,
   )
 }
@@ -3085,18 +3096,6 @@ onBeforeUnmount(() => {
     <div class="page-toolbar account-page-header">
       <h1 data-page-title class="page-title">{{ accountPageTitle }}</h1>
       <div class="header-actions">
-        <Button v-if="canManageAccounts" variant="outline" @click="openAdminShortcut('/admin/usage')">
-          <BarChart3 data-icon="inline-start" />
-          {{ t('用量分析', 'Usage Analytics') }}
-        </Button>
-        <Button v-if="canManageAccounts" variant="outline" @click="openAdminShortcut('/admin/billing')">
-          <ReceiptText data-icon="inline-start" />
-          {{ t('费用核算', 'Cost Accounting') }}
-        </Button>
-        <Button v-if="canManageAccounts" variant="outline" @click="openAdminShortcut('/admin/records')">
-          <List data-icon="inline-start" />
-          {{ t('请求明细', 'Request Records') }}
-        </Button>
         <Button v-if="canManageAccounts" variant="outline" @click="openCodexOAuthDialog">
           <LogIn data-icon="inline-start" />
           {{ t('OAuth 登录', 'OAuth Login') }}
@@ -3527,6 +3526,9 @@ onBeforeUnmount(() => {
                       <DropdownMenuContent align="end" :side-offset="4" class="w-40">
                         <DropdownMenuGroup>
                           <DropdownMenuItem @select="openDetail(row)"><Eye /><span>{{ t('详情', 'Details') }}</span></DropdownMenuItem>
+                          <DropdownMenuItem @select="openAdminShortcut('/admin/usage')"><BarChart3 /><span>{{ t('用量分析', 'Usage Analytics') }}</span></DropdownMenuItem>
+                          <DropdownMenuItem @select="openAdminShortcut('/admin/billing')"><ReceiptText /><span>{{ t('费用核算', 'Cost Accounting') }}</span></DropdownMenuItem>
+                          <DropdownMenuItem @select="openAdminShortcut('/admin/records')"><List /><span>{{ t('请求明细', 'Request Records') }}</span></DropdownMenuItem>
                           <DropdownMenuItem v-if="isCredentialMutable(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="openAuthFileEditor(row)">
                             <FileCog data-icon="inline-start" />
                             <span>{{ t('认证文件管理', 'Auth File Management') }}</span>
@@ -3542,7 +3544,7 @@ onBeforeUnmount(() => {
                             <ShieldCheck />
                             <span>{{ isAccountCooling(row) ? t('取消冷却', 'Cancel cooldown') : t('启用', 'Enable') }}</span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem v-if="!row.disabled || isAccountCooling(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="confirmDisableAccount(row)">
+                          <DropdownMenuItem v-if="canDisableAccount(row)" :disabled="isRowActing(row) || isBulkOperationRunning" @select="confirmDisableAccount(row)">
                             <PauseCircle />
                             <span>{{ t('禁用', 'Disable') }}</span>
                           </DropdownMenuItem>
@@ -3821,7 +3823,7 @@ onBeforeUnmount(() => {
               {{ isAccountCooling(selectedAccount) ? t('取消冷却', 'Cancel cooldown') : t('启用', 'Enable') }}
             </Button>
             <Button
-              v-if="!selectedAccount.disabled || isAccountCooling(selectedAccount)"
+              v-if="canDisableAccount(selectedAccount)"
               size="sm"
               variant="outline"
               :disabled="isRowActing(selectedAccount) || isBulkOperationRunning"

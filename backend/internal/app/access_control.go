@@ -961,7 +961,18 @@ func (a *App) handleAccessTagPath(w http.ResponseWriter, r *http.Request, parts 
 		return methodNotAllowed()
 	}
 	id, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || id < 1 {
+	if err != nil {
+		return validationError("标签编号无效")
+	}
+	if id < 1 {
+		if (user && isSystemAccessUserTagID(id)) || (!user && isSystemAccessResourceTagID(id)) {
+			switch r.Method {
+			case http.MethodPut:
+				return validationError("内置标签不可编辑")
+			case http.MethodDelete:
+				return validationError("内置标签不可删除")
+			}
+		}
 		return validationError("标签编号无效")
 	}
 	switch r.Method {

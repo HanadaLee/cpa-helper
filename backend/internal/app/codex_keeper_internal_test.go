@@ -2431,6 +2431,58 @@ func TestKeeperAccountResponsesDeriveDisabledSource(t *testing.T) {
 	}
 }
 
+func TestKeeperManualDisableConvertsAutomaticDisabledState(t *testing.T) {
+	app := newQuotaTestApp(t)
+	ctx := context.Background()
+	const authName = "auto-disabled.json"
+	cpa := newKeeperRecoveryTestCPA(t, map[string]map[string]any{
+		authName: keeperRecoveryAuthDetail(authName, true),
+	}, nil)
+	defer cpa.Close()
+	configureKeeperTestCPA(t, app, cpa.URL(), func(cfg *AppConfig) {
+		cfg.CodexKeeper.DryRun = false
+	})
+	markKeeperStateRecoverableUnauthorizedDisabled(t, app, authName, timePtrValue(time.Now().In(appTimeLocation)))
+
+	before, err := app.getKeeperState(ctx, authName)
+	if err != nil {
+		t.Fatalf("get automatic keeper state: %v", err)
+	}
+	if got := keeperAccountDisabledSource(keeperAccount{
+		Name:          authName,
+		Disabled:      before.Disabled,
+		LatestAction:  before.LatestAction,
+		CooldownUntil: before.CooldownUntil,
+	}); got != "automatic" {
+		t.Fatalf("disabled source before manual disable = %q, want automatic", got)
+	}
+
+	if err := app.setKeeperAccountDisabled(ctx, authName, true); err != nil {
+		t.Fatalf("manual disable automatic credential: %v", err)
+	}
+	after, err := app.getKeeperState(ctx, authName)
+	if err != nil {
+		t.Fatalf("get manually disabled keeper state: %v", err)
+	}
+	if !after.Disabled {
+		t.Fatal("credential is enabled after manual disable")
+	}
+	if after.LatestAction != nil || after.LastStatusCode != nil || after.LastError != nil {
+		t.Fatalf("diagnostics were not cleared after manual disable: action=%v status=%v error=%v", after.LatestAction, after.LastStatusCode, after.LastError)
+	}
+	if got := keeperAccountDisabledSource(keeperAccount{
+		Name:          authName,
+		Disabled:      after.Disabled,
+		LatestAction:  after.LatestAction,
+		CooldownUntil: after.CooldownUntil,
+	}); got != "manual" {
+		t.Fatalf("disabled source after manual disable = %q, want manual", got)
+	}
+	if got := cpa.statusPatchCount(authName, true); got != 1 {
+		t.Fatalf("disable status patch count = %d, want 1", got)
+	}
+}
+
 func TestKeeperManualDisableApiPreservesQuotaAndWindowUsage(t *testing.T) {
 	app := newQuotaTestApp(t)
 	ctx := context.Background()

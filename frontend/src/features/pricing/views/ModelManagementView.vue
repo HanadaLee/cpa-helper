@@ -1088,12 +1088,6 @@ onMounted(() => {
   background: transparent;
 }
 
-.price-table :deep([data-slot="table-container"]) {
-  max-height: max(240px, calc(100dvh - 420px));
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
 .table-loading-overlay {
   position: absolute;
   inset: 0;
@@ -1151,30 +1145,6 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: color-mix(in oklch, var(--muted) 45%, transparent);
-}
-
-@media (min-width: 861px) {
-  .price-page {
-    grid-template-rows: auto auto minmax(0, 1fr);
-    height: 100%;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .price-table-panel {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    min-height: 0;
-  }
-
-  .price-table {
-    height: 100%;
-  }
-
-  .price-table :deep([data-slot="table-container"]) {
-    height: 100%;
-    max-height: none;
-  }
 }
 
 @media (max-width: 980px) {

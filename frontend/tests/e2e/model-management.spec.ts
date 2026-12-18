@@ -86,6 +86,67 @@ test('user multiplier changes member rates, while history requires a fresh confi
   await expect(member).not.toContainText('$')
 })
 
+test('model lists delegate vertical scrolling to the page instead of the table container', async ({ page }) => {
+  const models = Array.from({ length: 80 }, (_, index) => ({
+    id: `scroll-model-${index}`,
+    name: `Scroll model ${index}`,
+    price: {
+      id: index + 1,
+      provider: 'openai',
+      model: `scroll-model-${index}`,
+      input_usd_per_million: 1,
+      output_usd_per_million: 2,
+      cache_read_usd_per_million: 0.1,
+      cache_creation_usd_per_million: 0.2,
+      auto_synced: true,
+      source: 'models.dev',
+    },
+    sources: [],
+    metadata: {},
+  }))
+  await page.addInitScript(() => localStorage.setItem('cpa-helper-language', 'zh'))
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname === '/api/exchange-rate') return route.fulfill({ json: exchangeRate })
+    if (pathname === '/api/auth/me') return route.fulfill({ json: {
+      id: 1, username: 'admin', nickname: 'Admin', is_admin: true, email: '', avatar: '',
+      created_at: '2026-12-01', cas_bound: false, can_change_password: true,
+      can_view_account_status: true, can_view_usage_history: true, must_change_password: false,
+    } })
+    if (pathname === '/api/model-prices') return route.fulfill({ json: models.map(model => model.price) })
+    if (pathname === '/api/model-prices/catalog' || pathname === '/api/account/models') {
+      return route.fulfill({ json: {
+        has_api_keys: true, api_key_count: 1, queryable_api_key_count: 1, errors: [], models,
+      } })
+    }
+    return route.fulfill({ json: {} })
+  })
+
+  await page.setViewportSize({ width: 1280, height: 640 })
+  for (const [path, panel] of [['/admin/models', '.price-page'], ['/account/models', '.models-page']] as const) {
+    await page.goto(path)
+    const tableContainer = page.locator(`${panel} [data-slot="table-container"]`).first()
+    await expect(tableContainer).toBeVisible()
+    const metrics = await tableContainer.evaluate((element) => {
+      const styles = getComputedStyle(element)
+      return {
+        maxHeight: styles.maxHeight,
+        overflowY: styles.overflowY,
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      }
+    })
+    expect(metrics.maxHeight).toBe('none')
+    expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1)
+    expect(metrics.overflowY).not.toBe('scroll')
+    const pageMetrics = await page.locator('.content-scroll').evaluate((element) => ({
+      clientHeight: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    }))
+    expect(pageMetrics.scrollHeight).toBeGreaterThan(pageMetrics.clientHeight)
+  }
+})
+
 test('model management defaults to CPA, compares tiers and opens a read-only settlement preview', async ({ page }) => {
   const price = { id: 1, provider: 'openai', model: 'test-chat', input_usd_per_million: 8, output_usd_per_million: 40,
     cache_read_usd_per_million: 0.00004, cache_creation_usd_per_million: 10, fast_enabled: true, fast_multiplier: 2,

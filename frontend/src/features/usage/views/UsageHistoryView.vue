@@ -533,6 +533,7 @@ function normalizeSelectValue(value: unknown): string | null {
 }
 
 function refreshAfterFilterChange() {
+  void router.replace({ query: filtersToQuery(buildFilters(), activeQuickRange.value) })
   void refresh()
 }
 
@@ -585,6 +586,7 @@ function handleFailedChange(value: unknown) {
 async function applyQuickRange(key: QuickRangeKey) {
   activeQuickRange.value = key
   dateRange.value = buildQuickRange(key)
+  void router.replace({ query: filtersToQuery(buildFilters(), activeQuickRange.value) })
   await refresh()
 }
 
@@ -1184,9 +1186,6 @@ onBeforeUnmount(() => {
         <span class="refresh-status" :class="{ 'is-error': autoRefreshError }">
           {{ refreshStatusText }}
         </span>
-        <Button v-if="canOpenRecords" variant="outline" @click="goRecords()">
-          {{ t('明细', 'Records') }}
-        </Button>
       </div>
     </div>
 

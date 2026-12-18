@@ -285,23 +285,21 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
       </div>
     </div>
 
-    <Card size="sm">
-      <CardContent class="p-0">
-        <div class="filter-toolbar">
-          <UsageFilterBar
-            scope="admin"
-            :quick-ranges="quickRanges"
-            :active-quick-range="activeQuickRange"
-            :date-range="dateRange"
-            :filters="filterControls"
-            :loading="loading"
-            @update:quick-range="setQuickRange"
-            @update:date-range="setCustomRange"
-            @filter="refresh()"
-          />
-        </div>
-      </CardContent>
-    </Card>
+    <section class="panel">
+      <div class="panel-inner filter-toolbar">
+        <UsageFilterBar
+          scope="admin"
+          :quick-ranges="quickRanges"
+          :active-quick-range="activeQuickRange"
+          :date-range="dateRange"
+          :filters="filterControls"
+          :loading="loading"
+          @update:quick-range="setQuickRange"
+          @update:date-range="setCustomRange"
+          @filter="refresh()"
+        />
+      </div>
+    </section>
 
     <Alert v-if="error" variant="destructive" class="border-border"><AlertTitle>{{ t('加载失败', 'Loading failed') }}</AlertTitle><AlertDescription>{{ error }}</AlertDescription></Alert>
     <Alert v-if="optionsError" class="border-border"><AlertTitle>{{ t('筛选选项加载失败', 'Failed to load filter options') }}</AlertTitle><AlertDescription>{{ optionsError }}</AlertDescription></Alert>
@@ -372,8 +370,7 @@ onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
 
 <style scoped>
 .billing-page { gap: 16px; }
-.filter-toolbar { padding: 14px 16px 16px; }
-.billing-table :deep([data-slot="table-container"]) { max-height: 52vh; overflow: auto; }
-.billing-table :deep([data-slot="table-header"]) { position: sticky; top: 0; z-index: 1; background: var(--card); }
-@media (max-width: 720px) { .filter-toolbar { padding: 12px; } }
+.panel-inner.filter-toolbar { padding: 14px 16px 16px; }
+.billing-table :deep([data-slot="table-container"]) { max-height: none; overflow-x: auto; overflow-y: hidden; }
+@media (max-width: 720px) { .panel-inner.filter-toolbar { padding: 12px; } }
 </style>

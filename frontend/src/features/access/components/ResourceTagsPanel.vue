@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { KeyRound, Network, Pencil, Plus, RefreshCw, Tags, Trash2 } from '@lucide/vue'
+import { KeyRound, Lock, Network, Pencil, Plus, RefreshCw, Tags, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -33,7 +33,7 @@ import {
   type AccessSyncMeta,
   type AccessUpstreamOption,
 } from '@/features/access/api/accessApi'
-import { regularAccessTags } from '@/features/access/accessTags'
+import { accessTagDescription, accessTagName, isSystemAccessTag, orderAccessTags } from '@/features/access/accessTags'
 import { useI18n } from '@/shared/i18n'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatDateTime } from '@/shared/utils/format'
@@ -85,7 +85,7 @@ const upstreamByKey = computed(() => new Map(resources.value.upstreams.map(item 
 const filteredTags = computed(() => {
   const query = search.value.trim().toLowerCase()
   if (!query) return tags.value
-  return tags.value.filter(tag => `${tag.name} ${tag.description}`.toLowerCase().includes(query))
+  return tags.value.filter(tag => `${accessTagName(tag, t)} ${accessTagDescription(tag, t)}`.toLowerCase().includes(query))
 })
 const upstreamChoices = computed<UpstreamChoice[]>(() => {
   const choices: UpstreamChoice[] = resources.value.upstreams.filter(item => item.assignable).map(item => ({ ...item }))
@@ -137,6 +137,42 @@ function compactUpstreamName(item: AccessUpstreamOption): string {
   return item.key_hint ? `${group} · ${item.key_hint}` : group
 }
 
+function normalizedIdentity(value: string | null | undefined): string {
+  return (value ?? '').trim().toLowerCase()
+}
+
+function upstreamMatchesTag(item: AccessUpstreamOption, tag: AccessResourceTag): boolean {
+  return tag.upstreams.some((ref) => {
+    const credentialID = normalizedIdentity(item.credential_id)
+    const key = normalizedIdentity(item.key)
+    const fingerprint = normalizedIdentity(item.fingerprint)
+    return (credentialID !== '' && credentialID === normalizedIdentity(ref.credential_id))
+      || (key !== '' && key === normalizedIdentity(ref.key))
+      || (fingerprint !== '' && fingerprint === normalizedIdentity(ref.fingerprint))
+  })
+}
+
+function credentialMatchesTag(item: AccessCredentialOption, tag: AccessResourceTag): boolean {
+  const name = normalizedIdentity(item.name)
+  const key = normalizedIdentity(item.key)
+  return tag.auth_files.some((file) => {
+    const normalized = normalizedIdentity(file)
+    return normalized !== '' && (normalized === name || (key !== '' && normalized === key))
+  })
+}
+
+const resourceMembershipCounts = computed(() => {
+  const upstreams = resources.value.upstreams.filter(item => item.assignable)
+  const credentials = resources.value.credentials
+  const ordinaryTags = tags.value.filter(tag => !isSystemAccessTag(tag))
+  return {
+    allUpstreams: upstreams.length,
+    allCredentials: credentials.length,
+    ungroupedUpstreams: upstreams.filter(item => !ordinaryTags.some(tag => upstreamMatchesTag(item, tag))).length,
+    ungroupedCredentials: credentials.filter(item => !ordinaryTags.some(tag => credentialMatchesTag(item, tag))).length,
+  }
+})
+
 function credentialDetail(item: CredentialChoice): string {
   if (item.unavailable) return t('当前 CPA 凭证中不存在', 'Not present in current CPA credentials')
   return [item.provider, item.email, item.label].filter(Boolean).join(' · ')
@@ -156,6 +192,17 @@ function upstreamNames(tag: AccessResourceTag): string {
 }
 
 function resourceSummary(tag: AccessResourceTag): string {
+  if (isSystemAccessTag(tag)) {
+    if (resources.value.core_error) return t('当前资源信息不可用', 'Resource information unavailable')
+    const counts = resourceMembershipCounts.value
+    const all = tag.system_key === 'all_credentials'
+    const upstreamCount = all ? counts.allUpstreams : counts.ungroupedUpstreams
+    const credentialCount = all ? counts.allCredentials : counts.ungroupedCredentials
+    return t(
+      `${upstreamCount + credentialCount} 项资源（${upstreamCount} 个上游 · ${credentialCount} 份凭证）`,
+      `${upstreamCount + credentialCount} resources (${upstreamCount} upstreams · ${credentialCount} credentials)`,
+    )
+  }
   const parts = [upstreamNames(tag), tag.auth_files.length ? t(`${tag.auth_files.length} 份凭证`, `${tag.auth_files.length} credentials`) : ''].filter(Boolean)
   return parts.join(' · ') || '—'
 }
@@ -164,7 +211,7 @@ async function load() {
   loading.value = true
   try {
     const [tagResponse, resourceResponse] = await Promise.all([listResourceTags(), getAccessResources()])
-    tags.value = Array.isArray(tagResponse.items) ? regularAccessTags(tagResponse.items) : []
+    tags.value = Array.isArray(tagResponse.items) ? orderAccessTags(tagResponse.items) : []
     sync.value = tagResponse.sync
     resources.value = {
       upstreams: Array.isArray(resourceResponse.upstreams) ? resourceResponse.upstreams : [],
@@ -193,6 +240,7 @@ function openCreate() {
 }
 
 function openEdit(tag: AccessResourceTag) {
+  if (isSystemAccessTag(tag)) return
   editingId.value = tag.id
   editingOriginal.value = tag
   formName.value = tag.name
@@ -247,6 +295,7 @@ async function save() {
 }
 
 function remove(tag: AccessResourceTag) {
+  if (isSystemAccessTag(tag)) return
   confirm.warning({
     title: t(`删除标签「${tag.name}」`, `Delete tag ${tag.name}`),
     content: t('系统会自动解除关联，并删除不再包含资源标签的策略。不再匹配允许策略的资源会继续保持无访问权限。', 'The tag will be unlinked automatically. Policies left without resource tags will be deleted. Resources that no longer match an allow policy remain denied.'),
@@ -309,18 +358,32 @@ onMounted(load)
           <TableEmpty v-else-if="!filteredTags.length" :colspan="5">
             {{ search.trim() ? t('没有匹配的资源标签', 'No matching resource tags') : t('暂无资源标签', 'No resource tags yet') }}
           </TableEmpty>
-          <TableRow v-for="tag in filteredTags" v-else :key="tag.id" class="tag-row">
+          <TableRow
+            v-for="tag in filteredTags"
+            v-else
+            :key="tag.id"
+            class="tag-row"
+            :data-system-tag="isSystemAccessTag(tag) ? 'true' : undefined"
+          >
             <TableCell>
-              <Badge variant="secondary" class="max-w-full min-w-0" :title="tag.name">
-                <span class="min-w-0 truncate">{{ tag.name }}</span>
-              </Badge>
+              <div class="flex min-w-0 items-center gap-1.5">
+                <Badge variant="secondary" class="max-w-full min-w-0" :title="accessTagName(tag, t)">
+                  <span class="min-w-0 truncate">{{ accessTagName(tag, t) }}</span>
+                </Badge>
+                <Badge v-if="isSystemAccessTag(tag)" variant="outline" class="shrink-0">{{ t('内置', 'Built-in') }}</Badge>
+              </div>
             </TableCell>
-            <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="tag.description">{{ tag.description || '—' }}</span></TableCell>
+            <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="accessTagDescription(tag, t)">{{ accessTagDescription(tag, t) || '—' }}</span></TableCell>
             <TableCell><span class="block max-w-xs truncate text-muted-foreground" :title="resourceSummary(tag)">{{ resourceSummary(tag) }}</span></TableCell>
             <TableCell><span class="text-xs text-muted-foreground">{{ formatDateTime(tag.updated_at) }}</span></TableCell>
             <TableCell class="tag-actions text-right">
-              <Button variant="ghost" size="icon-sm" :aria-label="t(`编辑 ${tag.name}`, `Edit ${tag.name}`)" @click="openEdit(tag)"><Pencil /></Button>
-              <Button variant="ghost" size="icon-sm" :aria-label="t(`删除 ${tag.name}`, `Delete ${tag.name}`)" @click="remove(tag)"><Trash2 /></Button>
+              <span v-if="isSystemAccessTag(tag)" class="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Lock class="size-3" aria-hidden="true" />{{ t('只读', 'Read-only') }}
+              </span>
+              <template v-else>
+                <Button variant="ghost" size="icon-sm" :aria-label="t(`编辑 ${tag.name}`, `Edit ${tag.name}`)" @click="openEdit(tag)"><Pencil /></Button>
+                <Button variant="ghost" size="icon-sm" :aria-label="t(`删除 ${tag.name}`, `Delete ${tag.name}`)" @click="remove(tag)"><Trash2 /></Button>
+              </template>
             </TableCell>
           </TableRow>
         </TableBody>

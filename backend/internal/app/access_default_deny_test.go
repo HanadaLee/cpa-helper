@@ -42,6 +42,7 @@ func accessTestCoreRefs(t *testing.T, core *rgFakeCore, section, resource string
 func TestAccessBuiltInTagsAPIAndEditingProtection(t *testing.T) {
 	core := newRGFakeCore()
 	h, cookies := cpaManagementTestClient(t, core)
+	bob, _ := rgCreateUser(t, h, cookies, "bob")
 	var ordinaryUserTag, ordinaryResourceTag map[string]any
 	requestJSON(t, h, http.MethodPost, "/api/access/user-tags", map[string]any{"name": "VIP", "user_ids": []int{1}}, cookies, &ordinaryUserTag)
 	requestJSON(t, h, http.MethodPost, "/api/access/resource-tags", map[string]any{"name": "Tagged", "auth_files": []string{"fixture.json"}}, cookies, &ordinaryResourceTag)
@@ -52,6 +53,9 @@ func TestAccessBuiltInTagsAPIAndEditingProtection(t *testing.T) {
 	requestJSON(t, h, http.MethodGet, "/api/access/user-tags", nil, cookies, &userTags)
 	if len(userTags.Items) != 3 || userTags.Items[0].ID != -1 || userTags.Items[0].SystemKey != "all_users" || !userTags.Items[0].IsSystem || userTags.Items[0].Name != "所有用户" || userTags.Items[1].ID != -2 || userTags.Items[1].SystemKey != "ungrouped_users" || userTags.Items[2].IsSystem {
 		t.Fatalf("user tags = %+v", userTags.Items)
+	}
+	if fmt.Sprint(userTags.Items[0].UserIDs) != fmt.Sprintf("[1 %d]", bob.ID) || fmt.Sprint(userTags.Items[1].UserIDs) != fmt.Sprintf("[%d]", bob.ID) {
+		t.Fatalf("dynamic built-in user memberships = %+v", userTags.Items)
 	}
 
 	var resourceTags struct {

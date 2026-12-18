@@ -346,11 +346,6 @@ onMounted(refresh)
   background: transparent;
 }
 
-.available-models-table :deep([data-slot="table-container"]) {
-  max-height: max(240px, calc(100dvh - 240px));
-  overflow: auto;
-}
-
 .table-loading-overlay {
   position: absolute;
   inset: 0;
@@ -375,13 +370,6 @@ onMounted(refresh)
   grid-auto-flow: column;
   justify-content: center;
   gap: 8px;
-}
-
-@media (min-width: 861px) {
-  .models-page {
-    grid-template-rows: auto minmax(0, 1fr);
-    min-height: 0;
-  }
 }
 
 </style>

@@ -492,6 +492,7 @@ function normalizeSelectValue(value: unknown): string | null {
 }
 
 function refreshAfterFilterChange() {
+  void router.replace({ query: filtersToQuery(buildFilters(), activeQuickRange.value) })
   void refresh({ resetPage: true })
 }
 
@@ -544,6 +545,7 @@ function handleFailedChange(value: unknown) {
 async function applyQuickRange(key: QuickRangeKey) {
   activeQuickRange.value = key
   dateRange.value = buildQuickRange(key)
+  void router.replace({ query: filtersToQuery(buildFilters(), activeQuickRange.value) })
   await refresh({ resetPage: true })
 }
 
@@ -1054,9 +1056,9 @@ onBeforeUnmount(() => {
 }
 
 .records-table :deep([data-slot="table-container"]) {
-  max-height: max(320px, calc(100dvh - 318px));
-  overflow: auto;
-  overscroll-behavior: contain;
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .table-loading-overlay {
@@ -1140,31 +1142,6 @@ onBeforeUnmount(() => {
   color: var(--cpa-text);
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-
-@media (min-width: 861px) {
-  .records-page {
-    grid-template-rows: auto auto minmax(0, 1fr);
-    height: 100%;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .records-table-panel {
-    display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
-    min-height: 0;
-  }
-
-  .records-table {
-    height: 100%;
-    min-height: 0;
-  }
-
-  .records-table :deep([data-slot="table-container"]) {
-    height: 100%;
-    max-height: none;
-  }
 }
 
 @media (max-width: 720px) {

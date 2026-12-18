@@ -482,7 +482,8 @@ test('admin usage, billing and records share filter order and preserve source fi
   }
 
   await page.goto('/admin/usage?source_key=fixture-source')
-  await page.locator('.page-toolbar').getByRole('button', { name: '明细', exact: true }).click()
+  await expect(page.locator('.page-toolbar').getByRole('button', { name: '明细', exact: true })).toHaveCount(0)
+  await page.locator('.area-primary-ranking .ranking-row').first().getByRole('button', { name: '明细', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/records\?/)
   expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
   await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture source')
@@ -497,6 +498,179 @@ test('admin usage, billing and records share filter order and preserve source fi
   await billingRow.getByRole('button', { name: '明细', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/records\?/)
   expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
+})
+
+test('usage pages retain selected filters across related navigation', async ({ page }) => {
+  await mockLayoutApis(page)
+  const sidebar = page.locator('.app-sidebar')
+
+  await page.goto('/admin/usage')
+  const source = page.getByRole('combobox', { name: '来源', exact: true })
+  await source.click()
+  await page.getByRole('option', { name: 'Fixture source', exact: true }).click()
+  await expect(page).toHaveURL(/source_key=fixture-source/)
+  const userTag = page.getByRole('combobox', { name: '用户标签', exact: true })
+  await userTag.click()
+  await page.getByRole('option', { name: 'VIP', exact: true }).click()
+  await expect(page).toHaveURL(/user_tag_id=7/)
+
+  await sidebar.getByRole('button', { name: '费用核算', exact: true }).click()
+  await expect(page.locator('[data-page-title]')).toHaveText('费用核算')
+  await expect(page).toHaveURL(/\/admin\/billing\?/)
+  expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
+  expect(new URL(page.url()).searchParams.get('user_tag_id')).toBe('7')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture source')
+  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toContainText('VIP')
+
+  await sidebar.getByRole('button', { name: '请求明细', exact: true }).click()
+  await expect(page.locator('[data-page-title]')).toHaveText('请求明细')
+  await expect(page).toHaveURL(/\/admin\/records\?/)
+  expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
+  expect(new URL(page.url()).searchParams.get('user_tag_id')).toBe('7')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture source')
+  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toContainText('VIP')
+
+  await sidebar.getByRole('button', { name: '用量分析', exact: true }).click()
+  await expect(page.locator('[data-page-title]')).toHaveText('用量分析')
+  await expect(page).toHaveURL(/\/admin\/usage\?/)
+  expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
+  expect(new URL(page.url()).searchParams.get('user_tag_id')).toBe('7')
+
+  await page.goto('/admin/records?source_key=fixture-source&range=all')
+  await sidebar.getByRole('button', { name: '费用核算', exact: true }).click()
+  await expect(page.locator('[data-page-title]')).toHaveText('费用核算')
+  expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
+  expect(new URL(page.url()).searchParams.get('range')).toBeNull()
+
+  await page.goto('/admin/billing?source_key=fixture-source&quick_range=last30d')
+  await sidebar.getByRole('button', { name: '请求明细', exact: true }).click()
+  await expect(page.locator('[data-page-title]')).toHaveText('请求明细')
+  const translatedRange = new URL(page.url()).searchParams
+  expect(translatedRange.get('source_key')).toBe('fixture-source')
+  expect(translatedRange.get('quick_range')).toBeNull()
+  expect(translatedRange.get('start')).toBeTruthy()
+  expect(translatedRange.get('end')).toBeTruthy()
+
+  await page.goto('/account/usage')
+  const model = page.getByRole('combobox', { name: '模型', exact: true })
+  await model.click()
+  await page.getByRole('option', { name: 'fixture-model', exact: true }).click()
+  await expect(page).toHaveURL(/model=fixture-model/)
+
+  await sidebar.getByRole('button', { name: '我的明细', exact: true }).click()
+  await expect(page.locator('[data-page-title]')).toHaveText('我的明细')
+  await expect(page).toHaveURL(/\/account\/records\?/)
+  expect(new URL(page.url()).searchParams.get('model')).toBe('fixture-model')
+  await expect(page.getByRole('combobox', { name: '模型', exact: true })).toContainText('fixture-model')
+
+  await sidebar.getByRole('button', { name: '我的用量', exact: true }).click()
+  await expect(page.locator('[data-page-title]')).toHaveText('我的用量')
+  await expect(page).toHaveURL(/\/account\/usage\?/)
+  expect(new URL(page.url()).searchParams.get('model')).toBe('fixture-model')
+  await expect(page.getByRole('combobox', { name: '模型', exact: true })).toContainText('fixture-model')
+})
+
+test('filter dropdowns always expose a search input', async ({ page }) => {
+  await mockLayoutApis(page)
+  await page.goto('/admin/usage')
+  const result = page.getByRole('combobox', { name: '结果', exact: true })
+  await result.click()
+  const resultSearch = page.getByPlaceholder('搜索结果')
+  await expect(resultSearch).toBeVisible()
+  await resultSearch.fill('失败')
+  await expect(page.getByRole('option', { name: '失败', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: '成功', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const source = page.getByRole('combobox', { name: '来源', exact: true })
+  await source.click()
+  await expect(page.getByPlaceholder('搜索来源')).toBeVisible()
+})
+
+test('billing and record lists defer vertical scrolling to the page', async ({ page }) => {
+  await mockLayoutApis(page)
+  const manyRecords = Array.from({ length: 40 }, (_, index) => ({
+    ...usageRecord,
+    id: 101 + index,
+    request_id: `request-fixture-${101 + index}`,
+  }))
+  const manyUsers = Array.from({ length: 40 }, (_, index) => ({
+    user_id: index + 1,
+    username: `user-${index + 1}`,
+    label: `用户 ${index + 1}`,
+  }))
+  const manyBilling = manyUsers.map((user) => ({
+    ...user,
+    records: 10,
+    total_tokens: 100000,
+    cost_usd: 1,
+    unpriced_records: 0,
+    failed_records: 0,
+  }))
+  await page.route(url => url.pathname === '/api/usage/records', route => route.fulfill({ json: {
+    items: manyRecords,
+    total: manyRecords.length,
+    page: 1,
+    page_size: 50,
+    start: summary.start,
+    end: summary.end,
+  } }))
+  await page.route(url => url.pathname === '/api/usage/billing', route => route.fulfill({ json: {
+    start: summary.start,
+    end: summary.end,
+    items: manyBilling,
+    users: manyUsers,
+    active_users: manyUsers.length,
+    summary: { cost_usd: 40, records: 400, total_tokens: 4000000, failed_records: 0, unpriced_records: 0 },
+  } }))
+
+  await page.setViewportSize({ width: 1440, height: 760 })
+  const filterWidths: number[] = []
+  for (const [path, title, tableSelector, measure] of [
+    ['/admin/billing', '费用核算', '.billing-table', true],
+    ['/admin/records', '请求明细', '.records-table', true],
+    ['/account/records', '我的明细', '.records-table', false],
+    ['/admin/usage', '用量分析', '', true],
+  ] as const) {
+    await page.goto(path)
+    await expect(page.locator('[data-page-title]')).toHaveText(title)
+    const filterBar = page.locator('.usage-filter-bar')
+    await expect(filterBar).toBeVisible()
+    if (measure) {
+      const box = await filterBar.boundingBox()
+      expect(box).not.toBeNull()
+      filterWidths.push(box!.width)
+    }
+    const pageScroll = page.locator('.content-scroll')
+    const scrollMetrics = await pageScroll.evaluate(element => {
+      const style = getComputedStyle(element)
+      return {
+        overflowY: style.overflowY,
+        scrollbarWidth: style.scrollbarWidth,
+        scrollbarGutter: style.scrollbarGutter,
+        scrollable: element.scrollHeight > element.clientHeight + 1,
+      }
+    })
+    expect(scrollMetrics.overflowY).toBe('auto')
+    expect(scrollMetrics.scrollbarWidth).toBe('thin')
+    expect(scrollMetrics.scrollbarGutter).toBe('stable')
+    if (tableSelector) {
+      const tableScroll = page.locator(`${tableSelector} [data-slot="table-container"]`)
+      const tableMetrics = await tableScroll.evaluate(element => ({
+        maxHeight: getComputedStyle(element).maxHeight,
+        verticalOverflow: element.scrollHeight > element.clientHeight + 1,
+      }))
+      expect(tableMetrics.maxHeight).toBe('none')
+      expect(tableMetrics.verticalOverflow).toBe(false)
+      expect(scrollMetrics.scrollable).toBe(true)
+      await pageScroll.evaluate(element => { element.scrollTop = 0 })
+      const box = await pageScroll.boundingBox()
+      expect(box).not.toBeNull()
+      await page.mouse.move(box!.x + box!.width / 2, box!.y + 120)
+      await page.mouse.wheel(0, 500)
+      await expect.poll(() => pageScroll.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    }
+  }
+  expect(Math.max(...filterWidths) - Math.min(...filterWidths)).toBeLessThanOrEqual(1)
 })
 
 test('usage, user and API-key monetary layouts stay readable across sorting and narrow screens', async ({ page }) => {

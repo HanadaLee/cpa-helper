@@ -23,8 +23,8 @@ const regularUserTags = [
 ]
 
 const systemUserTags = [
-  { id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: 'all_users', is_system: true },
-  { id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [], system_key: 'ungrouped_users', is_system: true },
+  { id: -1, name: '所有用户', description: '系统中的全部用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1, 2], system_key: 'all_users', is_system: true },
+  { id: -2, name: '未分组用户', description: '未加入任何普通用户标签的用户', created_at: '2026-12-17T00:00:00+08:00', updated_at: '2026-12-17T00:00:00+08:00', user_ids: [1], system_key: 'ungrouped_users', is_system: true },
 ]
 
 const userTags = [...systemUserTags, ...regularUserTags]
@@ -191,8 +191,17 @@ test('tag management creates user and resource tags with the new API contract', 
   }
   await expect(page.getByRole('tab', { name: '用户标签' })).toBeVisible()
   await expect(page.getByText('VIP').first()).toBeVisible()
-  await expect(page.getByRole('tabpanel').getByText('所有用户', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('tabpanel').getByText('未分组用户', { exact: true })).toHaveCount(0)
+  const builtInUserRows = page.locator('tr[data-system-tag="true"]')
+  await expect(builtInUserRows).toHaveCount(2)
+  const allUsersRow = builtInUserRows.filter({ hasText: '所有用户' })
+  await expect(allUsersRow).toContainText('内置')
+  await expect(allUsersRow).toContainText('Admin、Alice')
+  await expect(allUsersRow).toContainText('只读')
+  await expect(allUsersRow.getByRole('button')).toHaveCount(0)
+  const ungroupedUsersRow = builtInUserRows.filter({ hasText: '未分组用户' })
+  await expect(ungroupedUsersRow).toContainText('内置')
+  await expect(ungroupedUsersRow).toContainText('Admin')
+  await expect(ungroupedUsersRow.getByRole('button')).toHaveCount(0)
   await expectNoDesktopVerticalOverflow(page)
   const tagTabs = page.getByRole('tablist', { name: '标签类型' })
   await expect(page.locator('[data-slot="tabs"]').first()).toHaveCSS('flex-direction', 'column')
@@ -219,8 +228,17 @@ test('tag management creates user and resource tags with the new API contract', 
 
   await page.getByRole('tab', { name: '资源标签' }).click()
   await expect(page.getByText('Production').first()).toBeVisible()
-  await expect(page.getByRole('tabpanel').getByText('所有凭证', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('tabpanel').getByText('未分组凭证', { exact: true })).toHaveCount(0)
+  const builtInResourceRows = page.locator('tr[data-system-tag="true"]')
+  await expect(builtInResourceRows).toHaveCount(2)
+  const allCredentialsRow = builtInResourceRows.filter({ hasText: '所有凭证' })
+  await expect(allCredentialsRow).toContainText('内置')
+  await expect(allCredentialsRow).toContainText('2 项资源（1 个上游 · 1 份凭证）')
+  await expect(allCredentialsRow).toContainText('只读')
+  await expect(allCredentialsRow.getByRole('button')).toHaveCount(0)
+  const ungroupedCredentialsRow = builtInResourceRows.filter({ hasText: '未分组凭证' })
+  await expect(ungroupedCredentialsRow).toContainText('内置')
+  await expect(ungroupedCredentialsRow).toContainText('0 项资源（0 个上游 · 0 份凭证）')
+  await expect(ungroupedCredentialsRow.getByRole('button')).toHaveCount(0)
   await expectNoDesktopVerticalOverflow(page)
   await expect(page.locator('tbody tr').filter({ hasText: 'Production' }).locator('[data-slot="badge"]')).toHaveText('Production')
   await expectTruncatedTagBadge(page, longResourceTagName)

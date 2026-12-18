@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<{
   emptyText?: string
   clearText?: string
   icon?: Component
+  // Kept for caller compatibility; every filter dropdown always exposes search.
   searchable?: boolean
   searchThreshold?: number
   class?: HTMLAttributes['class']
@@ -49,9 +50,6 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const selectedOption = computed(
   () => props.options.find(option => option.value === props.modelValue) ?? null,
-)
-const showSearch = computed(
-  () => props.searchable ?? props.options.length >= props.searchThreshold,
 )
 const resolvedSearchPlaceholder = computed(
   () => props.searchPlaceholder || t(`搜索${props.placeholder}`, `Search ${props.placeholder}`),
@@ -101,8 +99,8 @@ function updateValue(value: unknown) {
       </ComboboxTrigger>
     </ComboboxAnchor>
     <ComboboxList align="start" side="bottom">
-      <ComboboxInput v-if="showSearch" :placeholder="resolvedSearchPlaceholder" />
-      <ComboboxEmpty v-if="showSearch">{{ resolvedEmptyText }}</ComboboxEmpty>
+      <ComboboxInput :placeholder="resolvedSearchPlaceholder" />
+      <ComboboxEmpty>{{ resolvedEmptyText }}</ComboboxEmpty>
       <ComboboxGroup>
         <ComboboxItem :value="null">
           {{ resolvedClearText }}

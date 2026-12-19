@@ -804,6 +804,32 @@ test('usage, user and API-key monetary layouts stay readable across sorting and 
   await page.screenshot({ path: 'test-results/usage-layout-mobile.png', fullPage: true, animations: 'disabled' })
 })
 
+test('model ranking shows only the model name in admin and account usage', async ({ page }) => {
+  await mockLayoutApis(page)
+  await page.route('**/api/usage/overview**', route => route.fulfill({ json: {
+    ...overview,
+    model_ranking: {
+      group_by: 'model',
+      items: [{ ...ranking('openai / gpt-6', 34), key: 'openai::gpt-6' }],
+    },
+  } }))
+
+  for (const [path, recordsPath] of [
+    ['/admin/usage', '/admin/records'],
+    ['/account/usage', '/account/records'],
+  ] as const) {
+    await page.goto(path)
+    const rankingPanel = page.locator('.area-model-ranking')
+    await expect(rankingPanel.locator('.ranking-label-line strong').first()).toHaveText('gpt-6')
+    await expect(rankingPanel).not.toContainText('openai')
+
+    const recordsRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/usage/records')
+    await rankingPanel.getByRole('button', { name: '明细', exact: true }).first().click()
+    expect(new URL((await recordsRequest).url()).searchParams.get('model')).toBe('gpt-6')
+    await expect.poll(() => new URL(page.url()).pathname).toBe(recordsPath)
+  }
+})
+
 test('request and account records use one card surface without nested table cards', async ({ page }) => {
   await mockLayoutApis(page)
   for (const [path, title] of [['/admin/records', '请求明细'], ['/account/records', '我的明细']] as const) {

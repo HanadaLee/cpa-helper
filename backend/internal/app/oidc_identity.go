@@ -141,7 +141,7 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) error {
 	}
 	clearSessionCookie(w)
 	w.Header().Set("Cache-Control", "no-store")
-	response := map[string]any{"ok": true, "logout_url": "/login?skipsso=true"}
+	response := map[string]any{"ok": true, "logout_url": "/login?sso_logout=complete"}
 	cookie, err := r.Cookie(security.SessionCookieName())
 	if err == nil {
 		identity, ok := readSessionToken(cookie.Value, cfg.SessionSecret)
@@ -166,9 +166,9 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) oidcLogoutURL(w http.ResponseWriter, r *http.Request, cfg AppConfig, identity *security.Identity) (string, error) {
-	const localOnly = "/login?skipsso=true&sso_logout=local"
+	const localOnly = "/login?sso_logout=local"
 	if identity.UserID == nil {
-		return localOnly, nil
+		return "/login?sso_logout=complete", nil
 	}
 	var encrypted []byte
 	var clientID, publicURL, endpoint string
@@ -176,7 +176,7 @@ func (a *App) oidcLogoutURL(w http.ResponseWriter, r *http.Request, cfg AppConfi
 		RETURNING client_id, public_url, logout_url, id_token`, identity.SessionID, *identity.UserID).
 		Scan(&clientID, &publicURL, &endpoint, &encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "/login?skipsso=true", nil
+		return "/login?sso_logout=complete", nil
 	}
 	if err != nil {
 		return "", err
@@ -188,7 +188,7 @@ func (a *App) oidcLogoutURL(w http.ResponseWriter, r *http.Request, cfg AppConfi
 	if err != nil {
 		return localOnly, nil
 	}
-	flow, err := a.newOIDCFlow(r.Context(), "logout", "", "/login?skipsso=true")
+	flow, err := a.newOIDCFlow(r.Context(), "logout", "", "/login?sso_logout=complete")
 	if err != nil {
 		return "", err
 	}

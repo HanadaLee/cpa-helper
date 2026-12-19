@@ -251,7 +251,7 @@ func TestOIDCSharedCASIdentityAndLogout(t *testing.T) {
 		t.Fatalf("logged-out session still valid: %d", rec.Code)
 	}
 	end := oidcTestRequest(t, a, "GET", "/oidc/logged-out?state="+url.QueryEscape(logoutURL.Query().Get("state")), nil, logout.Result().Cookies())
-	if end.Code != 302 || end.Header().Get("Location") != "/login?skipsso=true" {
+	if end.Code != 302 || end.Header().Get("Location") != "/login?sso_logout=complete" {
 		t.Fatalf("logout callback: %d %s", end.Code, end.Body.String())
 	}
 }
@@ -368,7 +368,11 @@ func TestOIDCRejectsInvalidIdentityAndState(t *testing.T) {
 			if rec.Code != want {
 				t.Fatalf("invalid %s accepted: %d %s", mode, rec.Code, rec.Body.String())
 			}
-			assertOIDCErrorPage(t, rec, "")
+			wantMessage := ""
+			if mode == "disabled" {
+				wantMessage = "账号已禁用"
+			}
+			assertOIDCErrorPage(t, rec, wantMessage)
 			for _, cookie := range rec.Result().Cookies() {
 				if cookie.Name == security.SessionCookieName() && cookie.MaxAge > 0 {
 					t.Fatal("invalid callback created session")
@@ -413,5 +417,8 @@ func TestOIDCLocalLogoutAndDisabledRoutes(t *testing.T) {
 	logout := oidcTestRequest(t, a, "POST", "/api/auth/logout", nil, callback.Result().Cookies())
 	if !strings.Contains(logout.Body.String(), "sso_logout=local") {
 		t.Fatalf("missing local-only notice: %s", logout.Body.String())
+	}
+	if strings.Contains(logout.Body.String(), "skipsso=true") {
+		t.Fatalf("local-only logout entered skip-SSO page: %s", logout.Body.String())
 	}
 }

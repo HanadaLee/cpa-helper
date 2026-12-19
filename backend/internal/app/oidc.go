@@ -159,7 +159,7 @@ func (a *App) handleOIDC(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.consumeOIDCFlow(w, r, "logout", cfg.OIDC.PublicURL); err != nil {
 			return err
 		}
-		http.Redirect(w, r, "/login?skipsso=true", http.StatusFound)
+		http.Redirect(w, r, "/login?sso_logout=complete", http.StatusFound)
 		return nil
 	}
 	if !cfg.OIDC.Enabled {

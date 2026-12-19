@@ -764,13 +764,17 @@ function rankingFilters(row: RankingItem): UsageFilters {
   return {}
 }
 
-function modelFilters(row: RankingItem): UsageFilters {
-  const filters: UsageFilters = {}
-  const [, model] = row.key.split('::')
-  if (model) {
-    filters.model = model
+function modelRankingName(row: RankingItem): string {
+  const separator = row.key.indexOf('::')
+  if (separator >= 0) {
+    return row.key.slice(separator + 2)
   }
-  return filters
+  return row.key || row.label
+}
+
+function modelFilters(row: RankingItem): UsageFilters {
+  const model = modelRankingName(row)
+  return model ? { model } : {}
 }
 
 function distributionMarkerStyle(index: number): Record<string, string> {
@@ -1507,7 +1511,7 @@ onBeforeUnmount(() => {
                   <span class="ranking-index">{{ index + 1 }}</span>
                   <div class="ranking-main">
                     <div class="ranking-label-line">
-                      <strong :title="row.label">{{ row.label }}</strong>
+                      <strong :title="modelRankingName(row)">{{ modelRankingName(row) }}</strong>
                       <span>{{ rankingRequestTokenText(row) }}</span>
                     </div>
                     <div class="ranking-track" aria-hidden="true"><span /></div>

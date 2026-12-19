@@ -1157,10 +1157,9 @@ func rankingFromRecords(records []UsageRecord, prices map[[2]string]ModelPrice, 
 		label := ""
 		switch groupBy {
 		case "model":
-			provider := valueOr(record.Provider, "unknown")
 			model := valueOr(record.Model, "unknown")
-			key = provider + "::" + model
-			label = provider + " / " + model
+			key = model
+			label = model
 		case "user":
 			if record.UsageUsername == nil {
 				continue

@@ -277,7 +277,7 @@ async function handleLogout() {
     return
   }
   toast.success(t('已退出登录', 'Signed out'))
-  await router.push('/login?skipsso=true')
+  await router.push({ name: 'login', query: { sso_logout: 'complete' } })
 }
 
 function cycleTheme() {

@@ -84,7 +84,7 @@ func TestOIDCSettingsPolicyAndSecretHandling(t *testing.T) {
 	}
 	// Local sessions do not sign out another enabled SSO provider.
 	result := oidcTestRequest(t, a, "POST", "/api/auth/logout", nil, cookies)
-	if !strings.Contains(result.Body.String(), `"logout_url":"/login?skipsso=true"`) {
+	if !strings.Contains(result.Body.String(), `"logout_url":"/login?sso_logout=complete"`) {
 		t.Fatal(result.Body.String())
 	}
 }

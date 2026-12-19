@@ -58,6 +58,34 @@ func TestUsageAggregateBuilderMatchesLegacyResponses(t *testing.T) {
 	assertUsageAggregateEqual(t, "distributions", builder.distributionsResponse(), distributionsFromRecords(records, prices))
 }
 
+func TestModelRankingUsesModelOnlyAcrossProviders(t *testing.T) {
+	start := time.Date(2026, 5, 16, 0, 0, 0, 0, appTimeLocation)
+	end := start.Add(24 * time.Hour)
+	openAI, proxy := "openai", "proxy"
+	model := "gpt-6"
+	records := []UsageRecord{
+		{Timestamp: start.Add(time.Hour), Provider: &openAI, Model: &model, InputTokens: 10, TotalTokens: 10},
+		{Timestamp: start.Add(2 * time.Hour), Provider: &proxy, Model: &model, InputTokens: 20, TotalTokens: 20},
+	}
+	filters := UsageFilters{Start: &start, End: &end}
+	builder := newUsageAggregateBuilder(filters, usageAggregateRankings, nil)
+	for _, record := range records {
+		builder.add(record, 0.25, false)
+	}
+	aggregated := usageRankingResponse("model", builder.models)
+	legacy := rankingFromRecords(records, nil, "model", nil)
+	for name, response := range map[string]map[string]any{"aggregate": aggregated, "legacy": legacy} {
+		items := response["items"].([]map[string]any)
+		if len(items) != 1 {
+			t.Fatalf("%s model ranking items = %#v, want one combined model", name, items)
+		}
+		item := items[0]
+		if item["key"] != model || item["label"] != model || item["total_tokens"].(int) != 30 {
+			t.Fatalf("%s model ranking item = %#v, want model-only key/label and 30 tokens", name, item)
+		}
+	}
+}
+
 func assertUsageAggregateEqual(t *testing.T, name string, got, want any) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {

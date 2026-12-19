@@ -19,10 +19,13 @@ func assertOIDCErrorPage(t *testing.T, rec *httptest.ResponseRecorder, message s
 	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatal("OIDC error page may be cached or leak callback parameters")
 	}
-	for _, text := range []string{`content="3;url=/login?skipsso=true"`, `href="/login?skipsso=true"`, "3 秒后自动跳转到登录页面", message} {
+	for _, text := range []string{`content="3;url=/login?sso_error=oidc"`, `href="/login?sso_error=oidc"`, "3 秒后自动跳转到登录页面", message} {
 		if !strings.Contains(rec.Body.String(), text) {
 			t.Fatalf("missing %q: %s", text, rec.Body.String())
 		}
+	}
+	if strings.Contains(rec.Body.String(), "skipsso=true") {
+		t.Fatal("OIDC error page must not enter the skip-SSO login page")
 	}
 }
 

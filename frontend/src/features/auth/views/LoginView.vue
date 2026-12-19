@@ -15,7 +15,9 @@ import { getSetupState, login, setupFirstAdmin } from '@/features/auth/api/authA
 import AuthShell from '@/features/auth/components/AuthShell.vue'
 import { homePathForUser } from '@/features/auth/permissions'
 import { setCurrentUser } from '@/features/auth/state/currentUser'
+import { forcedSSOLoginMethod, ssoLoginPath } from '@/features/auth/sso'
 import { useI18n } from '@/shared/i18n'
+import type { SSODefaultLogin } from '@/shared/types/api'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,6 +27,7 @@ const isSetupLoading = ref(true)
 const setupRequired = ref(false)
 const casEnabled = ref(false)
 const oidcEnabled = ref(false)
+const forcedSSO = ref<SSODefaultLogin>('')
 const showPassword = ref(false)
 const errorMessage = ref<string | null>(null)
 const form = reactive({
@@ -33,13 +36,14 @@ const form = reactive({
   nickname: '',
 })
 const submitText = computed(() => (setupRequired.value ? t('创建并登录', 'Create and sign in') : t('登录', 'Sign in')))
-const casLoginHref = computed(() => {
-  const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
-    ? route.query.redirect
-    : '/'
-  return `/cas/login?returnTo=${encodeURIComponent(redirect)}`
-})
-const oidcLoginHref = computed(() => casLoginHref.value.replace('/cas/login', '/oidc/login'))
+const casLoginHref = computed(() => ssoLoginPath('cas', route.query.redirect))
+const oidcLoginHref = computed(() => ssoLoginPath('oidc', route.query.redirect))
+const showLocalLogin = computed(() =>
+  route.query.skipsso === 'true'
+  || setupRequired.value
+  || (!isSetupLoading.value && !forcedSSO.value),
+)
+const showSSOButtons = computed(() => (casEnabled.value || oidcEnabled.value) && !setupRequired.value)
 
 onMounted(async () => {
   try {
@@ -47,6 +51,7 @@ onMounted(async () => {
     setupRequired.value = state.setup_required
     casEnabled.value = state.cas_enabled
     oidcEnabled.value = state.oidc_enabled
+    forcedSSO.value = forcedSSOLoginMethod(state)
     if (route.query.sso_error === 'oidc') {
       errorMessage.value = t('OIDC 登录未完成，请重试。', 'OIDC sign-in was not completed. Please try again.')
     }
@@ -115,7 +120,7 @@ async function handleSubmit() {
           </AlertDescription>
         </Alert>
 
-        <form @submit.prevent="handleSubmit">
+        <form v-if="showLocalLogin" @submit.prevent="handleSubmit">
           <FieldGroup>
             <Field>
               <FieldLabel for="login-username">{{ t('账号', 'Account') }}</FieldLabel>
@@ -160,8 +165,8 @@ async function handleSubmit() {
           </FieldGroup>
         </form>
 
-        <div v-if="(casEnabled || oidcEnabled) && !setupRequired" class="cas-login-section">
-          <div class="cas-login-divider">
+        <div v-if="showSSOButtons" class="cas-login-section">
+          <div v-if="showLocalLogin" class="cas-login-divider">
             <span>{{ t('或', 'OR') }}</span>
           </div>
           <Button v-if="oidcEnabled" as="a" class="w-full" variant="outline" :href="oidcLoginHref">

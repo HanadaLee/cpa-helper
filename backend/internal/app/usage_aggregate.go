@@ -171,10 +171,8 @@ func (b *usageAggregateBuilder) addRankings(record UsageRecord, metrics usageAgg
 	}
 	addUsageMetricGroup(b.apiKeys, apiKey, apiKeyLabel, metrics, nil, descriptionPtr)
 
-	provider := valueOr(record.Provider, "unknown")
 	model := valueOr(record.Model, "unknown")
-	modelKey := provider + "::" + model
-	addUsageMetricGroup(b.models, modelKey, provider+" / "+model, metrics, nil, nil)
+	addUsageMetricGroup(b.models, model, model, metrics, nil, nil)
 
 	if record.UsageUsername == nil {
 		return

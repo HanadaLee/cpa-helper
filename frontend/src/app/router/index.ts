@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { getMe, getSetupState } from '@/features/auth/api/authApi'
 import { hasAnyPermission, homePathForUser, PERMISSIONS } from '@/features/auth/permissions'
 import { getCurrentUser, setCurrentUser } from '@/features/auth/state/currentUser'
+import { forcedSSOLoginMethod, ssoLoginPath } from '@/features/auth/sso'
 import { stripRuntimeVersionMarker } from '@/app/state/runtimeVersionRefresh'
 import { isUnauthorizedApiError } from '@/shared/api/apiClient'
 import type { AuthUser } from '@/shared/types/api'
@@ -24,16 +25,6 @@ function permissionsMeta(to: { meta: Record<string, unknown> }): string[] {
   const value = to.meta.permission
   if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string')
   return typeof value === 'string' ? [value] : []
-}
-
-function ssoLoginPath(method: 'cas' | 'oidc', redirect: unknown): string {
-  const returnTo = typeof redirect === 'string'
-    && redirect.startsWith('/')
-    && !redirect.startsWith('//')
-    && !redirect.includes('\\')
-    ? redirect
-    : '/'
-  return `/${method}/login?returnTo=${encodeURIComponent(returnTo)}`
 }
 
 export const router = createRouter({
@@ -229,13 +220,16 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (to.name === 'login') {
-    if (to.query.skipsso === 'true') {
+    const ssoStatus = to.query.sso_error === 'oidc'
+      || to.query.sso_logout === 'complete'
+      || to.query.sso_logout === 'local'
+    if (to.query.skipsso === 'true' || ssoStatus) {
       return true
     }
     try {
       const state = await getSetupState()
-      const method = state.sso_default_login ?? (state.cas_enabled && state.cas_default_login ? 'cas' : '')
-      if (method && !state.setup_required && (method === 'cas' ? state.cas_enabled : state.oidc_enabled)) {
+      const method = forcedSSOLoginMethod(state)
+      if (method && !state.setup_required) {
         window.location.replace(ssoLoginPath(method, to.query.redirect))
         return false
       }

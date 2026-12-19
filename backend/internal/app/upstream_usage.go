@@ -35,20 +35,24 @@ type upstreamUsageResponse struct {
 }
 
 type upstreamUsageRow struct {
-	Records         int64                `json:"records"`
-	FailedRecords   int64                `json:"failed_records"`
-	InputTokens     int64                `json:"input_tokens"`
-	OutputTokens    int64                `json:"output_tokens"`
-	CachedTokens    int64                `json:"cached_tokens"`
-	ReasoningTokens int64                `json:"reasoning_tokens"`
-	TotalTokens     int64                `json:"total_tokens"`
-	BaseCostUSD     float64              `json:"base_cost_usd"`
-	UnpricedRecords int64                `json:"unpriced_records"`
-	Ambiguous       bool                 `json:"ambiguous"`
-	SourceKey       string               `json:"source_key,omitempty"`
-	SourceKeys      []string             `json:"source_keys"`
-	Trends          []upstreamUsageTrend `json:"trends"`
-	Models          []upstreamUsageModel `json:"models"`
+	Records                 int64                `json:"records"`
+	FailedRecords           int64                `json:"failed_records"`
+	InputTokens             int64                `json:"input_tokens"`
+	UncachedInputTokens     int64                `json:"uncached_input_tokens"`
+	OutputTokens            int64                `json:"output_tokens"`
+	CachedTokens            int64                `json:"cached_tokens"`
+	ReasoningTokens         int64                `json:"reasoning_tokens"`
+	TotalTokens             int64                `json:"total_tokens"`
+	CacheHitRate            float64              `json:"cache_hit_rate"`
+	SuccessRate             float64              `json:"success_rate"`
+	AverageTokensPerRequest float64              `json:"average_tokens_per_request"`
+	BaseCostUSD             float64              `json:"base_cost_usd"`
+	UnpricedRecords         int64                `json:"unpriced_records"`
+	Ambiguous               bool                 `json:"ambiguous"`
+	SourceKey               string               `json:"source_key,omitempty"`
+	SourceKeys              []string             `json:"source_keys"`
+	Trends                  []upstreamUsageTrend `json:"trends"`
+	Models                  []upstreamUsageModel `json:"models"`
 }
 
 type upstreamUsageTrend struct {
@@ -557,7 +561,31 @@ func (c *upstreamUsageCatalog) finalize() {
 		acc.row.Trends = trends
 		acc.row.Models = models
 		acc.row.BaseCostUSD = mathRound(acc.row.BaseCostUSD, 8)
+		acc.row.UncachedInputTokens = maxInt64(acc.row.InputTokens-acc.row.CachedTokens, 0)
+		acc.row.CacheHitRate = upstreamUsageRate(acc.row.CachedTokens, acc.row.InputTokens)
+		acc.row.SuccessRate = upstreamUsageRate(acc.row.Records-acc.row.FailedRecords, acc.row.Records)
+		if acc.row.Records > 0 {
+			acc.row.AverageTokensPerRequest = float64(acc.row.TotalTokens) / float64(acc.row.Records)
+		}
 	}
+}
+
+func upstreamUsageRate(numerator, denominator int64) float64 {
+	if numerator <= 0 || denominator <= 0 {
+		return 0
+	}
+	rate := float64(numerator) / float64(denominator)
+	if rate > 1 {
+		return 1
+	}
+	return rate
+}
+
+func maxInt64(value, minimum int64) int64 {
+	if value < minimum {
+		return minimum
+	}
+	return value
 }
 
 func (c *upstreamUsageCatalog) identifierFilter() (string, []any) {

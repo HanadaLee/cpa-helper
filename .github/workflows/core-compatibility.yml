@@ -25,4 +25,4 @@ jobs:
       - run: npm run build
       - run: npm run test:i18n
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- cpa-config-v8.spec.ts cpa-core-020.spec.ts flow-control-settings.spec.ts access-control.spec.ts ultrafast-pricing.spec.ts model-management.spec.ts billing.spec.ts quota-exchange-rate.spec.ts usage-layout.spec.ts user-tag-permissions.spec.ts upstream-insights.spec.ts
+      - run: npm run test:e2e -- cpa-config-v8.spec.ts cpa-core-020.spec.ts flow-control-settings.spec.ts access-control.spec.ts ultrafast-pricing.spec.ts model-management.spec.ts billing.spec.ts quota-exchange-rate.spec.ts usage-layout.spec.ts user-tag-permissions.spec.ts upstream-insights.spec.ts runtime-version-refresh.spec.ts

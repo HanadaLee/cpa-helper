@@ -54,10 +54,14 @@ export interface UpstreamUsageRow {
   records: number
   failed_records: number
   input_tokens: number
+  uncached_input_tokens?: number
   output_tokens: number
   cached_tokens: number
   reasoning_tokens: number
   total_tokens: number
+  cache_hit_rate?: number
+  success_rate?: number
+  average_tokens_per_request?: number
   base_cost_usd: number
   unpriced_records: number
   ambiguous: boolean

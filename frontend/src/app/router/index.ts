@@ -3,8 +3,11 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { getMe, getSetupState } from '@/features/auth/api/authApi'
 import { hasAnyPermission, homePathForUser, PERMISSIONS } from '@/features/auth/permissions'
 import { getCurrentUser, setCurrentUser } from '@/features/auth/state/currentUser'
+import { stripRuntimeVersionMarker } from '@/app/state/runtimeVersionRefresh'
 import { isUnauthorizedApiError } from '@/shared/api/apiClient'
 import type { AuthUser } from '@/shared/types/api'
+
+stripRuntimeVersionMarker()
 
 let skipNextBackgroundAuthRefresh = false
 

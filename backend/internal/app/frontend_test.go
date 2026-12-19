@@ -57,6 +57,9 @@ func TestHandleSPAServesEmbeddedFrontendAsset(t *testing.T) {
 	if body := recorder.Body.String(); !strings.Contains(body, "console.log('embedded')") {
 		t.Fatalf("body = %q", body)
 	}
+	if got := recorder.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("asset Cache-Control = %q", got)
+	}
 }
 
 func TestHandleSPAFallsBackToEmbeddedIndex(t *testing.T) {
@@ -71,6 +74,9 @@ func TestHandleSPAFallsBackToEmbeddedIndex(t *testing.T) {
 	}
 	if body := recorder.Body.String(); !strings.Contains(body, "embedded index") {
 		t.Fatalf("body = %q", body)
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "no-cache, must-revalidate" {
+		t.Fatalf("index Cache-Control = %q", got)
 	}
 }
 

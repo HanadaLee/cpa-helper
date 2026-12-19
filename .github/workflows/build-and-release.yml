@@ -231,6 +231,7 @@ jobs:
           ASSET_ARCH: ${{ matrix.asset_arch }}
           ARCHIVE: ${{ matrix.archive }}
           APP_TAG: ${{ needs.version.outputs.tag }}
+          APP_VERSION: ${{ needs.version.outputs.value }}
         run: |
           binary_name="cpa-helper"
           if [ "$GOOS" = "windows" ]; then
@@ -244,7 +245,8 @@ jobs:
           (
             cd backend
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-              go build -tags embedded_frontend -trimpath -ldflags="-s -w" \
+              go build -tags embedded_frontend -trimpath \
+                -ldflags="-s -w -X cpa-helper/backend/internal/app.BuildVersion=${APP_VERSION}" \
                 -o "$package_dir/$binary_name" ./cmd/cpa-helper
           )
 

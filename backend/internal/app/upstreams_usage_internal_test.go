@@ -30,18 +30,22 @@ type upstreamUsageTestModel struct {
 }
 
 type upstreamUsageTestRow struct {
-	Records         int                      `json:"records"`
-	FailedRecords   int                      `json:"failed_records"`
-	InputTokens     int                      `json:"input_tokens"`
-	OutputTokens    int                      `json:"output_tokens"`
-	CachedTokens    int                      `json:"cached_tokens"`
-	ReasoningTokens int                      `json:"reasoning_tokens"`
-	TotalTokens     int                      `json:"total_tokens"`
-	BaseCostUSD     float64                  `json:"base_cost_usd"`
-	UnpricedRecords int                      `json:"unpriced_records"`
-	Ambiguous       bool                     `json:"ambiguous"`
-	Trends          []upstreamUsageTestTrend `json:"trends"`
-	Models          []upstreamUsageTestModel `json:"models"`
+	Records                 int                      `json:"records"`
+	FailedRecords           int                      `json:"failed_records"`
+	InputTokens             int                      `json:"input_tokens"`
+	UncachedInputTokens     int                      `json:"uncached_input_tokens"`
+	OutputTokens            int                      `json:"output_tokens"`
+	CachedTokens            int                      `json:"cached_tokens"`
+	ReasoningTokens         int                      `json:"reasoning_tokens"`
+	TotalTokens             int                      `json:"total_tokens"`
+	CacheHitRate            float64                  `json:"cache_hit_rate"`
+	SuccessRate             float64                  `json:"success_rate"`
+	AverageTokensPerRequest float64                  `json:"average_tokens_per_request"`
+	BaseCostUSD             float64                  `json:"base_cost_usd"`
+	UnpricedRecords         int                      `json:"unpriced_records"`
+	Ambiguous               bool                     `json:"ambiguous"`
+	Trends                  []upstreamUsageTestTrend `json:"trends"`
+	Models                  []upstreamUsageTestModel `json:"models"`
 }
 
 type upstreamUsageTestResponse struct {
@@ -252,6 +256,27 @@ func assertUpstreamUsageRow(t *testing.T, row upstreamUsageTestRow, records, fai
 		math.Abs(row.BaseCostUSD-baseCost) > 1e-9 || row.UnpricedRecords != unpriced || row.Ambiguous != ambiguous {
 		t.Fatalf("upstream usage row = %+v, want records=%d failed=%d input=%d output=%d cached=%d reasoning=%d total=%d base=%g unpriced=%d ambiguous=%v",
 			row, records, failed, input, output, cached, reasoning, total, baseCost, unpriced, ambiguous)
+	}
+	uncached := input - cached
+	if uncached < 0 {
+		uncached = 0
+	}
+	cacheHitRate := 0.0
+	if input > 0 {
+		cacheHitRate = math.Min(1, float64(cached)/float64(input))
+	}
+	successRate := 0.0
+	if records > 0 {
+		successRate = math.Min(1, math.Max(0, float64(records-failed)/float64(records)))
+	}
+	averageTokens := 0.0
+	if records > 0 {
+		averageTokens = float64(total) / float64(records)
+	}
+	if row.UncachedInputTokens != uncached || math.Abs(row.CacheHitRate-cacheHitRate) > 1e-9 ||
+		math.Abs(row.SuccessRate-successRate) > 1e-9 || math.Abs(row.AverageTokensPerRequest-averageTokens) > 1e-9 {
+		t.Fatalf("upstream usage derived metrics = uncached:%d cacheHit:%g success:%g avg:%g, want uncached:%d cacheHit:%g success:%g avg:%g",
+			row.UncachedInputTokens, row.CacheHitRate, row.SuccessRate, row.AverageTokensPerRequest, uncached, cacheHitRate, successRate, averageTokens)
 	}
 }
 

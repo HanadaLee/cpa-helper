@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { UpstreamUsageRow } from '@/features/upstreams/api/upstreamApi'
 import UsageTrendChart from '@/features/usage/components/UsageTrendChart.vue'
+import { formatPercent } from '@/features/usage/utils/observability'
 import { useI18n } from '@/shared/i18n'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import { formatCompact, formatDateTime, formatInteger } from '@/shared/utils/format'
@@ -25,6 +26,44 @@ const models = computed(() => [...(props.usage?.models ?? [])].sort((left, right
   || right.total_tokens - left.total_tokens
   || left.model.localeCompare(right.model)
 )))
+
+function boundedRate(value: number | undefined, numerator: number, denominator: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.min(1, Math.max(0, value))
+  }
+  if (denominator <= 0) return 0
+  return Math.min(1, Math.max(0, numerator / denominator))
+}
+
+const uncachedInputTokens = computed(() => {
+  const usage = props.usage
+  if (!usage) return 0
+  if (typeof usage.uncached_input_tokens === 'number' && Number.isFinite(usage.uncached_input_tokens)) {
+    return Math.max(0, usage.uncached_input_tokens)
+  }
+  return Math.max(0, usage.input_tokens - usage.cached_tokens)
+})
+
+const cacheHitRate = computed(() => {
+  const usage = props.usage
+  if (!usage) return 0
+  return boundedRate(usage.cache_hit_rate, usage.cached_tokens, usage.input_tokens)
+})
+
+const successRate = computed(() => {
+  const usage = props.usage
+  if (!usage) return 0
+  return boundedRate(usage.success_rate, usage.records - usage.failed_records, usage.records)
+})
+
+const averageTokensPerRequest = computed(() => {
+  const usage = props.usage
+  if (!usage) return 0
+  if (typeof usage.average_tokens_per_request === 'number' && Number.isFinite(usage.average_tokens_per_request)) {
+    return Math.max(0, usage.average_tokens_per_request)
+  }
+  return usage.records > 0 ? usage.total_tokens / usage.records : 0
+})
 
 function formatUsageBucket(value: string): string {
   const formatted = formatDateTime(value)
@@ -99,21 +138,38 @@ function formatUsageBucket(value: string): string {
         <div class="detail-row">
           <dt>{{ t('Token 明细', 'Token breakdown') }}</dt>
           <dd class="usage-token-grid">
-            <div class="usage-token-item">
-              <span>{{ t('输入', 'Input') }}</span>
-              <strong>{{ formatCompact(usage.input_tokens) }}</strong>
+            <div class="usage-token-item" data-token="uncached-input">
+              <span>{{ t('输入（不含缓存）', 'Input (uncached)') }}</span>
+              <strong>{{ formatCompact(uncachedInputTokens) }}</strong>
             </div>
-            <div class="usage-token-item">
+            <div class="usage-token-item" data-token="output">
               <span>{{ t('输出', 'Output') }}</span>
               <strong>{{ formatCompact(usage.output_tokens) }}</strong>
             </div>
-            <div class="usage-token-item">
+            <div class="usage-token-item" data-token="cached">
               <span>{{ t('缓存', 'Cached') }}</span>
               <strong>{{ formatCompact(usage.cached_tokens) }}</strong>
             </div>
-            <div class="usage-token-item">
+            <div class="usage-token-item" data-token="reasoning">
               <span>{{ t('推理', 'Reasoning') }}</span>
               <strong>{{ formatCompact(usage.reasoning_tokens) }}</strong>
+            </div>
+          </dd>
+        </div>
+        <div class="detail-row">
+          <dt>{{ t('关键指标', 'Key metrics') }}</dt>
+          <dd class="usage-metric-grid">
+            <div class="usage-token-item" data-metric="cache-hit-rate">
+              <span>{{ t('缓存命中率', 'Cache hit rate') }}</span>
+              <strong>{{ formatPercent(cacheHitRate) }}</strong>
+            </div>
+            <div class="usage-token-item" data-metric="success-rate">
+              <span>{{ t('请求成功率', 'Success rate') }}</span>
+              <strong>{{ formatPercent(successRate) }}</strong>
+            </div>
+            <div class="usage-token-item" data-metric="average-tokens-per-request">
+              <span>{{ t('平均 Token / 请求', 'Avg tokens / request') }}</span>
+              <strong>{{ formatInteger(Math.round(averageTokensPerRequest)) }}</strong>
             </div>
           </dd>
         </div>
@@ -236,6 +292,12 @@ function formatUsageBucket(value: string): string {
   gap: .5rem .75rem;
 }
 
+.usage-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .5rem .75rem;
+}
+
 .usage-token-item {
   display: flex;
   min-width: 0;
@@ -287,6 +349,10 @@ function formatUsageBucket(value: string): string {
   .detail-row {
     grid-template-columns: 1fr;
     gap: .25rem;
+  }
+
+  .usage-metric-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

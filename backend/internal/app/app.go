@@ -316,7 +316,8 @@ func frontendDistDir(repoRoot string) (string, bool) {
 func (a *App) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", a.wrap(func(w http.ResponseWriter, r *http.Request) error {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": RuntimeVersion()})
 		return nil
 	}))
 	mux.HandleFunc("GET /api/ready", a.wrap(func(w http.ResponseWriter, r *http.Request) error {
@@ -500,6 +501,7 @@ func (a *App) serveExternalSPA(w http.ResponseWriter, r *http.Request) (bool, er
 		staticPath := filepath.Join(a.frontendDist, filepath.FromSlash(requested))
 		if insideDir(a.frontendDist, staticPath) {
 			if info, err := os.Stat(staticPath); err == nil && !info.IsDir() {
+				setFrontendCacheHeaders(w, requested)
 				http.ServeFile(w, r, staticPath)
 				return true, nil
 			}
@@ -507,6 +509,7 @@ func (a *App) serveExternalSPA(w http.ResponseWriter, r *http.Request) (bool, er
 	}
 	indexPath := filepath.Join(a.frontendDist, "index.html")
 	if _, err := os.Stat(indexPath); err == nil {
+		setFrontendCacheHeaders(w, "index.html")
 		http.ServeFile(w, r, indexPath)
 		return true, nil
 	}
@@ -517,13 +520,26 @@ func (a *App) serveEmbeddedSPA(w http.ResponseWriter, r *http.Request) (bool, er
 	requested := cleanSPAPath(r.URL.Path)
 	if requested != "" && fs.ValidPath(requested) {
 		if info, err := fs.Stat(a.frontendFS, requested); err == nil && !info.IsDir() {
+			setFrontendCacheHeaders(w, requested)
 			return true, serveFSFile(w, r, a.frontendFS, requested)
 		}
 	}
 	if _, err := fs.Stat(a.frontendFS, "index.html"); err == nil {
+		setFrontendCacheHeaders(w, "index.html")
 		return true, serveFSFile(w, r, a.frontendFS, "index.html")
 	}
 	return false, nil
+}
+
+func setFrontendCacheHeaders(w http.ResponseWriter, name string) {
+	switch {
+	case name == "index.html":
+		w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+	case strings.HasPrefix(name, "assets/"):
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	default:
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+	}
 }
 
 func cleanSPAPath(requestPath string) string {

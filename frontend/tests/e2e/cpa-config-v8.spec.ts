@@ -91,10 +91,14 @@ const baseUpstreamUsageRow = {
   records: 1203,
   failed_records: 7,
   input_tokens: 1_000_000,
+  uncached_input_tokens: 800_000,
   output_tokens: 250_000,
   cached_tokens: 200_000,
   reasoning_tokens: 50_000,
   total_tokens: 1_250_000,
+  cache_hit_rate: 200_000 / 1_000_000,
+  success_rate: 1196 / 1203,
+  average_tokens_per_request: 1_250_000 / 1203,
   base_cost_usd: 12.3456,
   unpriced_records: 2,
   ambiguous: false,
@@ -883,10 +887,13 @@ test('upstream usage detail shows token breakdown, trend, model costs and ambigu
   await expect(detail).toContainText('失败 7')
   await expect(detail).toContainText('总 Token')
   await expect(detail).toContainText('1,250,000')
-  for (const [label, value] of [['输入', '1M'], ['输出', '250K'], ['缓存', '200K'], ['推理', '50K']] as const) {
-    const item = detail.locator('.usage-token-item').filter({ hasText: label })
+  for (const [token, value] of [['uncached-input', '800K'], ['output', '250K'], ['cached', '200K'], ['reasoning', '50K']] as const) {
+    const item = detail.locator(`[data-token="${token}"]`)
     await expect(item.locator('strong')).toHaveText(value)
   }
+  await expect(detail.locator('[data-metric="cache-hit-rate"] strong')).toHaveText('20%')
+  await expect(detail.locator('[data-metric="success-rate"] strong')).toHaveText('99.4%')
+  await expect(detail.locator('[data-metric="average-tokens-per-request"] strong')).toHaveText('1,039')
   await expect(detail.getByText('用量趋势', { exact: true })).toBeVisible()
   await expect(detail.locator('.usage-trend-chart')).toBeVisible()
 

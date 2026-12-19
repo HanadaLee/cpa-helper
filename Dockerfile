@@ -24,13 +24,17 @@ COPY backend/go.mod backend/go.sum ./
 RUN --mount=type=cache,id=cpa-helper-gomod,target=/go/pkg/mod,sharing=locked \
     go mod download
 
+COPY VERSION /app/VERSION
 COPY backend/ ./
 RUN --mount=type=cache,id=cpa-helper-gomod,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,id=cpa-helper-gobuild,target=/root/.cache/go-build,sharing=locked \
     : "${TARGETOS:?TARGETOS is required}" && \
     : "${TARGETARCH:?TARGETARCH is required}" && \
+    APP_VERSION="$(tr -d '[:space:]' < /app/VERSION)" && \
+    : "${APP_VERSION:?APP_VERSION is required}" && \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    go build -trimpath -ldflags="-s -w" -o /out/cpa-helper ./cmd/cpa-helper
+    go build -trimpath -ldflags="-s -w -X cpa-helper/backend/internal/app.BuildVersion=${APP_VERSION}" \
+        -o /out/cpa-helper ./cmd/cpa-helper
 
 
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS runtime-assets

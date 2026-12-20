@@ -37,7 +37,7 @@ func TestCPACoreManagedCredentialsDoNotOverwriteLegacyQuotaState(t *testing.T) {
 
 func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) {
 	a := newQuotaTestApp(t)
-	raw := []byte(`{"api_key":"synthetic-key","provider":"codex","model":"test","request_service_tier":"priority","effective_service_tier":"default","diagnostics_id":"diag-1","diagnostics_instance_id":"core-1","cache_observation":{"version":1,"read":{"state":"present","value":0},"write":{"state":"absent"}},"execution_id":"execution-fixture","session_id":"session-fixture","ttfb_ms":5,"tokens":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
+	raw := []byte(`{"api_key":"synthetic-key","provider":"codex","model":"test","request_service_tier":"priority","effective_service_tier":"default","diagnostics_id":"diag-1","diagnostics_instance_id":"core-1","cache_observation":{"version":1,"read":{"state":"present","value":0},"write":{"state":"absent"}},"execution":{"request_kind":"compaction","client_transport":"websocket","compaction_mode":"cpa","summary_model":"gpt-5-mini","planning_requests":0,"inference_requests":2},"execution_id":"execution-fixture","session_id":"session-fixture","ttfb_ms":5,"tokens":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
 	record, created, err := a.saveUsageMessage(context.Background(), raw)
 	if err != nil || !created {
 		t.Fatalf("save: created=%v err=%v", created, err)
@@ -61,6 +61,12 @@ func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) 
 	if detail["execution_id"] != "execution-fixture" {
 		t.Fatal("execution ID not exposed")
 	}
+	execution, ok := detail["execution"].(map[string]any)
+	if !ok || execution["request_kind"] != "compaction" || execution["client_transport"] != "websocket" ||
+		execution["compaction_mode"] != "cpa" || execution["summary_model"] != "gpt-5-mini" ||
+		execution["planning_requests"] != float64(0) || execution["inference_requests"] != float64(2) {
+		t.Fatalf("execution evidence not preserved: %#v", detail["execution"])
+	}
 	if _, err := a.db.Exec(`UPDATE usage_records SET cost_usd=7.25, unpriced=0 WHERE id=?`, record.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +81,25 @@ func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) 
 	items, err := a.pagedUsageRecords(context.Background(), UsageFilters{}, 1, 10)
 	if err != nil || len(items) != 1 || items[0].CPAMetadataJSON != loaded.CPAMetadataJSON {
 		t.Fatalf("paged metadata: count=%d err=%v", len(items), err)
+	}
+}
+
+func TestCPAUsageMetadataLeavesLegacyRecordsWithoutExecution(t *testing.T) {
+	raw := []byte(`{"provider":"codex","model":"test","tokens":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
+	normalized, err := normalizeUsage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(normalized.CPAMetadataJSON), &metadata); err != nil {
+		t.Fatalf("decode metadata: %v", err)
+	}
+	if _, exists := metadata["execution"]; exists {
+		t.Fatalf("legacy record synthesized execution metadata: %#v", metadata)
+	}
+	detail := cpaUsageDetails(usageRecordFromNormalized(normalized), usageRedactionOptions{})
+	if _, exists := detail["execution"]; exists {
+		t.Fatalf("legacy record detail exposed execution metadata: %#v", detail["execution"])
 	}
 }
 

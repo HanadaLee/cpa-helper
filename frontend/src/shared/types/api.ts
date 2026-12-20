@@ -727,6 +727,15 @@ export interface UsageOverviewResponse {
   realtime_trends?: RealtimeTrafficPoint[]
 }
 
+export interface UsageExecutionMetadata {
+  request_kind: 'compaction' | 'inference'
+  client_transport?: 'http' | 'sse' | 'websocket'
+  compaction_mode?: 'native' | 'cpa'
+  summary_model?: string
+  planning_requests?: number
+  inference_requests?: number
+}
+
 export interface UsageRecordListItem {
   billing_service_tier?: string
   effective_service_tier?: string
@@ -744,6 +753,7 @@ export interface UsageRecordListItem {
     executor_type?: string
     outbound_service_tier?: string
     response_service_tier?: string
+    execution?: UsageExecutionMetadata | null
     execution_id?: string
     diagnostics_id?: string
     diagnostics_instance_id?: string

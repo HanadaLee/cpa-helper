@@ -40,6 +40,7 @@ import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/
 import { withLockedSourceOption } from '@/features/usage/utils/sourceLock'
 import type {
   RankingItem,
+  UsageExecutionMetadata,
   UsageFilters,
   UsageOptionsResponse,
   UsageRecordDetail,
@@ -793,6 +794,45 @@ function formatRecordCost(record: UsageRecordListItem): string {
   return formatUsd(record.estimated_cost_usd)
 }
 
+function executionLabel(value: string | undefined, labels: Record<string, string>): string {
+  if (!value) return ''
+  return labels[value] ?? value
+}
+
+function appendExecutionDetailRows(
+  rows: Array<{ label: string; value: string }>,
+  execution: UsageExecutionMetadata,
+) {
+  const requestKind = executionLabel(execution.request_kind, {
+    inference: t('普通推理', 'Inference'),
+    compaction: t('上下文压缩', 'Compaction'),
+  })
+  if (requestKind) rows.push({ label: t('请求类型', 'Request type'), value: requestKind })
+
+  const clientTransport = executionLabel(execution.client_transport, {
+    http: 'HTTP',
+    sse: 'HTTP / SSE',
+    websocket: 'WebSocket',
+  })
+  if (clientTransport) rows.push({ label: t('客户端入站', 'Client transport'), value: clientTransport })
+
+  const compactionMode = executionLabel(execution.compaction_mode, {
+    native: t('原生压缩', 'Native'),
+    cpa: t('CPA 摘要', 'CPA summary'),
+  })
+  if (compactionMode) rows.push({ label: t('压缩方式', 'Compaction method'), value: compactionMode })
+
+  if (execution.summary_model?.trim()) {
+    rows.push({ label: t('摘要模型', 'Summary model'), value: execution.summary_model.trim() })
+  }
+  if (typeof execution.planning_requests === 'number' && execution.planning_requests >= 0) {
+    rows.push({ label: t('规划请求次数', 'Planner requests'), value: formatInteger(execution.planning_requests) })
+  }
+  if (typeof execution.inference_requests === 'number' && execution.inference_requests >= 0) {
+    rows.push({ label: t('推理请求次数', 'Inference requests'), value: formatInteger(execution.inference_requests) })
+  }
+}
+
 const detailRows = computed(() => {
   const record = selectedRecord.value
   if (!record) {
@@ -844,6 +884,7 @@ const detailRows = computed(() => {
     ]) {
       if (typeof value === 'string' && value) rows.push({ label: label ?? '', value })
     }
+    if (core.execution) appendExecutionDetailRows(rows, core.execution)
     if (core.ttfb_ms !== undefined) rows.push({ label: 'TTFB', value: formatPositiveLatency(core.ttfb_ms) })
     if (core.cache_observation?.version === 1) {
       for (const key of ['read', 'write'] as const) {

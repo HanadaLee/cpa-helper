@@ -41,6 +41,19 @@ plugins:
     custom: {untouched: true}
 `
 
+const nativeYAML0218 = `config-version: 8
+server: {host: '', port: 18316}
+access: {api-keys: []}
+api-keys: {codex: []}
+routing: {cooldown: {status-code: 429, save-cooldown-status: true}}
+multimedia: {codex-video: false}
+client:
+  codex:
+    compaction: {prompt-profile: legacy}
+    extra-user-agents: [legacy-client]
+plugins: {enabled: true}
+`
+
 async function mockConfig(page: Page, version = 8, fail = false, initialContent?: string, language = 'zh') {
   let content = initialContent ?? (version === 8 ? nativeYAML : 'host: ""\nport: 18316\napi-keys: [legacy-client]\n')
   const writes: { content: string, api_version: number, revision: string }[] = []
@@ -336,6 +349,9 @@ test('V8 configuration path mapping separates shared Codex, OAuth headers and pa
     'payload-override': 'requests.payload.override',
     'api-keys': 'access.api-keys',
     'max-request-body-bytes': 'server.max-request-body-bytes',
+    'cooldown-status-code': 'routing.cooldown.status-code',
+    'codex-video': 'multimedia.codex-video',
+    'codex-extra-user-agents': 'client.codex.extra-user-agents',
     'github-token': 'server.github-token',
     'tls-handshake-timeout-seconds': 'requests.tls-handshake-timeout-seconds',
     'rm-secret-key': 'management.secret-key',
@@ -426,6 +442,31 @@ test('Core 0.2.15 settings round-trip typed compaction, KV, plugin and provider 
   expect(saved.client.codex.compaction).toEqual({ 'prompt-profile': 'legacy', 'summary-prompt': 'Keep the task state.' })
   expect(saved.upstream.meta['connection-pool']).toMatchObject({ enabled: false, 'max-idle-conns-per-host': 2 })
   expect(saved.upstream.claude).toMatchObject({ 'upstream-request-compression': true, cloak: { 'caller-system-as-reminder': true } })
+})
+
+test('Core 0.2.18 settings round-trip cooldown response, Codex video and extra clients', async ({ page }) => {
+  const writes = await mockConfig(page, 8, false, nativeYAML0218)
+
+  await chooseConfigSection(page, '自动选模与冷却状态')
+  await expect(page.locator('#cpa-config-cooldown-status-code')).toHaveValue('429')
+  await page.locator('#cpa-config-cooldown-status-code').fill('529')
+
+  await chooseConfigSection(page, 'Codex 客户端与出站')
+  const videoSwitch = page.locator('.cpa-config-switch').filter({ hasText: 'Codex 视频读取' }).getByRole('switch')
+  await expect(videoSwitch).toHaveAttribute('data-state', 'unchecked')
+  await videoSwitch.click()
+  await replaceStringList(page, 'codex-extra-user-agents', ['orca_desktop', 'T3 Code/'])
+
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  const saved = parse(writes[0].content)
+  expect(saved.routing.cooldown).toMatchObject({ 'status-code': 529, 'save-cooldown-status': true })
+  expect(saved.multimedia['codex-video']).toBe(true)
+  expect(saved.client.codex).toMatchObject({
+    compaction: { 'prompt-profile': 'legacy' },
+    'extra-user-agents': ['orca_desktop', 'T3 Code/'],
+  })
+  expect(saved.plugins.enabled).toBe(true)
 })
 
 test('V8 upstream editing preserves untouched empty overrides and refreshes the revision after saving', async ({ page }) => {

@@ -258,7 +258,10 @@ rawConfigSections.push({
   v8Only: true,
   fields: [
     { key: 'usage-detail-max-records', path: ['observability', 'usage', 'usage-detail-max-records'], kind: 'number', labelZH: '内存用量明细上限（条）', labelEN: 'In-memory usage detail limit (records)', placeholder: '0', descriptionZH: '每个 Core 实例独立计数，0 为不限。调低上限会淘汰最早写入的明细，不改变累计用量、采集队列或 Helper 的历史账单。', descriptionEN: 'Per Core instance; 0 means unlimited. Lowering the limit evicts the oldest recorded details without changing lifetime counters, the collection queue or historical Helper bills.' },
+    { key: 'cooldown-status-code', path: ['cooldown-status-code'], kind: 'number', labelZH: '冷却耗尽状态码', labelEN: 'Cooldown exhaustion status code', placeholder: '0', descriptionZH: '所有可用凭证都在冷却时返回给客户端的 HTTP 状态码；0 表示默认 429，可填写 400–599。', descriptionEN: 'HTTP status code returned to clients when all eligible credentials are cooling down. 0 uses 429; enter 400–599.' },
     { key: 'codex-compaction', path: ['client', 'codex', 'compaction'], kind: 'yaml-object', labelZH: 'Codex 压缩交接配置', labelEN: 'Codex compaction handoff', descriptionZH: '配置 prompt-profile（codex 或 legacy），以及可选的 summary-prompt 和 summary-prefix。', descriptionEN: 'Configure prompt-profile (codex or legacy), and optional summary-prompt and summary-prefix.', wide: true },
+    booleanField('codex-video', ['codex-video'], 'Codex 视频读取', 'Codex video reads', '允许 Codex 客户端上传临时 MP4，并通过 Responses 读取服务端视频。', 'Allow Codex clients to upload temporary MP4 files and read server-side video through Responses.'),
+    { key: 'codex-extra-user-agents', path: ['client', 'codex', 'extra-user-agents'], kind: 'string-list', labelZH: '额外 Codex 客户端 User-Agent', labelEN: 'Extra Codex client User-Agents', placeholder: 'orca_desktop', descriptionZH: '每行填写一个 User-Agent 或产品前缀；内置 Codex 客户端始终会被识别。', descriptionEN: 'Enter one User-Agent or product prefix per line. Built-in Codex clients remain recognized.', wide: true },
     { key: 'resource-allowlists', path: ['access', 'resource-allowlists'], kind: 'yaml-object', labelZH: '资源授权名单', labelEN: 'Resource allowlists', descriptionZH: '按认证文件、上游凭证 ID 或模型填写客户端 Key 的 ref，不填写明文密钥。资源值为 [] 时拒绝所有客户端。', descriptionEN: 'Map auth-files, upstream-api-keys or models to client key refs, not plaintext keys. An empty array denies every client for that resource.', wide: true },
     booleanField('auto-model-enabled', ['routing', 'auto-model', 'enabled'], '启用全局自动选模', 'Enable global auto model selection', '仅用于没有显式 auto 别名的请求。', 'Applies only when no explicit auto alias exists.'),
     { key: 'auto-model-candidates', path: ['routing', 'auto-model', 'candidates'], kind: 'string-list', labelZH: '自动选模候选顺序', labelEN: 'Auto model candidates', descriptionZH: '每行一个模型，按填写顺序选择。', descriptionEN: 'Enter one model per line in selection order.', wide: true },
@@ -459,9 +462,9 @@ export const cpaConfigSections: CPAConfigSectionDefinition[] = [
   {
     key: 'routing-v8', group: 'requests', v8Only: true,
     labelZH: '自动选模与冷却状态', labelEN: 'Auto Model & Cooldown State',
-    descriptionZH: '配置全局自动选模、会话重新绑定、冷却状态持久化和保活时机。',
-    descriptionEN: 'Configure global auto model selection, session rebinding, cooldown persistence, and keepalive timing.',
-    fields: fieldsFor(['auto-model-enabled', 'auto-model-candidates', 'session-subagents', 'session-rebind', 'routing-rebind-models', 'save-cooldown', 'streaming-send-keepalive-before-ft']),
+    descriptionZH: '配置全局自动选模、会话重新绑定、冷却状态持久化、冷却耗尽响应码和保活时机。',
+    descriptionEN: 'Configure global auto model selection, session rebinding, cooldown persistence, cooldown exhaustion responses, and keepalive timing.',
+    fields: fieldsFor(['auto-model-enabled', 'auto-model-candidates', 'session-subagents', 'session-rebind', 'routing-rebind-models', 'save-cooldown', 'cooldown-status-code', 'streaming-send-keepalive-before-ft']),
   },
   {
     key: 'retries', group: 'requests',
@@ -543,10 +546,10 @@ export const cpaConfigSections: CPAConfigSectionDefinition[] = [
   {
     key: 'codex-client-v8', group: 'features', v8Only: true,
     labelZH: 'Codex 客户端与出站', labelEN: 'Codex Client & Outbound',
-    descriptionZH: '管理 Codex 身份适配、压缩交接、缓存亲和、上下文处理和出站传输。',
-    descriptionEN: 'Manage Codex identity adaptation, compaction handoff, cache affinity, context handling, and outbound transport.',
+    descriptionZH: '管理 Codex 身份适配、压缩交接、缓存亲和、上下文处理、视频读取、客户端识别和出站传输。',
+    descriptionEN: 'Manage Codex identity adaptation, compaction handoff, cache affinity, context handling, video reads, client recognition, and outbound transport.',
     fields: fieldsFor([
-      'codex-identity-confuse', 'multi-agent-v2', 'apply-patch', 'show-commentary', 'search-result-cache', 'codex-compaction',
+      'codex-identity-confuse', 'multi-agent-v2', 'apply-patch', 'show-commentary', 'search-result-cache', 'codex-compaction', 'codex-video', 'codex-extra-user-agents',
       'codex-cache-affinity-strategy', 'codex-zcode-context-usage', 'codex-outbound-transport',
       'codex-outbound-websocket-threshold-bytes', 'codex-outbound-request-compression', 'codex-outbound-accept-encoding',
     ]),

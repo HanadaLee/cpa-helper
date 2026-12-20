@@ -50,7 +50,7 @@ func (b cpaTokenBreakdown) complete() bool {
 var cpaUsageMetadataKeys = []string{
 	"accounting_version", "token_breakdown", "executor_type", "upstream_model", "response_model",
 	"outbound_service_tier", "response_service_tier", "effective_service_tier", "response_cyber_program",
-	"execution_id", "diagnostics_id", "diagnostics_instance_id", "trace_id", "session_id", "parent_session_id", "node_kind", "is_fork", "is_compaction",
+	"execution", "execution_id", "diagnostics_id", "diagnostics_instance_id", "trace_id", "session_id", "parent_session_id", "node_kind", "is_fork", "is_compaction",
 	"timing_version", "ttfb_ms", "ttfa_ms", "output_timing", "stream", "fail", "speed", "inference_geo",
 	"size_version", "client_request_bytes", "client_request_encoding", "upstream_transport",
 	"upstream_request_bytes", "upstream_request_wire_bytes", "upstream_request_encoding", "upstream_response_bytes",

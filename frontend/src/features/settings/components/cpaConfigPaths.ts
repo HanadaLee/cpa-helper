@@ -1,6 +1,6 @@
 import type { CPAConfigFieldDefinition } from './cpaConfigFields'
 
-// Canonical paths verified against CPA-Core-LTS v1-lts-0.2.0 config_v8.go.
+// Canonical paths used by the current CPA Core V8 configuration model.
 // Longest/specific prefixes must precede containers. Legacy is kept only for
 // older Core instances during a staged rollout, never mixed into a V8 document.
 const v8Paths: Record<string, string> = {
@@ -23,6 +23,7 @@ const v8Paths: Record<string, string> = {
   'max-retry-interval': 'routing.retry.max-retry-interval',
   'disable-cooling': 'routing.cooldown.disable-cooling',
   'transient-error-cooldown-seconds': 'routing.cooldown.transient-error-cooldown-seconds',
+  'cooldown-status-code': 'routing.cooldown.status-code',
   'proxy-url': 'requests.proxy-url',
   'tls-handshake-timeout-seconds': 'requests.tls-handshake-timeout-seconds',
   'passthrough-headers': 'requests.passthrough-headers',
@@ -31,6 +32,7 @@ const v8Paths: Record<string, string> = {
   payload: 'requests.payload',
   'disable-image-generation': 'multimedia.disable-image-generation',
   'gpt-image-2-base-model': 'multimedia.gpt-image-2-base-model',
+  'codex-video': 'multimedia.codex-video',
   debug: 'observability.logs.debug',
   'request-log': 'observability.logs.request-log',
   'logging-to-file': 'observability.logs.logging-to-file',

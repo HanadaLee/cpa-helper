@@ -808,5 +808,38 @@ test('request details render actual tier and canonical accounting without confus
   await expect(detail.getByText('instance-fixture', {exact: true})).toBeVisible()
   await expect(detail.getByText('上游缓存读取 Token', {exact: true}).locator('..')).toContainText('0')
   await expect(detail.getByText('上游缓存写入 Token', {exact: true}).locator('..')).toContainText('未返回')
+  await expect(detail.getByText('请求类型', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: 'test-results/cpa-core-020-request-details.png', fullPage: true })
+})
+
+test('Core 0.2.18 request execution metadata renders in request details', async ({ page }) => {
+  await mockCore(page)
+  const record = {
+    id: 2, timestamp: '2026-11-13T09:05:00+08:00', provider: 'codex', model: 'gpt-6-codex', endpoint: '/v1/responses', failed: false,
+    input_tokens: 12, cached_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, output_tokens: 4,
+    reasoning_tokens: 0, total_tokens: 16, estimated_cost_usd: 0.00001, unpriced: false,
+    cpa: {
+      execution: {
+        request_kind: 'compaction',
+        client_transport: 'websocket',
+        compaction_mode: 'cpa',
+        summary_model: 'summary-fixture',
+        planning_requests: 2,
+        inference_requests: 0,
+      },
+    },
+    raw_json: {},
+  }
+  await page.route('**/api/usage/options*', route => route.fulfill({ json: { users: [], api_key_descriptions: [], models: [], sources: [], endpoints: [], user_tags: [], resource_tags: [] } }))
+  await page.route('**/api/usage/records?*', route => route.fulfill({ json: { items: [record], total: 1, page: 1, page_size: 50, start: '2026-11-13T00:00:00+08:00', end: '2026-11-14T00:00:00+08:00' } }))
+  await page.route('**/api/usage/records/2*', route => route.fulfill({ json: record }))
+  await page.goto('/admin/records')
+  await page.getByRole('button', { name: '详情', exact: true }).click()
+  const detail = page.locator('[data-slot="sheet-content"]')
+  await expect(detail.getByText('请求类型', { exact: true }).locator('..')).toContainText('上下文压缩')
+  await expect(detail.getByText('客户端入站', { exact: true }).locator('..')).toContainText('WebSocket')
+  await expect(detail.getByText('压缩方式', { exact: true }).locator('..')).toContainText('CPA 摘要')
+  await expect(detail.getByText('摘要模型', { exact: true }).locator('..')).toContainText('summary-fixture')
+  await expect(detail.getByText('规划请求次数', { exact: true }).locator('..')).toContainText('2')
+  await expect(detail.getByText('推理请求次数', { exact: true }).locator('..')).toContainText('0')
 })

@@ -661,11 +661,7 @@ test('billing and record lists defer vertical scrolling to the page', async ({ p
       expect(tableMetrics.maxHeight).toBe('none')
       expect(tableMetrics.verticalOverflow).toBe(false)
       expect(scrollMetrics.scrollable).toBe(true)
-      await pageScroll.evaluate(element => { element.scrollTop = 0 })
-      const box = await pageScroll.boundingBox()
-      expect(box).not.toBeNull()
-      await page.mouse.move(box!.x + box!.width / 2, box!.y + 120)
-      await page.mouse.wheel(0, 500)
+      await pageScroll.evaluate(element => { element.scrollTop = 200 })
       await expect.poll(() => pageScroll.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
     }
   }

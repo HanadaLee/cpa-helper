@@ -122,7 +122,9 @@ import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import { useI18n } from '@/shared/i18n'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
+import HealthStatusBar from '@/shared/ui/HealthStatusBar.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
+import type { HealthStatusBucket } from '@/shared/types/api'
 import { beijingDayRange, clampDateRangeToNow, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam } from '@/shared/utils/format'
 
 interface SectionDefinition {
@@ -220,6 +222,7 @@ const loadError = ref('')
 const apiVersion = ref(0)
 const configRevision = ref('')
 const usageSourceKeys = ref<Partial<Record<UpstreamSection, string[][]>>>({})
+const recentRequests = ref<Partial<Record<UpstreamSection, HealthStatusBucket[][]>>>({})
 const usageResponse = ref<UpstreamUsageResponse | null>(null)
 const usageLoading = ref(false)
 const usageError = ref('')
@@ -254,6 +257,7 @@ const tagMembershipsLoaded = ref(false)
 const tagNamesByCredential = ref<Record<string, string[]>>({})
 const editorOriginalTagIdentities = ref<Array<{ identity: UpstreamTagIdentity; locked: boolean }>>([])
 const form = reactive<UpstreamForm>(emptyForm())
+const focusedSecretField = ref<string | null>(null)
 let usageSequence = 0
 
 const sectionDefinitions = computed<SectionDefinition[]>(() => [
@@ -429,10 +433,32 @@ function primaryAPIKey(section: UpstreamSection, item: UpstreamItem): string {
 
 function maskSecret(secret: string): string {
   if (!secret) return '-'
-  if (secret.length > 8) return `${secret.slice(0, 4)}·${secret.slice(-4)}`
-  if (secret.length > 4) return `${secret.slice(0, 2)}·${secret.slice(-2)}`
-  if (secret.length > 2) return `${secret.slice(0, 1)}·${secret.slice(-1)}`
+  if (secret.length > 8) return `${secret.slice(0, 4)}···${secret.slice(-4)}`
+  if (secret.length > 4) return `${secret.slice(0, 2)}···${secret.slice(-2)}`
+  if (secret.length > 2) return `${secret.slice(0, 1)}···${secret.slice(-1)}`
   return secret
+}
+
+function secretFieldValue(field: string, secret: string): string {
+  return focusedSecretField.value === field || !secret ? secret : maskSecret(secret)
+}
+
+function focusSecretField(field: string, secret: string, event: FocusEvent) {
+  focusedSecretField.value = field
+  const input = event.currentTarget as HTMLInputElement | null
+  if (input) {
+    input.value = secret
+    input.select()
+  }
+}
+
+function clearFocusedSecretField(field: string) {
+  if (focusedSecretField.value === field) focusedSecretField.value = null
+}
+
+function removeAPIKeyEntry(index: number) {
+  form.apiKeyEntries.splice(index, 1)
+  focusedSecretField.value = null
 }
 
 function upstreamTitle(section: UpstreamSection, item: UpstreamItem, index: number): string {
@@ -470,6 +496,10 @@ function upstreamSearchText(item: UpstreamItem): string {
 function usageForRow(row: UpstreamTableRow): UpstreamUsageRow | null {
   if (!usageRevisionMatches.value) return null
   return usageResponse.value?.sections[row.section]?.[row.index] ?? null
+}
+
+function healthForRow(row: UpstreamTableRow): HealthStatusBucket[] {
+  return recentRequests.value[row.section]?.[row.index] ?? []
 }
 
 function sourceKeysForRow(row: UpstreamTableRow): string[] {
@@ -577,6 +607,7 @@ async function loadUpstreams(showSuccess = false) {
     const previousRevision = configRevision.value
     for (const name of upstreamSectionNames) sections[name] = next.sections[name]
     usageSourceKeys.value = next.usageSourceKeys
+    recentRequests.value = next.recentRequests
     apiVersion.value = next.apiVersion
     configRevision.value = next.revision
     if (previousRevision !== next.revision) invalidateUsage()
@@ -872,6 +903,7 @@ function openDetail(row: UpstreamTableRow) {
 
 async function openEditor(row?: UpstreamTableRow) {
   if (!canManageUpstreams.value) return
+  focusedSecretField.value = null
   if (row) activeSection.value = row.section
   editingIndex.value = row?.index ?? -1
   selectedItem.value = row?.item ?? null
@@ -1570,15 +1602,16 @@ void loadTagMemberships()
             <Table class="min-w-[1060px] table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHead class="w-[190px]">
+                  <TableHead class="w-[172px]">
                     {{ t('密钥 / 名称', 'Key / Name') }}
                   </TableHead>
-                  <TableHead class="w-[112px]">{{ t('类型', 'Type') }}</TableHead>
-                  <TableHead class="w-[190px]">{{ t('服务地址', 'Base URL') }}</TableHead>
-                  <TableHead class="w-[350px]">{{ t('用量', 'Usage') }}</TableHead>
-                  <TableHead class="w-[68px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
-                  <TableHead class="w-[72px]">{{ t('状态', 'Status') }}</TableHead>
-                  <TableHead class="w-[52px]">
+                  <TableHead class="w-[100px]">{{ t('类型', 'Type') }}</TableHead>
+                  <TableHead class="w-[154px]">{{ t('服务地址', 'Base URL') }}</TableHead>
+                  <TableHead class="w-[276px]">{{ t('用量', 'Usage') }}</TableHead>
+                  <TableHead class="w-[180px]">{{ t('健康状态', 'Health') }}</TableHead>
+                  <TableHead class="w-[56px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
+                  <TableHead class="w-[60px]">{{ t('状态', 'Status') }}</TableHead>
+                  <TableHead class="w-[42px]">
                     <span class="sr-only">{{ t('操作', 'Actions') }}</span>
                   </TableHead>
                 </TableRow>
@@ -1586,13 +1619,13 @@ void loadTagMemberships()
               <TableBody>
                 <template v-if="isLoading && filteredRows.length === 0">
                   <TableRow v-for="rowIndex in 6" :key="`upstream-skeleton-${rowIndex}`">
-                    <TableCell v-for="columnIndex in 7" :key="columnIndex">
+                    <TableCell v-for="columnIndex in 8" :key="columnIndex">
                       <Skeleton class="h-4 w-full" />
                     </TableCell>
                   </TableRow>
                 </template>
 
-                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="7">
+                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="8">
                   {{ t('暂无上游配置', 'No upstream configurations') }}
                 </TableEmpty>
 
@@ -1670,6 +1703,9 @@ void loadTagMemberships()
                     </div>
                     <span v-else>—</span>
                   </TableCell>
+                  <TableCell>
+                    <HealthStatusBar :buckets="healthForRow(row)" />
+                  </TableCell>
                   <TableCell class="text-center tabular-nums">
                     {{ readNumber(row.item, 'priority') ?? '-' }}
                   </TableCell>
@@ -1742,7 +1778,7 @@ void loadTagMemberships()
     </Card>
 
     <Sheet v-model:open="drawerOpen">
-      <SheetContent side="right" :class="drawerContentClass">
+      <SheetContent side="right" :class="drawerContentClass" @open-auto-focus.prevent>
         <SheetHeader>
           <SheetTitle>{{ drawerTitle }}</SheetTitle>
           <SheetDescription>{{ activeDefinition?.description }}</SheetDescription>
@@ -1831,7 +1867,16 @@ void loadTagMemberships()
               </Field>
               <Field v-else>
                 <FieldLabel for="upstream-api-key">{{ t('API 密钥', 'API key') }}</FieldLabel>
-                <Input id="upstream-api-key" v-model="form.apiKey" type="password" required />
+                <Input
+                  id="upstream-api-key"
+                  :model-value="secretFieldValue('single', form.apiKey)"
+                  type="text"
+                  required
+                  :placeholder="t('API 密钥', 'API key')"
+                  @focus="focusSecretField('single', form.apiKey, $event)"
+                  @blur="clearFocusedSecretField('single')"
+                  @update:model-value="form.apiKey = String($event ?? '')"
+                />
               </Field>
               <Field v-if="apiVersion === 8 && !isOpenAISection">
                 <FieldLabel for="upstream-credential-id">{{ t('上游凭证 ID', 'Upstream credential ID') }}</FieldLabel>
@@ -1974,13 +2019,21 @@ void loadTagMemberships()
                   <Field :class="cn(apiVersion !== 8 && 'col-span-full')">
                     <FieldLabel :for="`upstream-key-${index}`">{{ t(`API 密钥 #${index + 1}`, `API key #${index + 1}`) }}</FieldLabel>
                     <InputGroup>
-                      <InputGroupInput :id="`upstream-key-${index}`" v-model="entry.apiKey" type="password" :placeholder="t(`API 密钥 #${index + 1}`, `API key #${index + 1}`)" />
+                      <InputGroupInput
+                        :id="`upstream-key-${index}`"
+                        :model-value="secretFieldValue(`entry-${index}`, entry.apiKey)"
+                        type="text"
+                        :placeholder="t(`API 密钥 #${index + 1}`, `API key #${index + 1}`)"
+                        @focus="focusSecretField(`entry-${index}`, entry.apiKey, $event)"
+                        @blur="clearFocusedSecretField(`entry-${index}`)"
+                        @update:model-value="entry.apiKey = String($event ?? '')"
+                      />
                       <InputGroupAddon align="inline-end">
                         <InputGroupButton
                           type="button"
                           :disabled="form.apiKeyEntries.length <= 1"
                           :aria-label="t('删除密钥', 'Delete key')"
-                          @click="form.apiKeyEntries.splice(index, 1)"
+                          @click="removeAPIKeyEntry(index)"
                         >
                           <Trash2 />
                         </InputGroupButton>

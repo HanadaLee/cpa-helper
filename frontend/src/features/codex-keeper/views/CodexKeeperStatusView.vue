@@ -135,6 +135,7 @@ import type {
 } from '@/shared/types/api'
 import { useI18n } from '@/shared/i18n'
 import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
+import HealthStatusBar from '@/shared/ui/HealthStatusBar.vue'
 import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 import { copyToClipboard } from '@/shared/utils/clipboard'
 import {
@@ -225,8 +226,8 @@ const AUTH_FILE_MAX_SIZE = 10 * 1024 * 1024
 const CODEX_FIVE_HOUR_WINDOW_SECONDS = 5 * 60 * 60
 const CODEX_WEEK_WINDOW_SECONDS = 7 * 24 * 60 * 60
 const CODEX_MONTH_WINDOW_SECONDS = 30 * 24 * 60 * 60
-const accountManageTableScrollX = 1562
-const accountReadOnlyTableScrollX = 1534
+const accountManageTableScrollX = 1758
+const accountReadOnlyTableScrollX = 1730
 const KEEPER_STATUS_POLL_INTERVAL_MS = 3000
 const REFRESH_STATUS_POLL_INTERVAL_MS = 1500
 const OAUTH_STATUS_POLL_INTERVAL_MS = 3000
@@ -3407,6 +3408,7 @@ onBeforeUnmount(() => {
                   <TableHead class="w-[220px]">{{ t('凭证', 'Credential') }}</TableHead>
                   <TableHead class="w-[112px]">{{ t('提供商', 'Provider') }}</TableHead>
                   <TableHead class="w-[88px]">{{ t('优先级', 'Priority') }}</TableHead>
+                  <TableHead class="w-[192px]">{{ t('健康状态', 'Health') }}</TableHead>
                   <TableHead class="w-[168px]">{{ t('额度窗口', 'Quota Window') }}</TableHead>
                   <TableHead class="w-[152px]">{{ t('重置时间', 'Reset Time') }}</TableHead>
                   <TableHead class="w-[296px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
@@ -3419,12 +3421,12 @@ onBeforeUnmount(() => {
               <TableBody>
                 <template v-if="showListLoadingState">
                   <TableRow v-for="rowIndex in 6" :key="`account-skeleton-${rowIndex}`">
-                    <TableCell v-for="columnIndex in (canManageAccounts ? 11 : 10)" :key="columnIndex">
+                    <TableCell v-for="columnIndex in (canManageAccounts ? 12 : 11)" :key="columnIndex">
                       <Skeleton class="h-4 w-full" />
                     </TableCell>
                   </TableRow>
                 </template>
-                <TableEmpty v-else-if="visibleListAccounts.length === 0" :colspan="canManageAccounts ? 11 : 10">
+                <TableEmpty v-else-if="visibleListAccounts.length === 0" :colspan="canManageAccounts ? 12 : 11">
                   {{ t('当前筛选下暂无凭证', 'No credentials match the current filter') }}
                 </TableEmpty>
                 <TableRow v-for="row in visibleListAccounts" v-else :key="row.name">
@@ -3463,6 +3465,9 @@ onBeforeUnmount(() => {
                     </div>
                   </TableCell>
                   <TableCell><span class="account-table-chip is-priority" :title="t(`优先级 ${formatInteger(accountPriority(row))}`, `Priority ${formatInteger(accountPriority(row))}`)">{{ formatInteger(accountPriority(row)) }}</span></TableCell>
+                  <TableCell>
+                    <HealthStatusBar :buckets="row.recent_requests" />
+                  </TableCell>
                   <TableCell>
                     <div v-if="quotaWindowItems(row).length" class="quota-window-cell">
                       <div v-for="item in quotaWindowItems(row)" :key="item.label" class="quota-window-item" :title="quotaWindowTooltip(item)">

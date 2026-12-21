@@ -1,4 +1,5 @@
 import { apiClient } from '@/shared/api/apiClient'
+import type { HealthStatusBucket } from '@/shared/types/api'
 
 export const upstreamSectionNames = [
   'gemini-api-key',
@@ -82,6 +83,7 @@ interface UpstreamSectionsResponse {
   api_version?: number
   revision?: string
   usage_source_keys?: Partial<Record<UpstreamSection, string[][]>>
+  recent_requests?: Partial<Record<UpstreamSection, HealthStatusBucket[][]>>
 }
 
 export async function listUpstreamSections() {
@@ -94,6 +96,7 @@ export async function listUpstreamSections() {
     apiVersion: response.api_version ?? 0,
     revision: response.revision ?? '',
     usageSourceKeys: response.usage_source_keys ?? {},
+    recentRequests: response.recent_requests ?? {},
   }
 }
 

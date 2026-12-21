@@ -492,6 +492,15 @@ test('V8 upstream editing preserves untouched empty overrides and refreshes the 
   await page.getByRole('button', { name: '打开 配置 #1 的操作菜单', exact: true }).click()
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
   const editor = page.locator('[data-slot="sheet-content"]')
+  const keyInput = editor.locator('#upstream-api-key')
+  await expect(keyInput).toHaveAttribute('type', 'text')
+  await expect(keyInput).toHaveValue('synt···-key')
+  await keyInput.focus()
+  await expect(keyInput).toHaveAttribute('type', 'text')
+  await expect(keyInput).toHaveValue('synthetic-key')
+  await editor.locator('#upstream-priority').focus()
+  await expect(keyInput).toHaveAttribute('type', 'text')
+  await expect(keyInput).toHaveValue('synt···-key')
   await editor.locator('#upstream-priority').fill('8')
   const weight = editor.getByLabel('轮询权重', { exact: true })
   await expect(weight).toHaveValue('5')
@@ -784,6 +793,18 @@ test('OpenAI-compatible editor maps regular resource tags per credential id', as
   await page.getByRole('button', { name: '打开 relay 的操作菜单', exact: true }).click()
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
   const editor = page.locator('[data-slot="sheet-content"]')
+  const firstKeyInput = editor.locator('#upstream-key-0')
+  const secondKeyInput = editor.locator('#upstream-key-1')
+  await expect(firstKeyInput).toHaveAttribute('type', 'text')
+  await expect(firstKeyInput).toHaveValue('fi···st')
+  await expect(secondKeyInput).toHaveAttribute('type', 'text')
+  await expect(secondKeyInput).toHaveValue('se···nd')
+  await secondKeyInput.focus()
+  await expect(secondKeyInput).toHaveAttribute('type', 'text')
+  await expect(secondKeyInput).toHaveValue('second')
+  await editor.locator('#upstream-name').focus()
+  await expect(secondKeyInput).toHaveAttribute('type', 'text')
+  await expect(secondKeyInput).toHaveValue('se···nd')
   const firstPicker = editor.getByTestId('upstream-entry-resource-tags-0')
   const secondPicker = editor.getByTestId('upstream-entry-resource-tags-1')
   await expect(firstPicker.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox')).toBeChecked()
@@ -793,7 +814,7 @@ test('OpenAI-compatible editor maps regular resource tags per credential id', as
   await expect(firstPicker).not.toContainText('所有凭证')
   await firstPicker.locator('label').filter({ hasText: 'Production' }).getByRole('checkbox').click()
   await firstPicker.locator('label').filter({ hasText: 'Staging' }).getByRole('checkbox').click()
-  await editor.locator('#upstream-key-0').fill('rotated-first')
+  await firstKeyInput.fill('rotated-first')
   await editor.getByRole('button', { name: '保存', exact: true }).click()
   await expect(editor).toBeHidden()
 
@@ -878,14 +899,41 @@ test('upstream key previews match CPA prefix and suffix masking', async ({ page 
   } }))
   await page.goto('/admin/upstreams')
   const rows = page.locator('.upstream-workbench tbody tr')
-  const expected = ['1234·6789', '12·78', '12·45', '1·4', '1·3', '12', '1', '-']
+  const expected = ['1234···6789', '12···78', '12···45', '1···4', '1···3', '12', '1', '-']
   await expect(rows).toHaveCount(expected.length)
   for (const [index, preview] of expected.entries()) {
     await expect(rows.nth(index).locator('.identity-cell code')).toHaveText(preview)
   }
   await page.getByRole('button', { name: '打开 配置 #1 的操作菜单', exact: true }).click()
   await page.getByRole('menuitem', { name: '详情', exact: true }).click()
-  await expect(page.locator('[data-slot="sheet-content"]')).toContainText('1234·6789')
+  await expect(page.locator('[data-slot="sheet-content"]')).toContainText('1234···6789')
+})
+
+test('upstream table renders twenty recent request health buckets', async ({ page }) => {
+  await mockConfig(page)
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'codex-api-key': [{ 'api-key': 'synthetic-health-key', 'base-url': 'https://health.invalid/v1', priority: 5 }] },
+    api_version: 8,
+    revision: upstreamUsageRevision,
+    recent_requests: {
+      'codex-api-key': [[
+        { time: '11:00-11:10', success: 6, failed: 1 },
+        { time: '11:10-11:20', success: 2, failed: 1 },
+      ]],
+    },
+  } }))
+  await page.goto('/admin/upstreams')
+
+  await expect(page.getByRole('columnheader', { name: '健康状态', exact: true })).toBeVisible()
+  const row = page.locator('.upstream-workbench tbody tr').filter({ hasText: '配置 #1' })
+  await expect(row.locator('.health-status-segment')).toHaveCount(20)
+  await expect(row.locator('.health-status-segment').nth(18)).toHaveClass(/is-mixed/)
+  await expect(row.locator('.health-status-segment').nth(19)).toHaveClass(/is-mixed/)
+  await expect(row.locator('.health-status-rate')).toHaveText('80%')
+  await row.locator('.health-status-segment').nth(19).hover()
+  const tooltip = page.locator('[data-slot="tooltip-content"]')
+  await expect(tooltip).toContainText('11:10-11:20')
+  await expect(tooltip).toContainText('成功 2 · 失败 1 · 67%')
 })
 
 test('upstream usage list shows requests, tokens, estimated cost, unpriced usage and ambiguity', async ({ page }) => {

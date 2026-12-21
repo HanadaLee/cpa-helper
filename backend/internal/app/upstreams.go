@@ -442,6 +442,7 @@ func (a *App) listUpstreamSections(w http.ResponseWriter, r *http.Request) error
 		"sections":          snapshot.Sections,
 		"revision":          snapshot.Revision,
 		"usage_source_keys": usageSourceKeys,
+		"recent_requests":   a.loadUpstreamRecentRequests(r.Context(), cfg, snapshot),
 	}
 	if snapshot.APIVersion == 8 {
 		response["api_version"] = 8

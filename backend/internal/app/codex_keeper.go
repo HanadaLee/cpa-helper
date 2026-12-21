@@ -155,47 +155,48 @@ type keeperOAuthCallbackRequest struct {
 
 type keeperAccount struct {
 	keeperCredentialLifecycle
-	Name                   string         `json:"name"`
-	Provider               string         `json:"provider"`
-	Email                  *string        `json:"email"`
-	Label                  *string        `json:"label"`
-	Account                *string        `json:"account"`
-	ProjectID              *string        `json:"project_id"`
-	UserID                 *string        `json:"user_id"`
-	AuthIndex              *string        `json:"auth_index"`
-	AccountType            *string        `json:"account_type"`
-	PlanType               *string        `json:"plan_type"`
-	Weight                 *int           `json:"weight"`
-	RequestRetry           *int           `json:"request_retry"`
-	Disabled               bool           `json:"disabled"`
-	Unavailable            bool           `json:"unavailable"`
-	RuntimeOnly            bool           `json:"runtime_only"`
-	Status                 *string        `json:"status"`
-	StatusMessage          *string        `json:"status_message"`
-	Success                *int           `json:"success"`
-	Failed                 *int           `json:"failed"`
-	Quota                  map[string]any `json:"quota"`
-	ModelQuotas            map[string]any `json:"model_quotas"`
-	LastRefreshAt          *time.Time     `json:"last_refresh_at"`
-	ModifiedAt             *time.Time     `json:"modified_at"`
-	Priority               *int           `json:"priority"`
-	PrimaryUsedPercent     *int           `json:"primary_used_percent"`
-	SecondaryUsedPercent   *int           `json:"secondary_used_percent"`
-	PrimaryResetAt         *time.Time     `json:"primary_reset_at"`
-	SecondaryResetAt       *time.Time     `json:"secondary_reset_at"`
-	PrimaryWindowSeconds   *int           `json:"primary_window_seconds"`
-	SecondaryWindowSeconds *int           `json:"secondary_window_seconds"`
-	QuotaThreshold         *int           `json:"quota_threshold"`
-	LastStatusCode         *int           `json:"last_status_code"`
-	LastError              *string        `json:"last_error"`
-	LatestAction           *string        `json:"latest_action"`
-	LastCheckedAt          *time.Time     `json:"last_checked_at"`
-	LastHealthyAt          *time.Time     `json:"last_healthy_at"`
-	CooldownUntil          *time.Time     `json:"cooldown_until,omitempty"`
-	CooldownStartedAt      *time.Time     `json:"cooldown_started_at,omitempty"`
-	CooldownReason         *string        `json:"cooldown_reason,omitempty"`
-	CooldownStatusCode     *int           `json:"cooldown_status_code,omitempty"`
-	CooldownKeyword        *string        `json:"cooldown_keyword,omitempty"`
+	Name                   string                `json:"name"`
+	Provider               string                `json:"provider"`
+	Email                  *string               `json:"email"`
+	Label                  *string               `json:"label"`
+	Account                *string               `json:"account"`
+	ProjectID              *string               `json:"project_id"`
+	UserID                 *string               `json:"user_id"`
+	AuthIndex              *string               `json:"auth_index"`
+	AccountType            *string               `json:"account_type"`
+	PlanType               *string               `json:"plan_type"`
+	Weight                 *int                  `json:"weight"`
+	RequestRetry           *int                  `json:"request_retry"`
+	Disabled               bool                  `json:"disabled"`
+	Unavailable            bool                  `json:"unavailable"`
+	RuntimeOnly            bool                  `json:"runtime_only"`
+	Status                 *string               `json:"status"`
+	StatusMessage          *string               `json:"status_message"`
+	Success                *int                  `json:"success"`
+	Failed                 *int                  `json:"failed"`
+	RecentRequests         []recentRequestBucket `json:"recent_requests"`
+	Quota                  map[string]any        `json:"quota"`
+	ModelQuotas            map[string]any        `json:"model_quotas"`
+	LastRefreshAt          *time.Time            `json:"last_refresh_at"`
+	ModifiedAt             *time.Time            `json:"modified_at"`
+	Priority               *int                  `json:"priority"`
+	PrimaryUsedPercent     *int                  `json:"primary_used_percent"`
+	SecondaryUsedPercent   *int                  `json:"secondary_used_percent"`
+	PrimaryResetAt         *time.Time            `json:"primary_reset_at"`
+	SecondaryResetAt       *time.Time            `json:"secondary_reset_at"`
+	PrimaryWindowSeconds   *int                  `json:"primary_window_seconds"`
+	SecondaryWindowSeconds *int                  `json:"secondary_window_seconds"`
+	QuotaThreshold         *int                  `json:"quota_threshold"`
+	LastStatusCode         *int                  `json:"last_status_code"`
+	LastError              *string               `json:"last_error"`
+	LatestAction           *string               `json:"latest_action"`
+	LastCheckedAt          *time.Time            `json:"last_checked_at"`
+	LastHealthyAt          *time.Time            `json:"last_healthy_at"`
+	CooldownUntil          *time.Time            `json:"cooldown_until,omitempty"`
+	CooldownStartedAt      *time.Time            `json:"cooldown_started_at,omitempty"`
+	CooldownReason         *string               `json:"cooldown_reason,omitempty"`
+	CooldownStatusCode     *int                  `json:"cooldown_status_code,omitempty"`
+	CooldownKeyword        *string               `json:"cooldown_keyword,omitempty"`
 }
 
 type keeperAccountResponse struct {
@@ -236,6 +237,7 @@ type keeperAccountResponse struct {
 	StatusMessage          *string                         `json:"status_message"`
 	Success                *int                            `json:"success"`
 	Failed                 *int                            `json:"failed"`
+	RecentRequests         []recentRequestBucket           `json:"recent_requests"`
 	Quota                  map[string]any                  `json:"quota"`
 	ModelQuotas            map[string]any                  `json:"model_quotas"`
 	LastRefreshAt          *string                         `json:"last_refresh_at"`
@@ -1386,6 +1388,7 @@ func (a *App) keeperAccountResponses(accounts []keeperAccount, windowUsages map[
 			StatusMessage:          account.StatusMessage,
 			Success:                account.Success,
 			Failed:                 account.Failed,
+			RecentRequests:         nonNilRecentRequestBuckets(account.RecentRequests),
 			Quota:                  account.Quota,
 			ModelQuotas:            account.ModelQuotas,
 			LastRefreshAt:          apiDateTimePtr(account.LastRefreshAt),
@@ -4516,6 +4519,7 @@ func (a *App) listKeeperCredentials(ctx context.Context, cfg AppConfig) ([]keepe
 			StatusMessage:             keeperStringPtr(item["status_message"], item["statusMessage"]),
 			Success:                   keeperIntPtr(item["success"]),
 			Failed:                    keeperIntPtr(item["failed"]),
+			RecentRequests:            recentRequestBucketsFromAny(item["recent_requests"]),
 			Quota:                     keeperObject(item["quota"]),
 			ModelQuotas:               keeperObject(item["model_quotas"], item["modelQuotas"]),
 			LastRefreshAt:             keeperRemoteTimePtr(item["last_refresh"], item["lastRefresh"], item["last_refreshed_at"]),

@@ -74,6 +74,29 @@ test('admin credential row menus navigate to usage pages', async ({ page }) => {
   }
 })
 
+test('credential table renders twenty recent request health buckets', async ({ page }) => {
+  await mockCore(page, undefined, [{
+    ...account,
+    recent_requests: [
+      { time: '11:00-11:10', success: 6, failed: 1 },
+      { time: '11:10-11:20', success: 2, failed: 1 },
+    ],
+  }])
+  await page.goto('/admin/credential-mgmt')
+
+  await expect(page.getByRole('columnheader', { name: '健康状态', exact: true })).toBeVisible()
+  const row = page.locator('.account-table tbody tr').filter({ hasText: 'fixture.json' })
+  await expect(row.locator('.health-status-segment')).toHaveCount(20)
+  await expect(row.locator('.health-status-segment').nth(18)).toHaveClass(/is-mixed/)
+  await expect(row.locator('.health-status-segment').nth(19)).toHaveClass(/is-mixed/)
+  await expect(row.locator('.health-status-rate')).toHaveText('80%')
+  await expect(row.locator('.health-status-segment').nth(19)).toHaveAttribute('aria-label', /成功 2 · 失败 1 · 成功率 67%/)
+  await row.locator('.health-status-segment').nth(19).hover()
+  const tooltip = page.locator('[data-slot="tooltip-content"]')
+  await expect(tooltip).toContainText('11:10-11:20')
+  await expect(tooltip).toContainText('成功 2 · 失败 1 · 67%')
+})
+
 test('read-only credential permission redirects the legacy status path without exposing actions', async ({ page }) => {
   await mockCore(page, undefined, [account], false)
   await page.goto('/account/credential-status')

@@ -349,6 +349,12 @@ export interface CodexKeeperResetCredits {
   cached_at: string
 }
 
+export interface HealthStatusBucket {
+  time?: string
+  success: number
+  failed: number
+}
+
 export interface CodexKeeperAccount {
   v8_supported?: boolean
   requires_sign_in?: boolean
@@ -406,6 +412,7 @@ export interface CodexKeeperAccount {
   last_checked_at: string | null
   last_healthy_at: string | null
   reset_credits: CodexKeeperResetCredits | null
+  recent_requests?: HealthStatusBucket[]
   cooldown_until?: string | null
   cooldown_started_at?: string | null
   cooldown_reason?: string | null

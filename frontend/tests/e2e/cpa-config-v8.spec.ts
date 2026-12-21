@@ -863,6 +863,31 @@ for (const language of ['zh', 'en']) {
   })
 }
 
+test('upstream key previews match CPA prefix and suffix masking', async ({ page }) => {
+  await mockConfig(page)
+  const secrets = ['123456789', '12345678', '12345', '1234', '123', '12', '1', '']
+  const items = secrets.map((secret, index) => ({
+    'api-key': secret,
+    'base-url': `https://key-${index}.invalid/v1`,
+    priority: index + 1,
+  }))
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'codex-api-key': items },
+    api_version: 8,
+    revision: upstreamUsageRevision,
+  } }))
+  await page.goto('/admin/upstreams')
+  const rows = page.locator('.upstream-workbench tbody tr')
+  const expected = ['1234·6789', '12·78', '12·45', '1·4', '1·3', '12', '1', '-']
+  await expect(rows).toHaveCount(expected.length)
+  for (const [index, preview] of expected.entries()) {
+    await expect(rows.nth(index).locator('.identity-cell code')).toHaveText(preview)
+  }
+  await page.getByRole('button', { name: '打开 配置 #1 的操作菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '详情', exact: true }).click()
+  await expect(page.locator('[data-slot="sheet-content"]')).toContainText('1234·6789')
+})
+
 test('upstream usage list shows requests, tokens, estimated cost, unpriced usage and ambiguity', async ({ page }) => {
   await mockConfig(page)
   await page.clock.setFixedTime(new Date('2026-12-17T06:30:00Z'))

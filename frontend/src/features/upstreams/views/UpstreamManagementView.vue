@@ -429,8 +429,10 @@ function primaryAPIKey(section: UpstreamSection, item: UpstreamItem): string {
 
 function maskSecret(secret: string): string {
   if (!secret) return '-'
-  if (secret.length <= 8) return '********'
-  return `${secret.slice(0, 4)}********${secret.slice(-4)}`
+  if (secret.length > 8) return `${secret.slice(0, 4)}·${secret.slice(-4)}`
+  if (secret.length > 4) return `${secret.slice(0, 2)}·${secret.slice(-2)}`
+  if (secret.length > 2) return `${secret.slice(0, 1)}·${secret.slice(-1)}`
+  return secret
 }
 
 function upstreamTitle(section: UpstreamSection, item: UpstreamItem, index: number): string {

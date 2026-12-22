@@ -925,6 +925,8 @@ test('upstream table renders twenty recent request health buckets', async ({ pag
   await page.goto('/admin/upstreams')
 
   await expect(page.getByRole('columnheader', { name: '健康状态', exact: true })).toBeVisible()
+  const headers = (await page.locator('.upstream-workbench thead th').allTextContents()).map(text => text.trim())
+  expect(headers.indexOf('用量')).toBeLessThan(headers.indexOf('健康状态'))
   const row = page.locator('.upstream-workbench tbody tr').filter({ hasText: '配置 #1' })
   await expect(row.locator('.health-status-segment')).toHaveCount(20)
   await expect(row.locator('.health-status-segment').nth(18)).toHaveClass(/is-mixed/)

@@ -177,7 +177,7 @@ type QuotaWindowItem = {
   usage: CodexKeeperQuotaWindowUsage | null
   disabled: boolean
 }
-type QuotaUsageTag = { label: string; value: string; tone?: 'stale' }
+type QuotaUsageTag = { label: string; value: string; tone?: 'stale' | 'projection'; title?: string }
 type CredentialQuotaObservation = {
   label: string
   observedAt: string | null
@@ -226,8 +226,8 @@ const AUTH_FILE_MAX_SIZE = 10 * 1024 * 1024
 const CODEX_FIVE_HOUR_WINDOW_SECONDS = 5 * 60 * 60
 const CODEX_WEEK_WINDOW_SECONDS = 7 * 24 * 60 * 60
 const CODEX_MONTH_WINDOW_SECONDS = 30 * 24 * 60 * 60
-const accountManageTableScrollX = 1758
-const accountReadOnlyTableScrollX = 1730
+const accountManageTableScrollX = 1548
+const accountReadOnlyTableScrollX = 1504
 const KEEPER_STATUS_POLL_INTERVAL_MS = 3000
 const REFRESH_STATUS_POLL_INTERVAL_MS = 1500
 const OAUTH_STATUS_POLL_INTERVAL_MS = 3000
@@ -1275,17 +1275,37 @@ function quotaWindowProjectedCost(item: QuotaWindowItem): number | null {
 
 function quotaWindowPredictionTitle(item: QuotaWindowItem): string {
   if (quotaWindowNeedsRefresh(item)) {
-    return t(`${item.label} 窗口预测需刷新额度数据`, `${item.label} projection needs refreshed quota data`)
+    return t(`${item.label} 预测额度需刷新额度数据`, `${item.label} projected quota needs refreshed quota data`)
   }
   const projectedCost = quotaWindowProjectedCost(item)
   if (projectedCost === null) {
-    return t(`${item.label} 已用配额为 0%，暂无窗口预测`, `${item.label} usage is 0%; no projection yet`)
+    return t(`${item.label} 已用配额为 0%，暂无预测额度`, `${item.label} usage is 0%; no projected quota yet`)
   }
   const currentCost = item.usage?.estimated_cost_usd ?? 0
   return t(
-    `${item.label} 窗口预测：${formatUsd(currentCost)} ÷ ${item.usedPercent}% = ${formatUsd(projectedCost)}`,
-    `${item.label} projection: ${formatUsd(currentCost)} ÷ ${item.usedPercent}% = ${formatUsd(projectedCost)}`,
+    `${item.label} 预测额度：${formatUsd(currentCost)} ÷ ${item.usedPercent}% = ${formatUsd(projectedCost)}`,
+    `${item.label} projected quota: ${formatUsd(currentCost)} ÷ ${item.usedPercent}% = ${formatUsd(projectedCost)}`,
   )
+}
+
+function quotaWindowProjectionValue(item: QuotaWindowItem): string {
+  if (quotaWindowNeedsRefresh(item)) return t('需刷新', 'Refresh needed')
+  const projectedCost = quotaWindowProjectedCost(item)
+  return projectedCost === null ? '-' : formatUsd(projectedCost)
+}
+
+function quotaWindowUsageCellTags(item: QuotaWindowItem): QuotaUsageTag[] {
+  const tags = quotaWindowUsageTags(item)
+  if (quotaWindowNeedsRefresh(item)) return tags
+  return [
+    ...tags,
+    {
+      label: t('预测额度', 'Projected Quota'),
+      value: quotaWindowProjectionValue(item),
+      tone: 'projection',
+      title: quotaWindowPredictionTitle(item),
+    },
+  ]
 }
 
 function latestActionText(account: CodexKeeperAccount): string {
@@ -3406,27 +3426,26 @@ onBeforeUnmount(() => {
                     />
                   </TableHead>
                   <TableHead class="w-[220px]">{{ t('凭证', 'Credential') }}</TableHead>
-                  <TableHead class="w-[112px]">{{ t('提供商', 'Provider') }}</TableHead>
-                  <TableHead class="w-[88px]">{{ t('优先级', 'Priority') }}</TableHead>
-                  <TableHead class="w-[192px]">{{ t('健康状态', 'Health') }}</TableHead>
-                  <TableHead class="w-[168px]">{{ t('额度窗口', 'Quota Window') }}</TableHead>
-                  <TableHead class="w-[152px]">{{ t('重置时间', 'Reset Time') }}</TableHead>
-                  <TableHead class="w-[296px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
-                  <TableHead class="w-[140px]">{{ t('窗口预测', 'Window Projection') }}</TableHead>
-                  <TableHead class="w-[100px]">{{ t('最近活动', 'Last Activity') }}</TableHead>
-                  <TableHead class="w-[152px]">{{ t('最近操作', 'Latest Action') }}</TableHead>
-                  <TableHead class="w-[52px]"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
+                  <TableHead class="w-[104px]">{{ t('提供商', 'Provider') }}</TableHead>
+                  <TableHead class="w-[72px]">{{ t('优先级', 'Priority') }}</TableHead>
+                  <TableHead class="w-[152px]">{{ t('额度窗口', 'Quota Window') }}</TableHead>
+                  <TableHead class="w-[144px]">{{ t('重置时间', 'Reset Time') }}</TableHead>
+                  <TableHead class="w-[352px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
+                  <TableHead class="w-[176px]">{{ t('健康状态', 'Health') }}</TableHead>
+                  <TableHead class="w-[96px]">{{ t('最近活动', 'Last Activity') }}</TableHead>
+                  <TableHead class="w-[144px]">{{ t('最近操作', 'Latest Action') }}</TableHead>
+                  <TableHead class="w-[44px]"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 <template v-if="showListLoadingState">
                   <TableRow v-for="rowIndex in 6" :key="`account-skeleton-${rowIndex}`">
-                    <TableCell v-for="columnIndex in (canManageAccounts ? 12 : 11)" :key="columnIndex">
+                    <TableCell v-for="columnIndex in (canManageAccounts ? 11 : 10)" :key="columnIndex">
                       <Skeleton class="h-4 w-full" />
                     </TableCell>
                   </TableRow>
                 </template>
-                <TableEmpty v-else-if="visibleListAccounts.length === 0" :colspan="canManageAccounts ? 12 : 11">
+                <TableEmpty v-else-if="visibleListAccounts.length === 0" :colspan="canManageAccounts ? 11 : 10">
                   {{ t('当前筛选下暂无凭证', 'No credentials match the current filter') }}
                 </TableEmpty>
                 <TableRow v-for="row in visibleListAccounts" v-else :key="row.name">
@@ -3466,9 +3485,6 @@ onBeforeUnmount(() => {
                   </TableCell>
                   <TableCell><span class="account-table-chip is-priority" :title="t(`优先级 ${formatInteger(accountPriority(row))}`, `Priority ${formatInteger(accountPriority(row))}`)">{{ formatInteger(accountPriority(row)) }}</span></TableCell>
                   <TableCell>
-                    <HealthStatusBar :buckets="row.recent_requests" />
-                  </TableCell>
-                  <TableCell>
                     <div v-if="quotaWindowItems(row).length" class="quota-window-cell">
                       <div v-for="item in quotaWindowItems(row)" :key="item.label" class="quota-window-item" :title="quotaWindowTooltip(item)">
                         <div class="quota-window-head">
@@ -3493,7 +3509,7 @@ onBeforeUnmount(() => {
                   <TableCell>
                     <div v-if="quotaWindowItems(row).length" class="quota-usage-cell">
                       <div v-for="item in quotaWindowItems(row)" :key="item.label" class="quota-usage-item" :class="quotaWindowUsageTone(item)" :title="quotaWindowUsageTitle(item)">
-                        <span v-for="tag in quotaWindowUsageTags(item)" :key="tag.label" class="quota-usage-chip" :class="tag.tone ? `is-${tag.tone}` : undefined">
+                        <span v-for="tag in quotaWindowUsageCellTags(item)" :key="tag.label" class="quota-usage-chip" :class="tag.tone ? `is-${tag.tone}` : undefined" :title="tag.title">
                           <span class="quota-usage-chip-label">{{ tag.label }}</span>
                           <strong class="quota-usage-chip-value">{{ tag.value }}</strong>
                         </span>
@@ -3502,21 +3518,7 @@ onBeforeUnmount(() => {
                     <span v-else>-</span>
                   </TableCell>
                   <TableCell>
-                    <div v-if="quotaWindowItems(row).length" class="quota-usage-cell">
-                      <div v-for="item in quotaWindowItems(row)" :key="item.label" class="quota-usage-item is-projection" :title="quotaWindowPredictionTitle(item)">
-                        <span class="quota-usage-chip is-projection" :class="{ 'is-stale': quotaWindowNeedsRefresh(item) }">
-                          <span class="quota-usage-chip-label">{{ t('额度', 'Quota') }}</span>
-                          <strong class="quota-usage-chip-value">
-                            {{ quotaWindowNeedsRefresh(item)
-                              ? t('需刷新', 'Refresh needed')
-                              : quotaWindowProjectedCost(item) === null
-                                ? '-'
-                                : formatUsd(quotaWindowProjectedCost(item) ?? 0) }}
-                          </strong>
-                        </span>
-                      </div>
-                    </div>
-                    <span v-else>-</span>
+                    <HealthStatusBar :buckets="row.recent_requests" />
                   </TableCell>
                   <TableCell>
                     <span
@@ -3711,7 +3713,7 @@ onBeforeUnmount(() => {
           <section v-if="selectedAccount && shouldShowQuotaWindow(selectedAccount)" class="detail-section">
             <div class="detail-section-heading">
               <h3>{{ t('额度窗口', 'Quota Windows') }}</h3>
-              <span>{{ t('用量、重置时间与预测', 'Usage, reset time, and projection') }}</span>
+              <span>{{ t('用量、重置时间与预测额度', 'Usage, reset time, and projected quota') }}</span>
             </div>
             <div
               class="detail-quota-list"
@@ -3732,12 +3734,8 @@ onBeforeUnmount(() => {
                       <strong>{{ formatQuotaResetTime(item.resetAt) ?? '-' }}</strong>
                     </div>
                     <div>
-                      <span>{{ t('窗口预测', 'Window Projection') }}</span>
-                      <strong>{{ quotaWindowNeedsRefresh(item)
-                        ? t('需刷新', 'Refresh needed')
-                        : quotaWindowProjectedCost(item) === null
-                          ? '-'
-                          : formatUsd(quotaWindowProjectedCost(item) ?? 0) }}</strong>
+                      <span>{{ t('预测额度', 'Projected Quota') }}</span>
+                      <strong>{{ quotaWindowProjectionValue(item) }}</strong>
                     </div>
                   </div>
                   <div class="detail-quota-usage" :title="quotaWindowUsageTitle(item)">
@@ -5118,14 +5116,10 @@ onBeforeUnmount(() => {
 
 :global(.quota-usage-item) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(0, .9fr) minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
   gap: 6px;
   min-width: 0;
   min-height: 38px;
-}
-
-:global(.quota-usage-item.is-projection) {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 :global(.quota-usage-chip) {
@@ -5154,6 +5148,10 @@ onBeforeUnmount(() => {
 
 :global(.quota-usage-chip:nth-child(3)) {
   --usage-accent: var(--cpa-accent-orange);
+}
+
+:global(.quota-usage-chip:nth-child(4)) {
+  --usage-accent: var(--cpa-accent-purple);
 }
 
 :global(.quota-usage-chip.is-projection) {

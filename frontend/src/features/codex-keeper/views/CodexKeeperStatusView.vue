@@ -226,8 +226,8 @@ const AUTH_FILE_MAX_SIZE = 10 * 1024 * 1024
 const CODEX_FIVE_HOUR_WINDOW_SECONDS = 5 * 60 * 60
 const CODEX_WEEK_WINDOW_SECONDS = 7 * 24 * 60 * 60
 const CODEX_MONTH_WINDOW_SECONDS = 30 * 24 * 60 * 60
-const accountManageTableScrollX = 1548
-const accountReadOnlyTableScrollX = 1504
+const accountManageTableScrollX = 1580
+const accountReadOnlyTableScrollX = 1536
 const KEEPER_STATUS_POLL_INTERVAL_MS = 3000
 const REFRESH_STATUS_POLL_INTERVAL_MS = 1500
 const OAUTH_STATUS_POLL_INTERVAL_MS = 3000
@@ -3430,7 +3430,7 @@ onBeforeUnmount(() => {
                   <TableHead class="w-[72px]">{{ t('优先级', 'Priority') }}</TableHead>
                   <TableHead class="w-[152px]">{{ t('额度窗口', 'Quota Window') }}</TableHead>
                   <TableHead class="w-[144px]">{{ t('重置时间', 'Reset Time') }}</TableHead>
-                  <TableHead class="w-[352px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
+                  <TableHead class="w-[384px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
                   <TableHead class="w-[176px]">{{ t('健康状态', 'Health') }}</TableHead>
                   <TableHead class="w-[96px]">{{ t('最近活动', 'Last Activity') }}</TableHead>
                   <TableHead class="w-[144px]">{{ t('最近操作', 'Latest Action') }}</TableHead>
@@ -5116,7 +5116,7 @@ onBeforeUnmount(() => {
 
 :global(.quota-usage-item) {
   display: grid;
-  grid-template-columns: minmax(0, .9fr) minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, .9fr) minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1.5fr);
   gap: 6px;
   min-width: 0;
   min-height: 38px;
@@ -5179,11 +5179,6 @@ onBeforeUnmount(() => {
   font-weight: 800;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
-}
-
-:global(.quota-usage-chip:last-child .quota-usage-chip-value) {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
 }
 
 :global(.quota-usage-chip.is-stale) {

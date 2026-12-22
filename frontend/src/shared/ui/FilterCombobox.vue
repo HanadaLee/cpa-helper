@@ -172,7 +172,7 @@ function clearInputText() {
     </ComboboxAnchor>
 
     <ComboboxList align="start" side="bottom">
-      <ComboboxViewport class="filter-combobox-viewport">
+      <ComboboxViewport class="filter-combobox-viewport p-0.5">
         <ComboboxEmpty>{{ resolvedEmptyText }}</ComboboxEmpty>
         <ComboboxGroup>
           <ComboboxItem
@@ -180,6 +180,7 @@ function clearInputText() {
             :key="String(option.value)"
             :value="option"
             :text-value="option.label"
+            class="filter-combobox-option"
           >
             <span class="truncate">{{ option.label }}</span>
             <ComboboxItemIndicator>
@@ -277,11 +278,39 @@ function clearInputText() {
   transform: rotate(180deg);
 }
 
-.filter-combobox-viewport {
+:global(.filter-combobox-option) {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+:global(.filter-combobox-viewport) {
   max-height: min(16rem, var(--reka-popper-available-height, 16rem));
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+}
+
+:global(.filter-combobox-viewport::-webkit-scrollbar) {
+  display: block;
+  width: 0.5rem;
+  height: 0.5rem;
+}
+
+:global(.filter-combobox-viewport::-webkit-scrollbar-track) {
+  background: transparent;
+}
+
+:global(.filter-combobox-viewport::-webkit-scrollbar-thumb) {
+  min-height: 1.75rem;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted-foreground) 42%, transparent);
+  background-clip: padding-box;
+}
+
+:global(.filter-combobox-viewport::-webkit-scrollbar-thumb:hover) {
+  background: color-mix(in srgb, var(--muted-foreground) 62%, transparent);
+  background-clip: padding-box;
 }
 </style>

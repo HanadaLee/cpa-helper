@@ -138,7 +138,7 @@ test('disabled credential row keeps its last quota window usage and projection',
       cached_tokens: 0,
       reasoning_tokens: 0,
       total_tokens: 150,
-      estimated_cost_usd: 0.42,
+      estimated_cost_usd: 481.071066,
       unpriced_records: 0,
       stale: true,
       window_source: 'codex',
@@ -156,7 +156,10 @@ test('disabled credential row keeps its last quota window usage and projection',
   await expect(usageCell).toContainText('150')
   await expect(usageCell).not.toContainText('需刷新')
   const projectionChip = usageCell.locator('.quota-usage-chip').filter({ hasText: '预测额度' })
-  await expect(projectionChip).toContainText('$1.0000')
+  const projectionValue = projectionChip.locator('.quota-usage-chip-value')
+  await expect(projectionValue).toHaveText('$1,145.4073')
+  await expect(projectionValue).toHaveCSS('white-space', 'nowrap')
+  expect(await projectionValue.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   await expect(projectionChip).not.toContainText('需刷新')
 })
 

@@ -142,7 +142,6 @@ import {
   formatCompact,
   formatDateTime,
   formatInteger,
-  formatRelativeTime,
   formatUsd,
 } from '@/shared/utils/format'
 
@@ -226,8 +225,8 @@ const AUTH_FILE_MAX_SIZE = 10 * 1024 * 1024
 const CODEX_FIVE_HOUR_WINDOW_SECONDS = 5 * 60 * 60
 const CODEX_WEEK_WINDOW_SECONDS = 7 * 24 * 60 * 60
 const CODEX_MONTH_WINDOW_SECONDS = 30 * 24 * 60 * 60
-const accountManageTableScrollX = 1580
-const accountReadOnlyTableScrollX = 1536
+const accountManageTableScrollX = 1308
+const accountReadOnlyTableScrollX = 1264
 const KEEPER_STATUS_POLL_INTERVAL_MS = 3000
 const REFRESH_STATUS_POLL_INTERVAL_MS = 1500
 const OAUTH_STATUS_POLL_INTERVAL_MS = 3000
@@ -315,7 +314,6 @@ const isStartingOAuth = ref(false)
 const isSubmittingOAuthCallback = ref(false)
 const accountDisplaySize = ref<AccountDisplaySize>(50)
 const accountListPage = ref(1)
-const relativeTimeNow = ref(Date.now())
 const filters = reactive({
   keyword: '',
   provider: null as string | null,
@@ -1233,10 +1231,11 @@ function quotaWindowUsageTags(item: QuotaWindowItem): QuotaUsageTag[] {
     return [{ label: t('状态', 'Status'), value: t('需刷新', 'Needs refresh'), tone: 'stale' }]
   }
   const usage = item.usage
+  const cost = usage?.estimated_cost_usd ?? 0
   return [
     { label: t('请求', 'Requests'), value: formatInteger(usage?.records ?? 0) },
     { label: 'Tokens', value: formatCompact(usage?.total_tokens ?? 0) },
-    { label: t('费用', 'Cost'), value: formatUsd(usage?.estimated_cost_usd ?? 0) },
+    { label: t('费用', 'Cost'), value: formatUsd(cost, 2), title: formatUsd(cost) },
   ]
 }
 
@@ -1291,7 +1290,7 @@ function quotaWindowPredictionTitle(item: QuotaWindowItem): string {
 function quotaWindowProjectionValue(item: QuotaWindowItem): string {
   if (quotaWindowNeedsRefresh(item)) return t('需刷新', 'Refresh needed')
   const projectedCost = quotaWindowProjectedCost(item)
-  return projectedCost === null ? '-' : formatUsd(projectedCost)
+  return projectedCost === null ? '-' : formatUsd(projectedCost, 2)
 }
 
 function quotaWindowUsageCellTags(item: QuotaWindowItem): QuotaUsageTag[] {
@@ -1565,6 +1564,9 @@ function accountIdentityTitle(account: CodexKeeperAccount): string {
     `${t('提供商', 'Provider')} ${credentialProviderLabel(account.provider)}`,
     `${t('状态', 'Status')} ${statusLabel}`,
     statusDetails,
+    `${t('备注', 'Note')} ${account.note?.trim() || '-'}`,
+    `${t('最近活动', 'Last Activity')} ${formatDateTime(credentialActivityAt(account))}`,
+    `${t('最近操作', 'Latest Action')} ${latestActionText(account)}`,
   ]
     .filter(Boolean)
     .join('\n')
@@ -3107,7 +3109,6 @@ onMounted(() => {
   void loadAccounts()
   void loadResourceTagsForPicker()
   keeperStatusTimer = window.setInterval(() => {
-    relativeTimeNow.value = Date.now()
     void loadKeeperStatus()
   }, KEEPER_STATUS_POLL_INTERVAL_MS)
 })
@@ -3430,22 +3431,20 @@ onBeforeUnmount(() => {
                   <TableHead class="w-[72px]">{{ t('优先级', 'Priority') }}</TableHead>
                   <TableHead class="w-[152px]">{{ t('额度窗口', 'Quota Window') }}</TableHead>
                   <TableHead class="w-[144px]">{{ t('重置时间', 'Reset Time') }}</TableHead>
-                  <TableHead class="w-[384px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
+                  <TableHead class="w-[352px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
                   <TableHead class="w-[176px]">{{ t('健康状态', 'Health') }}</TableHead>
-                  <TableHead class="w-[96px]">{{ t('最近活动', 'Last Activity') }}</TableHead>
-                  <TableHead class="w-[144px]">{{ t('最近操作', 'Latest Action') }}</TableHead>
                   <TableHead class="w-[44px]"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 <template v-if="showListLoadingState">
                   <TableRow v-for="rowIndex in 6" :key="`account-skeleton-${rowIndex}`">
-                    <TableCell v-for="columnIndex in (canManageAccounts ? 11 : 10)" :key="columnIndex">
+                    <TableCell v-for="columnIndex in (canManageAccounts ? 9 : 8)" :key="columnIndex">
                       <Skeleton class="h-4 w-full" />
                     </TableCell>
                   </TableRow>
                 </template>
-                <TableEmpty v-else-if="visibleListAccounts.length === 0" :colspan="canManageAccounts ? 11 : 10">
+                <TableEmpty v-else-if="visibleListAccounts.length === 0" :colspan="canManageAccounts ? 9 : 8">
                   {{ t('当前筛选下暂无凭证', 'No credentials match the current filter') }}
                 </TableEmpty>
                 <TableRow v-for="row in visibleListAccounts" v-else :key="row.name">
@@ -3519,20 +3518,6 @@ onBeforeUnmount(() => {
                   </TableCell>
                   <TableCell>
                     <HealthStatusBar :buckets="row.recent_requests" />
-                  </TableCell>
-                  <TableCell>
-                    <span
-                      class="account-table-value-pill is-time"
-                      :class="{ 'is-empty': formatRelativeTime(credentialActivityAt(row), relativeTimeNow) === '-' }"
-                      :title="formatDateTime(credentialActivityAt(row))"
-                    >
-                      {{ formatRelativeTime(credentialActivityAt(row), relativeTimeNow) }}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <span class="account-table-value-pill is-action" :class="{ 'is-empty': latestActionText(row) === '-' }" :title="latestActionText(row) === '-' ? undefined : latestActionText(row)">
-                      {{ latestActionText(row) }}
-                    </span>
                   </TableCell>
                   <TableCell class="text-right">
                     <DropdownMenu v-if="canManageAccounts || (hasInsightShortcuts && row.usage_source_key)">
@@ -3735,11 +3720,11 @@ onBeforeUnmount(() => {
                     </div>
                     <div>
                       <span>{{ t('预测额度', 'Projected Quota') }}</span>
-                      <strong>{{ quotaWindowProjectionValue(item) }}</strong>
+                      <strong :title="quotaWindowPredictionTitle(item)">{{ quotaWindowProjectionValue(item) }}</strong>
                     </div>
                   </div>
                   <div class="detail-quota-usage" :title="quotaWindowUsageTitle(item)">
-                    <span v-for="tag in quotaWindowUsageTags(item)" :key="tag.label">
+                    <span v-for="tag in quotaWindowUsageTags(item)" :key="tag.label" :title="tag.title">
                       <small>{{ tag.label }}</small>
                       <strong>{{ tag.value }}</strong>
                     </span>
@@ -4558,7 +4543,6 @@ onBeforeUnmount(() => {
 
 .account-table-shell thead th {
   white-space: nowrap;
-  background: var(--muted);
 }
 
 .account-table-shell tbody td {
@@ -5312,52 +5296,6 @@ onBeforeUnmount(() => {
   color: var(--cpa-primary);
   background: color-mix(in srgb, var(--cpa-primary) 9%, var(--cpa-surface-muted));
   border-color: color-mix(in srgb, var(--cpa-primary) 24%, transparent);
-}
-
-:global(.account-table-value-pill) {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  min-width: 0;
-  padding: 3px 8px;
-  overflow: hidden;
-  color: var(--cpa-text);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border: 1px solid var(--cpa-border);
-  border-radius: var(--cpa-radius-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-:global(.account-table-value-pill.is-time) {
-  color: var(--cpa-primary);
-  background: color-mix(in srgb, var(--cpa-primary) 8%, var(--cpa-surface-muted));
-  border-color: color-mix(in srgb, var(--cpa-primary) 22%, transparent);
-}
-
-:global(.account-table-value-pill.is-action) {
-  display: -webkit-box;
-  line-height: 1.5;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  background: color-mix(in srgb, var(--cpa-text-muted) 8%, var(--cpa-surface-muted));
-  border-color: color-mix(in srgb, var(--cpa-border) 78%, transparent);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  word-break: break-word;
-}
-
-:global(.account-table-value-pill.is-action.is-empty) {
-  display: inline-flex;
-  white-space: nowrap;
-}
-
-:global(.account-table-value-pill.is-empty) {
-  color: var(--cpa-text-muted);
-  font-weight: 700;
 }
 
 :global(.account-actions-trigger) {

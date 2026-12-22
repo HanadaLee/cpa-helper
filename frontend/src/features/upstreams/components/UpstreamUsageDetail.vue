@@ -122,7 +122,7 @@ function formatUsageBucket(value: string): string {
         <div class="detail-row">
           <dt>{{ t('估算费用', 'Estimated cost') }}</dt>
           <dd class="flex flex-col gap-1">
-            <MoneyAmount :value="usage.base_cost_usd" />
+            <MoneyAmount :value="usage.base_cost_usd" :digits="2" />
             <span v-if="usage.unpriced_records > 0" class="text-xs text-muted-foreground">
               {{ t(`${usage.unpriced_records} 条请求未定价，费用合计未包含。`, `${usage.unpriced_records} requests are unpriced and excluded from the cost total.`) }}
             </span>
@@ -208,7 +208,7 @@ function formatUsageBucket(value: string): string {
                 <TableCell class="text-right tabular-nums">{{ formatInteger(model.records) }}</TableCell>
                 <TableCell class="text-right tabular-nums">{{ formatCompact(model.total_tokens) }}</TableCell>
                 <TableCell class="text-right tabular-nums">
-                  <MoneyAmount :value="model.base_cost_usd" />
+                  <MoneyAmount :value="model.base_cost_usd" :digits="2" />
                   <span v-if="model.unpriced_records > 0" class="mt-1 block text-[11px] text-muted-foreground">
                     {{ t(`未定价 ${model.unpriced_records}`, `${model.unpriced_records} unpriced`) }}
                   </span>

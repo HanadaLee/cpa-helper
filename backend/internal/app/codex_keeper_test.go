@@ -47,6 +47,7 @@ type keeperAccountsResponse struct {
 		AuthIndex      *string                     `json:"auth_index"`
 		AccountType    *string                     `json:"account_type"`
 		PlanType       *string                     `json:"plan_type"`
+		Note           *string                     `json:"note"`
 		Weight         *int                        `json:"weight"`
 		RequestRetry   *int                        `json:"request_retry"`
 		Success        *int                        `json:"success"`
@@ -1470,7 +1471,7 @@ func TestKeeperSyncAccountListOnlyReconcilesMembership(t *testing.T) {
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"files": []map[string]any{
-					{"name": "kept.json", "type": "codex", "account_type": "oauth", "disabled": true, "priority": 99},
+					{"name": "kept.json", "type": "codex", "account_type": "oauth", "note": "保留的备注", "disabled": true, "priority": 99},
 					{"name": "new.json", "type": "codex", "email": "new@example.com", "account_type": "plus", "disabled": true, "priority": 7},
 					{"name": "ignored.json", "type": "openai", "auth_index": "openai-index", "weight": 3, "request_retry": 2, "success": 8, "failed": 2, "quota": map[string]any{"signals": map[string]string{"remaining": "75%"}}},
 				},
@@ -1545,6 +1546,7 @@ func TestKeeperSyncAccountListOnlyReconcilesMembership(t *testing.T) {
 		AuthIndex     *string
 		AccountType   *string
 		PlanType      *string
+		Note          *string
 		Weight        *int
 		RequestRetry  *int
 		Success       *int
@@ -1560,6 +1562,7 @@ func TestKeeperSyncAccountListOnlyReconcilesMembership(t *testing.T) {
 			AuthIndex     *string
 			AccountType   *string
 			PlanType      *string
+			Note          *string
 			Weight        *int
 			RequestRetry  *int
 			Success       *int
@@ -1568,7 +1571,7 @@ func TestKeeperSyncAccountListOnlyReconcilesMembership(t *testing.T) {
 			Disabled      bool
 			Priority      *int
 			LastCheckedAt *string
-		}{item.Provider, item.AuthIndex, item.AccountType, item.PlanType, item.Weight, item.RequestRetry, item.Success, item.Failed, item.Quota, item.Disabled, item.Priority, item.LastCheckedAt}
+		}{item.Provider, item.AuthIndex, item.AccountType, item.PlanType, item.Note, item.Weight, item.RequestRetry, item.Success, item.Failed, item.Quota, item.Disabled, item.Priority, item.LastCheckedAt}
 	}
 	kept, ok := items["kept.json"]
 	if !ok {
@@ -1579,6 +1582,9 @@ func TestKeeperSyncAccountListOnlyReconcilesMembership(t *testing.T) {
 	}
 	if kept.AccountType == nil || *kept.AccountType != "oauth" || kept.PlanType == nil || *kept.PlanType != "pro_20x" {
 		t.Fatalf("kept credential type/plan = account_type %v plan_type %v", kept.AccountType, kept.PlanType)
+	}
+	if kept.Note == nil || *kept.Note != "保留的备注" {
+		t.Fatalf("kept credential note = %v, want 保留的备注", kept.Note)
 	}
 	var storedDisabled bool
 	var storedPriority int

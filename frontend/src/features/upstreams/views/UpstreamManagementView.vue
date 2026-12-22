@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ProxyInput from '@/features/proxies/ProxyInput.vue'
 import type { Component } from 'vue'
-import { computed, defineAsyncComponent, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useConfirmDialog } from '@/shared/ui/confirm-dialog'
@@ -122,10 +122,11 @@ import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
 import { useCurrentUser } from '@/features/auth/state/currentUser'
 import { useI18n } from '@/shared/i18n'
 import DateTimeRangePicker from '@/shared/ui/DateTimeRangePicker.vue'
+import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 import HealthStatusBar from '@/shared/ui/HealthStatusBar.vue'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import type { HealthStatusBucket } from '@/shared/types/api'
-import { beijingDayRange, clampDateRangeToNow, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam } from '@/shared/utils/format'
+import { beijingDayRange, clampDateRangeToNow, formatCompact, formatDateTime, formatInteger, formatLocalDateTimeParam, formatUsd } from '@/shared/utils/format'
 
 interface SectionDefinition {
   name: UpstreamSection
@@ -208,6 +209,8 @@ interface UpstreamForm {
 }
 
 type DrawerMode = 'detail' | 'edit' | 'create'
+type UpstreamBulkAction = 'enable' | 'disable' | 'delete'
+type UpstreamCollectionState = Awaited<ReturnType<typeof listUpstreamSections>>
 
 const message = toast
 const router = useRouter()
@@ -230,6 +233,9 @@ const dateRange = ref<[number, number]>(clampDateRangeToNow(beijingDayRange()))
 const activeQuickRange = ref<QuickRange | null>('today')
 const activeSection = ref<UpstreamSection>('gemini-api-key')
 const searchText = ref('')
+const typeFilter = ref<UpstreamSection | null>(null)
+const selectedUpstreamKeys = ref<string[]>([])
+const bulkAction = ref<UpstreamBulkAction | null>(null)
 const drawerOpen = ref(false)
 const drawerMode = ref<DrawerMode>('detail')
 const editingIndex = ref(-1)
@@ -275,6 +281,12 @@ const sectionDefinitions = computed<SectionDefinition[]>(() => [
     icon: Network,
   },
 ])
+const typeFilterOptions = computed(() =>
+  sectionDefinitions.value.map((definition) => ({
+    label: definition.label,
+    value: definition.name,
+  })),
+)
 
 const activeDefinition = computed(
   () => sectionDefinitions.value.find((definition) => definition.name === activeSection.value) ?? sectionDefinitions.value[0],
@@ -316,13 +328,54 @@ const activeResources = computed(() =>
 )
 const disabledResources = computed(() => Math.max(0, totalResources.value - activeResources.value))
 const normalizedSearch = computed(() => searchText.value.trim().toLowerCase())
+const activeFilterCount = computed(() =>
+  Number(normalizedSearch.value.length > 0) + Number(typeFilter.value !== null),
+)
 const allUpstreamRows = computed<UpstreamTableRow[]>(() =>
   upstreamSectionNames.flatMap((section) =>
-    sections[section].map((item, index) => ({ key: `${section}:${index}`, section, index, item })),
+    sections[section].map((item, index) => ({ key: upstreamRowKey(section, item, index), section, index, item })),
   ),
 )
 const filteredRows = computed<UpstreamTableRow[]>(() =>
-  allUpstreamRows.value.filter((row) => upstreamSearchText(row.item).includes(normalizedSearch.value)),
+  allUpstreamRows.value.filter((row) => (
+    (typeFilter.value === null || row.section === typeFilter.value) &&
+    upstreamSearchText(row.item).includes(normalizedSearch.value)
+  )),
+)
+const isBulkOperationRunning = computed(() => bulkAction.value !== null)
+const isUpstreamMutationRunning = computed(() =>
+  isSaving.value || isLoading.value || isBulkOperationRunning.value || Boolean(mutatingKey.value),
+)
+const selectableFilteredRows = computed(() =>
+  filteredRows.value.filter(() => !isUpstreamMutationRunning.value),
+)
+const filteredSelectedCount = computed(() => {
+  const selected = new Set(selectedUpstreamKeys.value)
+  return selectableFilteredRows.value.filter((row) => selected.has(row.key)).length
+})
+const filteredSelectionState = computed<boolean | 'indeterminate'>(() => {
+  if (selectableFilteredRows.value.length === 0 || filteredSelectedCount.value === 0) return false
+  return filteredSelectedCount.value === selectableFilteredRows.value.length ? true : 'indeterminate'
+})
+const selectedUpstreamRows = computed(() => {
+  const selected = new Set(selectedUpstreamKeys.value)
+  return filteredRows.value.filter((row) => selected.has(row.key))
+})
+const selectedDisabledUpstreamRows = computed(() =>
+  selectedUpstreamRows.value.filter((row) => upstreamDisabled(row.section, row.item)),
+)
+const selectedEnabledUpstreamRows = computed(() =>
+  selectedUpstreamRows.value.filter((row) => !upstreamDisabled(row.section, row.item)),
+)
+const selectedUpstreamCount = computed(() => selectedUpstreamRows.value.length)
+const canBulkDeleteUpstreams = computed(() =>
+  selectedUpstreamCount.value > 0 && !isBulkOperationRunning.value,
+)
+const canBulkEnableUpstreams = computed(() =>
+  selectedDisabledUpstreamRows.value.length > 0 && !isBulkOperationRunning.value,
+)
+const canBulkDisableUpstreams = computed(() =>
+  selectedEnabledUpstreamRows.value.length > 0 && !isBulkOperationRunning.value,
 )
 const quickRanges = computed<Array<{ key: QuickRange, label: string }>>(() => [
   { key: 'today', label: t('今日', 'Today') },
@@ -461,6 +514,14 @@ function removeAPIKeyEntry(index: number) {
   focusedSecretField.value = null
 }
 
+function upstreamRowKey(section: UpstreamSection, item: UpstreamItem, index: number): string {
+  const reference = upstreamV8Reference(item)
+  if (reference) return `${section}:v8:${reference.group}:${reference.key}`
+  const credentialID = readString(item, 'credential-id')
+  if (credentialID) return `${section}:credential:${credentialID}`
+  return `${section}:index:${index}`
+}
+
 function upstreamTitle(section: UpstreamSection, item: UpstreamItem, index: number): string {
   if (section === 'openai-compatibility') return readString(item, 'name') || t(`提供商 #${index + 1}`, `Provider #${index + 1}`)
   return readString(item, 'prefix') || t(`配置 #${index + 1}`, `Config #${index + 1}`)
@@ -469,6 +530,19 @@ function upstreamTitle(section: UpstreamSection, item: UpstreamItem, index: numb
 function upstreamDisabled(section: UpstreamSection, item: UpstreamItem): boolean {
   if (section === 'openai-compatibility') return item.disabled === true
   return stringArray(item, 'excluded-models').includes('*')
+}
+
+function setUpstreamEnabled(section: UpstreamSection, item: UpstreamItem, enabled: boolean): UpstreamItem {
+  const next = { ...item }
+  if (section === 'openai-compatibility') {
+    next.disabled = !enabled
+    return next
+  }
+  const excluded = stringArray(next, 'excluded-models').filter((model) => model !== '*')
+  if (!enabled) excluded.unshift('*')
+  if (excluded.length > 0) next['excluded-models'] = excluded
+  else delete next['excluded-models']
+  return next
 }
 
 function modelCount(item: UpstreamItem): number {
@@ -583,17 +657,59 @@ function setCustomRange(value: [number, number] | null) {
   void loadUsage()
 }
 
+function applyUpstreamState(next: UpstreamCollectionState) {
+  const previousRevision = configRevision.value
+  for (const name of upstreamSectionNames) sections[name] = next.sections[name]
+  usageSourceKeys.value = next.usageSourceKeys
+  recentRequests.value = next.recentRequests
+  apiVersion.value = next.apiVersion
+  configRevision.value = next.revision
+  if (previousRevision !== next.revision) invalidateUsage()
+  const availableKeys = new Set(allUpstreamRows.value.map((row) => row.key))
+  selectedUpstreamKeys.value = selectedUpstreamKeys.value.filter((key) => availableKeys.has(key))
+}
+
 function sectionDefinitionFor(section: UpstreamSection): SectionDefinition {
   return sectionDefinitions.value.find((definition) => definition.name === section) ?? sectionDefinitions.value[0]!
 }
 
+function setUpstreamTypeFilter(value: unknown) {
+  typeFilter.value = typeof value === 'string' && upstreamSectionNames.includes(value as UpstreamSection)
+    ? value as UpstreamSection
+    : null
+}
+
+function isUpstreamSelected(row: UpstreamTableRow): boolean {
+  return selectedUpstreamKeys.value.includes(row.key)
+}
+
+function setUpstreamSelected(row: UpstreamTableRow, selected: boolean | 'indeterminate') {
+  const keys = new Set(selectedUpstreamKeys.value)
+  if (selected === true) keys.add(row.key)
+  else keys.delete(row.key)
+  selectedUpstreamKeys.value = [...keys]
+}
+
+function setAllFilteredUpstreams(selected: boolean | 'indeterminate') {
+  const keys = new Set(selectedUpstreamKeys.value)
+  for (const row of selectableFilteredRows.value) {
+    if (selected === true) keys.add(row.key)
+    else keys.delete(row.key)
+  }
+  selectedUpstreamKeys.value = [...keys]
+}
+
+watch([searchText, typeFilter], () => {
+  selectedUpstreamKeys.value = []
+})
+
 function openCreateTypeDialog() {
-  if (!canManageUpstreams.value) return
+  if (!canManageUpstreams.value || isUpstreamMutationRunning.value) return
   createTypeOpen.value = true
 }
 
 function createUpstreamOfType(section: UpstreamSection) {
-  if (!canManageUpstreams.value) return
+  if (!canManageUpstreams.value || isUpstreamMutationRunning.value) return
   createTypeOpen.value = false
   activeSection.value = section
   void openEditor()
@@ -604,13 +720,7 @@ async function loadUpstreams(showSuccess = false) {
   loadError.value = ''
   try {
     const next = await listUpstreamSections()
-    const previousRevision = configRevision.value
-    for (const name of upstreamSectionNames) sections[name] = next.sections[name]
-    usageSourceKeys.value = next.usageSourceKeys
-    recentRequests.value = next.recentRequests
-    apiVersion.value = next.apiVersion
-    configRevision.value = next.revision
-    if (previousRevision !== next.revision) invalidateUsage()
+    applyUpstreamState(next)
     if (showSuccess) message.success(t('上游配置已刷新', 'Upstream configurations refreshed'))
   } catch (error) {
     loadError.value = errorText(error, '加载上游配置失败', 'Failed to load upstream configurations')
@@ -1412,20 +1522,12 @@ async function saveUpstream() {
 }
 
 async function toggleUpstream(row: UpstreamTableRow, enabled: boolean) {
-  if (!canManageUpstreams.value) return
+  if (!canManageUpstreams.value || isUpstreamMutationRunning.value) return
   mutatingKey.value = row.key
   try {
     const section = row.section
     const next = [...sections[section]]
-    const item = { ...row.item }
-    if (section === 'openai-compatibility') {
-      item.disabled = !enabled
-    } else {
-      const excluded = stringArray(item, 'excluded-models').filter((model) => model !== '*')
-      if (!enabled) excluded.unshift('*')
-      if (excluded.length > 0) item['excluded-models'] = excluded
-      else delete item['excluded-models']
-    }
+    const item = setUpstreamEnabled(section, row.item, enabled)
     next.splice(row.index, 1, item)
     await replaceUpstreamSection(section, next, apiVersion.value, configRevision.value)
     invalidateUsage()
@@ -1444,7 +1546,7 @@ function handleToggleUpstream(row: UpstreamTableRow, value: unknown) {
 }
 
 function confirmDelete(row: UpstreamTableRow) {
-  if (!canManageUpstreams.value) return
+  if (!canManageUpstreams.value || isUpstreamMutationRunning.value) return
   const section = row.section
   dialog.warning({
     title: t('删除上游', 'Delete upstream'),
@@ -1472,6 +1574,89 @@ function confirmDelete(row: UpstreamTableRow) {
   })
 }
 
+function targetsForBulkAction(action: UpstreamBulkAction): UpstreamTableRow[] {
+  if (action === 'enable') return [...selectedDisabledUpstreamRows.value]
+  if (action === 'disable') return [...selectedEnabledUpstreamRows.value]
+  return [...selectedUpstreamRows.value]
+}
+
+function confirmBulkUpstreamAction(action: UpstreamBulkAction) {
+  if (!canManageUpstreams.value || isUpstreamMutationRunning.value) return
+  const targets = targetsForBulkAction(action)
+  if (targets.length === 0) return
+  const zhongwenAction = action === 'enable' ? '启用' : action === 'disable' ? '禁用' : '删除'
+  const englishAction = action === 'enable' ? 'enable' : action === 'disable' ? 'disable' : 'delete'
+  const content = action === 'delete'
+    ? t(`确定要删除已选的 ${targets.length} 个上游吗？此操作不可撤销。`, `Delete the ${targets.length} selected upstreams? This cannot be undone.`)
+    : t(`确认${zhongwenAction}已选的 ${targets.length} 个上游？`, `${englishAction[0]!.toUpperCase()}${englishAction.slice(1)} the ${targets.length} selected upstreams?`)
+  dialog.warning({
+    title: t(`批量${zhongwenAction}上游`, `Bulk ${englishAction[0]!.toUpperCase()}${englishAction.slice(1)} Upstreams`),
+    content,
+    positiveText: t(zhongwenAction, englishAction[0]!.toUpperCase() + englishAction.slice(1)),
+    negativeText: t('取消', 'Cancel'),
+    onPositiveClick: () => applyBulkUpstreamAction(action),
+  })
+}
+
+async function applyBulkUpstreamAction(action: UpstreamBulkAction) {
+  if (!canManageUpstreams.value || isUpstreamMutationRunning.value) return
+  const targets = targetsForBulkAction(action)
+  if (targets.length === 0) return
+
+  bulkAction.value = action
+  const total = targets.length
+  let completed = 0
+  const failures: unknown[] = []
+  const grouped = new Map<UpstreamSection, UpstreamTableRow[]>()
+  for (const row of targets) {
+    const rows = grouped.get(row.section) ?? []
+    rows.push(row)
+    grouped.set(row.section, rows)
+  }
+
+  try {
+    for (const [section, rows] of grouped) {
+      const indexes = new Set(rows.map((row) => row.index))
+      const next = action === 'delete'
+        ? sections[section].filter((_, index) => !indexes.has(index))
+        : sections[section].map((item, index) => (
+            indexes.has(index) ? setUpstreamEnabled(section, item, action === 'enable') : item
+          ))
+      try {
+        await replaceUpstreamSection(section, next, apiVersion.value, configRevision.value)
+        sections[section] = next
+        invalidateUsage()
+        applyUpstreamState(await listUpstreamSections())
+        completed += rows.length
+      } catch (error) {
+        failures.push(error)
+        break
+      }
+    }
+
+    selectedUpstreamKeys.value = []
+    if (completed > 0) await loadUsage()
+
+    const failed = total - completed
+    const zhAction = action === 'enable' ? '启用' : action === 'disable' ? '禁用' : '删除'
+    const enAction = action === 'enable' ? 'enabled' : action === 'disable' ? 'disabled' : 'deleted'
+    if (completed > 0 && failed > 0) {
+      message.warning(t(
+        `批量${zhAction}完成：成功 ${completed} 个，失败 ${failed} 个`,
+        `Bulk ${action} complete: ${completed} succeeded, ${failed} failed`,
+      ))
+    } else if (failed > 0) {
+      message.error(failures[0]
+        ? errorText(failures[0], `批量${zhAction}上游失败`, `Failed to bulk ${action} upstreams`)
+        : t(`批量${zhAction}失败：失败 ${failed} 个`, `Bulk ${action} failed: ${failed} failed`))
+    } else {
+      message.success(t(`已${zhAction} ${completed} 个上游`, `${completed} upstreams ${enAction}`))
+    }
+  } finally {
+    bulkAction.value = null
+  }
+}
+
 void loadAll()
 void loadTagMemberships()
 </script>
@@ -1481,11 +1666,11 @@ void loadTagMemberships()
     <div class="page-toolbar upstream-header">
       <h1 data-page-title class="page-title">{{ t('上游管理', 'Upstream Management') }}</h1>
       <div class="upstream-header-actions">
-        <Button v-if="canManageUpstreams" :disabled="isLoading" @click="openCreateTypeDialog">
+        <Button v-if="canManageUpstreams" :disabled="isUpstreamMutationRunning" @click="openCreateTypeDialog">
           <Plus data-icon="inline-start" />
           {{ t('新建', 'New') }}
         </Button>
-        <Button variant="outline" :disabled="isLoading || usageLoading" @click="loadAll(true)">
+        <Button variant="outline" :disabled="isUpstreamMutationRunning || usageLoading" @click="loadAll(true)">
           <Spinner v-if="isLoading || usageLoading" data-icon="inline-start" />
           <RefreshCw v-else data-icon="inline-start" />
           {{ t('刷新', 'Refresh') }}
@@ -1552,6 +1737,43 @@ void loadTagMemberships()
     </div>
 
     <Card class="upstream-workbench gap-0 py-0">
+      <CardHeader class="provider-list-header">
+        <div class="provider-list-heading">
+          <CardTitle>{{ t('上游列表', 'Upstream List') }}</CardTitle>
+          <Badge v-if="activeFilterCount > 0" variant="secondary">
+            {{ t(`已筛选 ${activeFilterCount} 项`, `${activeFilterCount} filters active`) }}
+          </Badge>
+        </div>
+        <div class="provider-filter-grid">
+          <InputGroup>
+            <InputGroupAddon>
+              <Search aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              v-model="searchText"
+              :placeholder="t('搜索名称、密钥或地址', 'Search names, keys, or URLs')"
+            />
+            <InputGroupAddon v-if="searchText" align="inline-end">
+              <InputGroupButton
+                :aria-label="t('清空搜索', 'Clear search')"
+                :title="t('清空搜索', 'Clear search')"
+                @click="searchText = ''"
+              >
+                <X aria-hidden="true" />
+              </InputGroupButton>
+            </InputGroupAddon>
+          </InputGroup>
+          <FilterCombobox
+            :model-value="typeFilter"
+            :options="typeFilterOptions"
+            :placeholder="t('类型', 'Type')"
+            :search-placeholder="t('搜索类型', 'Search types')"
+            :empty-text="t('没有匹配类型', 'No matching types')"
+            :icon="Network"
+            @update:model-value="setUpstreamTypeFilter"
+          />
+        </div>
+      </CardHeader>
       <CardContent class="min-h-0 p-0">
         <div class="provider-panel">
           <div class="provider-panel__header">
@@ -1572,25 +1794,42 @@ void loadTagMemberships()
               </Alert>
             </div>
             <div class="provider-panel__toolbar">
-              <InputGroup class="provider-search">
-                <InputGroupAddon>
-                  <Search aria-hidden="true" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  v-model="searchText"
-                  :placeholder="t('搜索名称、密钥或地址', 'Search names, keys, or URLs')"
-                />
-                <InputGroupAddon v-if="searchText" align="inline-end">
-                  <InputGroupButton
-                    :aria-label="t('清空搜索', 'Clear search')"
-                    :title="t('清空搜索', 'Clear search')"
-                    @click="searchText = ''"
-                  >
-                    <X aria-hidden="true" />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
+              <span v-if="canManageUpstreams" class="provider-selection-summary">
+                {{ t(`已选择 ${selectedUpstreamCount} 个上游`, `${selectedUpstreamCount} upstreams selected`) }}
+              </span>
               <div class="provider-toolbar__actions">
+                <div v-if="canManageUpstreams" class="provider-bulk-actions">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    :disabled="!canBulkEnableUpstreams || isUpstreamMutationRunning"
+                    @click="confirmBulkUpstreamAction('enable')"
+                  >
+                    <Spinner v-if="bulkAction === 'enable'" data-icon="inline-start" />
+                    <Activity v-else data-icon="inline-start" />
+                    {{ t('启用', 'Enable') }}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    :disabled="!canBulkDisableUpstreams || isUpstreamMutationRunning"
+                    @click="confirmBulkUpstreamAction('disable')"
+                  >
+                    <Spinner v-if="bulkAction === 'disable'" data-icon="inline-start" />
+                    <PauseCircle v-else data-icon="inline-start" />
+                    {{ t('禁用', 'Disable') }}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    :disabled="!canBulkDeleteUpstreams || isUpstreamMutationRunning"
+                    @click="confirmBulkUpstreamAction('delete')"
+                  >
+                    <Spinner v-if="bulkAction === 'delete'" data-icon="inline-start" />
+                    <Trash2 v-else data-icon="inline-start" />
+                    {{ t('删除', 'Delete') }}
+                  </Button>
+                </div>
                 <Badge variant="secondary" class="provider-result-count tabular-nums">
                   {{ filteredRows.length }} / {{ totalResources }}
                 </Badge>
@@ -1599,17 +1838,28 @@ void loadTagMemberships()
           </div>
 
           <div class="provider-table-shell">
-            <Table class="min-w-[1060px] table-fixed">
+            <Table
+              class="table-fixed"
+              :class="canManageUpstreams ? 'min-w-[1056px]' : 'min-w-[1012px]'"
+            >
               <TableHeader>
                 <TableRow>
+                  <TableHead v-if="canManageUpstreams" class="w-11">
+                    <Checkbox
+                      :model-value="filteredSelectionState"
+                      :disabled="selectableFilteredRows.length === 0"
+                      :aria-label="t('选择当前列表上游', 'Select upstreams in this list')"
+                      @update:model-value="setAllFilteredUpstreams"
+                    />
+                  </TableHead>
                   <TableHead class="w-[172px]">
                     {{ t('密钥 / 名称', 'Key / Name') }}
                   </TableHead>
                   <TableHead class="w-[100px]">{{ t('类型', 'Type') }}</TableHead>
                   <TableHead class="w-[154px]">{{ t('服务地址', 'Base URL') }}</TableHead>
-                  <TableHead class="w-[276px]">{{ t('用量', 'Usage') }}</TableHead>
+                  <TableHead class="w-[64px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
+                  <TableHead class="w-[240px]">{{ t('用量', 'Usage') }}</TableHead>
                   <TableHead class="w-[180px]">{{ t('健康状态', 'Health') }}</TableHead>
-                  <TableHead class="w-[56px] text-center">{{ t('优先级', 'Priority') }}</TableHead>
                   <TableHead class="w-[60px]">{{ t('状态', 'Status') }}</TableHead>
                   <TableHead class="w-[42px]">
                     <span class="sr-only">{{ t('操作', 'Actions') }}</span>
@@ -1619,17 +1869,25 @@ void loadTagMemberships()
               <TableBody>
                 <template v-if="isLoading && filteredRows.length === 0">
                   <TableRow v-for="rowIndex in 6" :key="`upstream-skeleton-${rowIndex}`">
-                    <TableCell v-for="columnIndex in 8" :key="columnIndex">
+                    <TableCell v-for="columnIndex in (canManageUpstreams ? 9 : 8)" :key="columnIndex">
                       <Skeleton class="h-4 w-full" />
                     </TableCell>
                   </TableRow>
                 </template>
 
-                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="8">
-                  {{ t('暂无上游配置', 'No upstream configurations') }}
+                <TableEmpty v-else-if="filteredRows.length === 0" :colspan="canManageUpstreams ? 9 : 8">
+                  {{ activeFilterCount > 0 ? t('当前筛选下暂无上游配置', 'No upstream configurations match the current filter') : t('暂无上游配置', 'No upstream configurations') }}
                 </TableEmpty>
 
                 <TableRow v-for="row in filteredRows" v-else :key="row.key">
+                  <TableCell v-if="canManageUpstreams">
+                    <Checkbox
+                      :model-value="isUpstreamSelected(row)"
+                      :disabled="isUpstreamMutationRunning"
+                      :aria-label="t(`选择 ${upstreamTitle(row.section, row.item, row.index)}`, `Select ${upstreamTitle(row.section, row.item, row.index)}`)"
+                      @update:model-value="setUpstreamSelected(row, $event)"
+                    />
+                  </TableCell>
                   <TableCell>
                     <div class="identity-cell">
                       <strong :title="upstreamTitle(row.section, row.item, row.index)">
@@ -1656,6 +1914,9 @@ void loadTagMemberships()
                       {{ readString(row.item, 'base-url') || '-' }}
                     </code>
                   </TableCell>
+                  <TableCell class="text-center tabular-nums">
+                    {{ readNumber(row.item, 'priority') ?? '-' }}
+                  </TableCell>
                   <TableCell>
                     <Skeleton v-if="usageLoading && !usageForRow(row)" class="h-11 w-full" />
                     <template v-else-if="usageForRow(row)?.ambiguous">
@@ -1680,10 +1941,13 @@ void loadTagMemberships()
                         </span>
                         <span
                           class="upstream-usage-chip"
-                          :title="t('按当前模型价格估算', 'Estimated from current model prices')"
+                          :title="t(
+                            `按当前模型价格估算，完整金额 ${formatUsd(usageForRow(row)?.base_cost_usd, 4)}`,
+                            `Estimated from current model prices; exact amount ${formatUsd(usageForRow(row)?.base_cost_usd, 4)}`,
+                          )"
                         >
                           <span class="upstream-usage-chip-label">{{ t('费用', 'Cost') }}</span>
-                          <strong class="upstream-usage-chip-value"><MoneyAmount :value="usageForRow(row)?.base_cost_usd" /></strong>
+                          <strong class="upstream-usage-chip-value"><MoneyAmount :value="usageForRow(row)?.base_cost_usd" :digits="2" /></strong>
                         </span>
                       </div>
                       <div
@@ -1706,14 +1970,11 @@ void loadTagMemberships()
                   <TableCell>
                     <HealthStatusBar :buckets="healthForRow(row)" />
                   </TableCell>
-                  <TableCell class="text-center tabular-nums">
-                    {{ readNumber(row.item, 'priority') ?? '-' }}
-                  </TableCell>
                   <TableCell>
                     <div class="status-control">
                       <Switch
                         :model-value="!upstreamDisabled(row.section, row.item)"
-                        :disabled="!canManageUpstreams || isSaving || isLoading || mutatingKey === row.key"
+                        :disabled="!canManageUpstreams || isSaving || isLoading || isBulkOperationRunning || mutatingKey === row.key"
                         :aria-label="t('切换上游状态', 'Toggle upstream status')"
                         @update:model-value="handleToggleUpstream(row, $event)"
                       />
@@ -1726,6 +1987,7 @@ void loadTagMemberships()
                         <Button
                           variant="ghost"
                           size="icon-sm"
+                          :disabled="isUpstreamMutationRunning"
                           :aria-label="t(`打开 ${upstreamTitle(row.section, row.item, row.index)} 的操作菜单`, `Open actions for ${upstreamTitle(row.section, row.item, row.index)}`)"
                         >
                           <MoreHorizontal />
@@ -1737,7 +1999,7 @@ void loadTagMemberships()
                             <Eye />
                             <span>{{ t('详情', 'Details') }}</span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem v-if="canManageUpstreams" @select="openEditor(row)">
+                          <DropdownMenuItem v-if="canManageUpstreams" :disabled="isUpstreamMutationRunning" @select="openEditor(row)">
                             <Pencil />
                             <span>{{ t('编辑', 'Edit') }}</span>
                           </DropdownMenuItem>
@@ -1761,7 +2023,7 @@ void loadTagMemberships()
                         </template>
                         <template v-if="canManageUpstreams">
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem variant="destructive" @select="confirmDelete(row)">
+                          <DropdownMenuItem variant="destructive" :disabled="isUpstreamMutationRunning" @select="confirmDelete(row)">
                             <Trash2 />
                             <span>{{ t('删除', 'Delete') }}</span>
                           </DropdownMenuItem>
@@ -2398,6 +2660,28 @@ void loadTagMemberships()
   flex-wrap: wrap;
 }
 
+.provider-list-header {
+  display: grid;
+  gap: .75rem;
+  padding: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.provider-list-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.provider-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) minmax(180px, .6fr);
+  gap: .5rem;
+  min-width: 0;
+}
+
 .provider-panel {
   display: grid;
   min-width: 0;
@@ -2417,29 +2701,39 @@ void loadTagMemberships()
 
 .provider-panel__toolbar {
   display: flex;
-  min-height: 3.5rem;
+  min-height: 3rem;
   min-width: 0;
   align-items: center;
+  justify-content: space-between;
   gap: .625rem;
-  padding: .75rem 1rem;
+  padding: .625rem 1rem;
   border-bottom: 1px solid var(--border);
+}
+
+.provider-selection-summary {
+  color: var(--muted-foreground);
+  font-size: .75rem;
+  white-space: nowrap;
 }
 
 .provider-toolbar__actions {
   display: flex;
-  margin-left: auto;
   align-items: center;
   gap: .5rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.provider-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
 }
 
 .provider-result-count {
   min-width: 3.5rem;
   justify-content: center;
-}
-
-.provider-search {
-  width: min(100%, 36rem);
-  min-width: 13rem;
 }
 
 .provider-table-shell {
@@ -2467,7 +2761,7 @@ void loadTagMemberships()
 
 .upstream-usage-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(0, .82fr) minmax(0, .95fr) minmax(0, 1.3fr);
   gap: .375rem;
   min-width: 0;
   min-height: 2.375rem;
@@ -2854,14 +3148,13 @@ void loadTagMemberships()
     flex-wrap: wrap;
   }
 
-  .provider-search {
-    width: 100%;
-    min-width: 0;
-  }
-
   .provider-toolbar__actions {
     width: 100%;
     margin-left: 0;
+  }
+
+  .provider-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .upstream-type-picker {

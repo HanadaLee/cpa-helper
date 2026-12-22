@@ -165,6 +165,7 @@ type keeperAccount struct {
 	AuthIndex              *string               `json:"auth_index"`
 	AccountType            *string               `json:"account_type"`
 	PlanType               *string               `json:"plan_type"`
+	Note                   *string               `json:"note"`
 	Weight                 *int                  `json:"weight"`
 	RequestRetry           *int                  `json:"request_retry"`
 	Disabled               bool                  `json:"disabled"`
@@ -227,6 +228,7 @@ type keeperAccountResponse struct {
 	UsageSourceKey         string                          `json:"usage_source_key,omitempty"`
 	AccountType            *string                         `json:"account_type"`
 	PlanType               *string                         `json:"plan_type"`
+	Note                   *string                         `json:"note,omitempty"`
 	Weight                 *int                            `json:"weight"`
 	RequestRetry           *int                            `json:"request_retry"`
 	Disabled               bool                            `json:"disabled"`
@@ -1378,6 +1380,7 @@ func (a *App) keeperAccountResponses(accounts []keeperAccount, windowUsages map[
 			AuthIndex:              account.AuthIndex,
 			AccountType:            account.AccountType,
 			PlanType:               account.PlanType,
+			Note:                   account.Note,
 			Weight:                 account.Weight,
 			RequestRetry:           account.RequestRetry,
 			Disabled:               account.Disabled,
@@ -4510,6 +4513,7 @@ func (a *App) listKeeperCredentials(ctx context.Context, cfg AppConfig) ([]keepe
 			AuthIndex:                 keeperRemoteAuthIndex(item),
 			AccountType:               keeperStringPtr(item["account_type"], item["accountType"]),
 			PlanType:                  keeperStringPtr(item["plan_type"], item["planType"]),
+			Note:                      keeperStringPtr(item["note"]),
 			Weight:                    keeperIntPtr(item["weight"]),
 			RequestRetry:              keeperIntPtr(item["request_retry"], item["request-retry"]),
 			Disabled:                  keeperBool(item["disabled"]),

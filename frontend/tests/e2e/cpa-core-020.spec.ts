@@ -87,6 +87,9 @@ test('credential table renders twenty recent request health buckets', async ({ p
   await expect(page.getByRole('columnheader', { name: '健康状态', exact: true })).toBeVisible()
   const headers = (await page.locator('.account-table thead th').allTextContents()).map(text => text.trim())
   expect(headers.indexOf('窗口用量')).toBeLessThan(headers.indexOf('健康状态'))
+  expect(headers).not.toContain('最近活动')
+  expect(headers).not.toContain('最近操作')
+  await expect(page.locator('.account-table thead th').filter({ hasText: '窗口用量' })).toHaveCSS('width', '352px')
   const row = page.locator('.account-table tbody tr').filter({ hasText: 'fixture.json' })
   await expect(row.locator('.health-status-segment')).toHaveCount(20)
   await expect(row.locator('.health-status-segment').nth(18)).toHaveClass(/is-mixed/)
@@ -157,10 +160,29 @@ test('disabled credential row keeps its last quota window usage and projection',
   await expect(usageCell).not.toContainText('需刷新')
   const projectionChip = usageCell.locator('.quota-usage-chip').filter({ hasText: '预测额度' })
   const projectionValue = projectionChip.locator('.quota-usage-chip-value')
-  await expect(projectionValue).toHaveText('$1,145.4073')
+  const costChip = usageCell.locator('.quota-usage-chip').filter({ hasText: '费用' })
+  await expect(costChip.locator('.quota-usage-chip-value')).toHaveText('$481.07')
+  await expect(costChip).toHaveAttribute('title', '$481.0711')
+  await expect(projectionValue).toHaveText('$1,145.41')
+  await expect(projectionChip).toHaveAttribute('title', /\$1,145\.4073/)
   await expect(projectionValue).toHaveCSS('white-space', 'nowrap')
   expect(await projectionValue.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   await expect(projectionChip).not.toContainText('需刷新')
+})
+
+test('credential identity tooltip carries note and the former activity columns', async ({ page }) => {
+  await mockCore(page, undefined, [{
+    ...account,
+    note: '备用账号备注',
+    last_checked_at: '2026-12-22T10:20:30+08:00',
+    latest_action: '巡检保持健康',
+    requires_sign_in: false,
+  }])
+  await page.goto('/admin/credential-mgmt')
+  const identity = page.locator('.account-table tbody tr').filter({ hasText: 'fixture.json' }).locator('.account-table-identity')
+  await expect(identity).toHaveAttribute('title', /备注 备用账号备注/)
+  await expect(identity).toHaveAttribute('title', /最近活动 2026-12-22 10:20:30/)
+  await expect(identity).toHaveAttribute('title', /最近操作 巡检保持健康/)
 })
 
 test('auth file editor and resource tag management synchronize regular tag memberships', async ({ page }) => {

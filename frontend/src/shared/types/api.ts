@@ -382,6 +382,7 @@ export interface CodexKeeperAccount {
   auth_index: string | null
   account_type: string | null
   plan_type: string | null
+  note?: string | null
   weight: number | null
   request_retry: number | null
   disabled: boolean

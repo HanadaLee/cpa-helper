@@ -71,7 +71,13 @@ const { errorText, t } = useI18n()
 const isLoading = ref(false)
 const isActing = ref(false)
 const status = ref<CodexKeeperStatus | null>(null)
-const priorityRules = ref<CodexKeeperPriorityRule[]>([])
+type PriorityRuleEditor = {
+  key: number
+  account_type: string
+  priority: number | string
+}
+const priorityRules = ref<PriorityRuleEditor[]>([])
+let nextPriorityRuleKey = 1
 type CooldownRuleEditor = {
   status_code: number
   keywords: string
@@ -112,15 +118,15 @@ const isDaemonRunning = computed(() => status.value?.daemon_running === true)
 const isRunOnceBlocked = computed(
   () => runningModes.value.has('once') || runningModes.value.has('daemon'),
 )
-const displayedPriorityRules = computed(() =>
-  [...priorityRules.value].sort((left, right) => {
+function sortPriorityRules(rules: CodexKeeperPriorityRule[]): CodexKeeperPriorityRule[] {
+  return [...rules].sort((left, right) => {
     const priorityDiff = Number(right.priority) - Number(left.priority)
     if (priorityDiff !== 0) {
       return priorityDiff
     }
     return left.account_type.localeCompare(right.account_type)
-  }),
-)
+  })
+}
 
 function applySettings(nextSettings: CodexKeeperSettings) {
   form.reset_credit_lead_minutes = nextSettings.reset_credit_lead_minutes ?? 0
@@ -137,7 +143,11 @@ function applySettings(nextSettings: CodexKeeperSettings) {
   form.auto_start_daemon = nextSettings.auto_start_daemon
   nextRunTimes.value = nextSettings.next_run_times
   schedulePreviewError.value = ''
-  priorityRules.value = nextSettings.priority_rules.map((rule) => ({ ...rule }))
+  priorityRules.value = sortPriorityRules(nextSettings.priority_rules).map((rule) => ({
+    key: nextPriorityRuleKey++,
+    account_type: rule.account_type,
+    priority: rule.priority,
+  }))
   cooldownRules.value = (nextSettings.cooldown_rules ?? []).map((rule) => ({
     status_code: rule.status_code,
     keywords: rule.keywords.join(', '),
@@ -173,16 +183,19 @@ async function loadStatus() {
 function normalizedRules(): CodexKeeperPriorityRule[] {
   const seen = new Set<string>()
   return priorityRules.value
-    .map((rule) => ({
-      account_type: rule.account_type.trim().toLowerCase(),
-      priority: Number(rule.priority),
-    }))
+    .map((rule) => {
+      const rawPriority = String(rule.priority).trim()
+      return {
+        account_type: rule.account_type.trim().toLowerCase(),
+        priority: rawPriority === '' ? Number.NaN : Number(rawPriority),
+      }
+    })
     .filter((rule) => {
       if (!rule.account_type || seen.has(rule.account_type)) {
         return false
       }
       seen.add(rule.account_type)
-      return rule.priority >= 0 && rule.priority <= 20
+      return Number.isFinite(rule.priority) && rule.priority >= 0 && rule.priority <= 20
     })
 }
 
@@ -312,7 +325,7 @@ async function runAction(action: () => Promise<void>, successText: string) {
 }
 
 function addRule() {
-  priorityRules.value.push({ account_type: '', priority: 0 })
+  priorityRules.value.push({ key: nextPriorityRuleKey++, account_type: '', priority: 0 })
 }
 
 function addCooldownRule(values: Partial<CooldownRuleEditor> = {}) {
@@ -370,7 +383,7 @@ function updateCooldownRuleNumber(rule: CooldownRuleEditor, field: 'status_code'
   rule[field] = numberInput(value, 0)
 }
 
-function removeRule(rule: CodexKeeperPriorityRule) {
+function removeRule(rule: PriorityRuleEditor) {
   const index = priorityRules.value.indexOf(rule)
   if (index >= 0) {
     priorityRules.value.splice(index, 1)
@@ -386,10 +399,6 @@ function setConditionalRefreshInterval(value: unknown) {
   if (typeof value === 'number' && Number.isFinite(value)) {
     form.conditional_refresh_interval_seconds = value
   }
-}
-
-function updateRulePriority(rule: CodexKeeperPriorityRule, value: string | number) {
-  rule.priority = numberInput(value, 0)
 }
 
 defineExpose({ saveSettings, validateSettings, reload: loadAll })
@@ -632,20 +641,24 @@ onBeforeUnmount(() => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableEmpty v-if="displayedPriorityRules.length === 0" :colspan="3">
+              <TableEmpty v-if="priorityRules.length === 0" :colspan="3">
                 {{ t('暂无优先级规则', 'No priority rules') }}
               </TableEmpty>
-              <TableRow v-for="rule in displayedPriorityRules" v-else :key="rule.account_type">
+              <TableRow v-for="rule in priorityRules" v-else :key="rule.key">
                 <TableCell>
-                  <Input v-model="rule.account_type" :placeholder="t('例如 pro_20x', 'For example, pro_20x')" />
+                  <Input
+                    v-model="rule.account_type"
+                    :aria-label="t('凭证类型', 'Credential type')"
+                    :placeholder="t('例如 pro_20x', 'For example, pro_20x')"
+                  />
                 </TableCell>
                 <TableCell>
                   <Input
+                    v-model="rule.priority"
                     type="number"
                     min="0"
                     max="20"
-                    :model-value="rule.priority"
-                    @update:model-value="updateRulePriority(rule, $event)"
+                    :aria-label="t('优先级', 'Priority')"
                   />
                 </TableCell>
                 <TableCell class="text-right">

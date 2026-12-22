@@ -970,13 +970,15 @@ test('upstream usage list shows requests, tokens, estimated cost, unpriced usage
   await expect(alphaUsage).toContainText('1,203')
   await expect(alphaRow).toContainText('失败 7')
   await expect(alphaUsage).toContainText('1.3M')
-  await expect(alphaUsage.getByText('$12.3456', { exact: true })).toBeVisible()
+  const alphaCostChip = alphaUsage.locator('.upstream-usage-chip').nth(2)
+  await expect(alphaCostChip.getByText('$12.35', { exact: true })).toBeVisible()
+  await expect(alphaCostChip).toHaveAttribute('title', /12\.3456/)
   await expect(alphaRow).toContainText('未定价 2')
 
   const betaRow = rows.filter({ hasText: 'beta' })
-  const betaCells = betaRow.getByRole('cell')
-  await expect(betaCells.nth(3)).toContainText('归属不唯一')
-  await expect(betaCells.nth(3).locator('span').first()).toHaveText('—')
+  const betaUsage = betaRow.locator('td').filter({ hasText: '归属不唯一' })
+  await expect(betaUsage).toContainText('归属不唯一')
+  await expect(betaUsage.locator('span').first()).toHaveText('—')
 })
 
 test('upstream usage detail shows token breakdown, trend, model costs and ambiguity', async ({ page }) => {
@@ -991,7 +993,7 @@ test('upstream usage detail shows token breakdown, trend, model costs and ambigu
   await page.goto('/admin/upstreams')
   const rows = page.locator('.upstream-workbench tbody tr')
   const alphaRow = rows.filter({ hasText: 'alpha' })
-  await expect(alphaRow).toContainText('$12.3456')
+  await expect(alphaRow).toContainText('$12.35')
   await alphaRow.getByRole('button', { name: '打开 alpha 的操作菜单', exact: true }).click()
   await page.getByRole('menuitem', { name: '详情', exact: true }).click()
 
@@ -1017,7 +1019,8 @@ test('upstream usage detail shows token breakdown, trend, model costs and ambigu
   const proRow = detail.getByRole('row').filter({ hasText: 'gemini-2.5-pro' })
   await expect(proRow).toContainText('1,000')
   await expect(proRow).toContainText('1M')
-  await expect(proRow.getByText('$10.5000', { exact: true })).toBeVisible()
+  await expect(proRow.getByText('$10.50', { exact: true })).toBeVisible()
+  await expect(proRow.locator('[title="$10.5000"]')).toHaveCount(1)
   await expect(proRow).toContainText('未定价 1')
 
   await page.keyboard.press('Escape')
@@ -1050,7 +1053,7 @@ test('upstream usage range controls reload the selected Beijing window and suppo
 
   await page.goto('/admin/upstreams')
   const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
-  await expect(alphaRow.getByText('$1.0000', { exact: true })).toBeVisible()
+  await expect(alphaRow.getByText('$1.00', { exact: true })).toBeVisible()
 
   for (const [name, days] of [['昨日', 1], ['近 24 小时', 1], ['近 3 日', 3], ['近 7 日', 7], ['近 30 日', 30], ['今日', 1]] as const) {
     const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
@@ -1067,7 +1070,7 @@ test('upstream usage range controls reload the selected Beijing window and suppo
     } else {
       expect(new Date(end).getTime() - new Date(start).getTime()).toBe(days * 86_400_000)
     }
-    await expect(alphaRow.getByText(`$${days.toFixed(4)}`, { exact: true })).toBeVisible()
+    await expect(alphaRow.getByText(`$${days.toFixed(2)}`, { exact: true })).toBeVisible()
   }
 
   await page.locator('[data-slot="date-time-range-trigger"]').click()
@@ -1097,15 +1100,15 @@ test('upstream usage revision mismatch hides mismatched indexes and recovers on 
   await page.goto('/admin/upstreams')
   await expect(page.getByText('上游配置已更新，请刷新用量', { exact: true })).toBeVisible()
   const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
-  await expect(alphaRow).not.toContainText('$99.0000')
-  await expect(alphaRow.getByRole('cell').nth(3)).toHaveText('—')
+  await expect(alphaRow).not.toContainText('$99.00')
+  await expect(alphaRow.getByRole('cell').nth(5)).toHaveText('—')
 
   servedRevision = upstreamUsageRevision
   const reloaded = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await reloaded
   await expect(page.getByText('上游配置已更新，请刷新用量', { exact: true })).toHaveCount(0)
-  await expect(alphaRow.getByText('$99.0000', { exact: true })).toBeVisible()
+  await expect(alphaRow.getByText('$99.00', { exact: true })).toBeVisible()
   expect(usageRequests).toHaveLength(2)
 })
 
@@ -1124,14 +1127,14 @@ test('upstream usage failures clear stale figures without blocking configuration
 
   await page.goto('/admin/upstreams')
   const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
-  await expect(alphaRow.getByText('$12.3456', { exact: true })).toBeVisible()
+  await expect(alphaRow.getByText('$12.35', { exact: true })).toBeVisible()
   failUsage = true
   const failed = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await failed
   await expect(page.getByRole('alert').filter({ hasText: '上游用量暂不可用' })).toBeVisible()
-  await expect(alphaRow).not.toContainText('$12.3456')
-  await expect(alphaRow.getByRole('cell').nth(3)).toHaveText('—')
+  await expect(alphaRow).not.toContainText('$12.35')
+  await expect(alphaRow.getByRole('cell').nth(5)).toHaveText('—')
 
   await alphaRow.getByRole('button', { name: '打开 alpha 的操作菜单', exact: true }).click()
   await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
@@ -1162,12 +1165,12 @@ test('upstream config mutation reloads usage against the new revision', async ({
 
   await page.goto('/admin/upstreams')
   const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
-  await expect(alphaRow.getByText('$1.0000', { exact: true })).toBeVisible()
+  await expect(alphaRow.getByText('$1.00', { exact: true })).toBeVisible()
   const reloaded = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
   await page.getByRole('switch', { name: '切换上游状态', exact: true }).first().click()
   await reloaded
-  await expect(alphaRow.getByText('$2.0000', { exact: true })).toBeVisible()
-  await expect(alphaRow).not.toContainText('$1.0000')
+  await expect(alphaRow.getByText('$2.00', { exact: true })).toBeVisible()
+  await expect(alphaRow).not.toContainText('$1.00')
 })
 
 test('upstream usage quick-range refresh recalculates its current end time', async ({ page }) => {
@@ -1182,7 +1185,7 @@ test('upstream usage quick-range refresh recalculates its current end time', asy
 
   await page.goto('/admin/upstreams')
   const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
-  await expect(alphaRow.getByText('$12.3456', { exact: true })).toBeVisible()
+  await expect(alphaRow.getByText('$12.35', { exact: true })).toBeVisible()
   const selected = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
   await page.getByRole('tab', { name: '近 24 小时', exact: true }).click()
   const selectedParams = new URL((await selected).url()).searchParams
@@ -1226,12 +1229,128 @@ test('legacy upstream config mutation reloads usage with the new revision', asyn
 
   await page.goto('/admin/upstreams')
   const alphaRow = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' })
-  await expect(alphaRow.getByText('$1.0000', { exact: true })).toBeVisible()
+  await expect(alphaRow.getByText('$1.00', { exact: true })).toBeVisible()
   const reloaded = page.waitForRequest(req => new URL(req.url()).pathname === '/api/upstreams/usage')
   await page.getByRole('switch', { name: '切换上游状态', exact: true }).first().click()
   await reloaded
   expect(writes).toHaveLength(1)
   expect(Array.isArray(writes[0])).toBe(true)
-  await expect(alphaRow.getByText('$2.0000', { exact: true })).toBeVisible()
+  await expect(alphaRow.getByText('$2.00', { exact: true })).toBeVisible()
   await expect(page.getByText('上游配置已更新，请刷新用量', { exact: true })).toHaveCount(0)
+})
+
+test('upstream list mirrors credential toolbar and filters by upstream type', async ({ page }) => {
+  await mockConfig(page)
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: {
+      'gemini-api-key': [upstreamConfigItems[0]],
+      'codex-api-key': [{ 'api-key': 'codex-secret', 'base-url': 'https://codex.invalid/v1', priority: 10, _cpa_v8: { group: 0, key: 0 } }],
+    },
+    api_version: 8,
+    revision: upstreamUsageRevision,
+  } }))
+  await page.route('**/api/upstreams/usage**', route => route.fulfill({
+    json: upstreamUsagePayload(new URL(route.request().url()), upstreamUsageRevision, [
+      upstreamUsageRow({ total_tokens: 211_800_000, base_cost_usd: 1_145.4073 }),
+    ]),
+  }))
+
+  await page.goto('/admin/upstreams')
+  await expect(page.getByText('上游列表', { exact: true })).toBeVisible()
+  const headers = page.locator('.upstream-workbench thead th')
+  const headerTexts = (await headers.allTextContents()).map(text => text.trim()).filter(Boolean)
+  expect(headerTexts.indexOf('优先级')).toBeLessThan(headerTexts.indexOf('用量'))
+  const priorityHeader = page.getByRole('columnheader', { name: '优先级', exact: true })
+  const usageHeader = page.getByRole('columnheader', { name: '用量', exact: true })
+  const priorityBox = await priorityHeader.boundingBox()
+  const usageBox = await usageHeader.boundingBox()
+  expect(priorityBox).not.toBeNull()
+  expect(usageBox).not.toBeNull()
+  expect(priorityBox!.x).toBeLessThan(usageBox!.x)
+  expect(usageBox!.width).toBeLessThan(280)
+
+  const alphaUsage = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' }).locator('.upstream-usage-cell')
+  const tokenChip = alphaUsage.locator('.upstream-usage-chip').filter({ hasText: 'Tokens' })
+  await expect(tokenChip).toContainText('211.8M')
+  expect(await tokenChip.locator('.upstream-usage-chip-value').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  const costChip = alphaUsage.locator('.upstream-usage-chip').filter({ hasText: '费用' })
+  await expect(costChip).toContainText('$1,145.41')
+  await expect(costChip).toHaveAttribute('title', /\$1,145\.4073/)
+
+  const typeFilter = page.getByRole('combobox', { name: '类型', exact: true })
+  await typeFilter.click()
+  await page.getByRole('option', { name: 'Codex', exact: true }).click()
+  await expect(typeFilter).toHaveValue('Codex')
+  await expect(page.locator('.upstream-workbench tbody tr')).toHaveCount(1)
+  await expect(page.locator('.upstream-workbench tbody tr')).toContainText('Codex')
+})
+
+test('upstream list supports bulk enable, disable and delete across sections', async ({ page }) => {
+  await mockConfig(page)
+  let revision = upstreamUsageRevision
+  const sections: Record<string, Array<Record<string, unknown>>> = {
+    'gemini-api-key': [{
+      'api-key': 'gemini-bulk-key', 'base-url': 'https://gemini.invalid/v1', priority: 3,
+      _cpa_v8: { group: 0, key: 0 },
+    }],
+    'codex-api-key': [
+      { 'api-key': 'codex-bulk-key-1', 'base-url': 'https://codex-1.invalid/v1', priority: 10, _cpa_v8: { group: 0, key: 0 } },
+      { 'api-key': 'codex-bulk-key-2', 'base-url': 'https://codex-2.invalid/v1', priority: 11, _cpa_v8: { group: 0, key: 1 } },
+    ],
+  }
+  const writes: Array<{ section: string; revision: string; items: Array<Record<string, unknown>> }> = []
+
+  await page.route('**/api/upstreams', route => route.fulfill({ json: { sections, api_version: 8, revision } }))
+  for (const section of ['gemini-api-key', 'codex-api-key'] as const) {
+    await page.route(`**/api/upstreams/${section}`, route => {
+      const body = route.request().postDataJSON() as {
+        items: Array<Record<string, unknown>>
+        api_version: number
+        revision: string
+      }
+      writes.push({ section, revision: body.revision, items: body.items })
+      sections[section] = body.items
+      revision = `"${String(writes.length).padStart(64, 'b')}"`
+      return route.fulfill({ json: { status: 'updated' } })
+    })
+  }
+  await page.route('**/api/upstreams/usage**', route => route.fulfill({
+    json: { revision, start: '', end: '', partial: false, sections: {} },
+  }))
+
+  await page.goto('/admin/upstreams')
+  const rows = page.locator('.upstream-workbench tbody tr')
+  const bulkActions = page.locator('.provider-bulk-actions')
+  await expect(rows).toHaveCount(3)
+  await page.getByRole('checkbox', { name: '选择当前列表上游', exact: true }).click()
+  await expect(page.getByText('已选择 3 个上游', { exact: true })).toBeVisible()
+
+  await bulkActions.getByRole('button', { name: '禁用', exact: true }).click()
+  const disableDialog = page.getByRole('alertdialog', { name: '批量禁用上游', exact: true })
+  await expect(disableDialog).toContainText('确认禁用已选的 3 个上游？')
+  await disableDialog.getByRole('button', { name: '禁用', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(2)
+  expect(writes[0]!.revision).toBe(upstreamUsageRevision)
+  expect(writes[1]!.revision).not.toBe(upstreamUsageRevision)
+  for (const write of writes) {
+    for (const item of write.items) expect(item['excluded-models']).toContain('*')
+  }
+  await expect(page.getByText('已选择 0 个上游', { exact: true })).toBeVisible()
+
+  await page.getByRole('checkbox', { name: '选择当前列表上游', exact: true }).click()
+  await bulkActions.getByRole('button', { name: '启用', exact: true }).click()
+  const enableDialog = page.getByRole('alertdialog', { name: '批量启用上游', exact: true })
+  await enableDialog.getByRole('button', { name: '启用', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(4)
+  for (const write of writes.slice(2)) {
+    for (const item of write.items) expect(item['excluded-models'] ?? []).not.toContain('*')
+  }
+
+  await page.getByRole('checkbox', { name: '选择当前列表上游', exact: true }).click()
+  await bulkActions.getByRole('button', { name: '删除', exact: true }).click()
+  const deleteDialog = page.getByRole('alertdialog', { name: '批量删除上游', exact: true })
+  await deleteDialog.getByRole('button', { name: '删除', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(6)
+  await expect(page.getByText('暂无上游配置', { exact: true })).toBeVisible()
+  await expect(rows.filter({ hasText: '配置 #1' })).toHaveCount(0)
 })

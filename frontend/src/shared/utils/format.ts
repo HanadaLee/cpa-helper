@@ -18,25 +18,38 @@ export function formatCompact(value: number): string {
   }).format(value)
 }
 
-const moneyNumber = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 4,
-  maximumFractionDigits: 4,
-})
+const moneyNumberFormatters = new Map<number, Intl.NumberFormat>()
 
-function currencyAmount(value: number, symbol: '$' | '¥'): string {
-  const amount = moneyNumber.format(Math.abs(value))
+function moneyNumber(digits: number): Intl.NumberFormat {
+  let formatter = moneyNumberFormatters.get(digits)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    })
+    moneyNumberFormatters.set(digits, formatter)
+  }
+  return formatter
+}
+
+function currencyAmount(value: number, symbol: '$' | '¥', digits: number): string {
+  const amount = moneyNumber(digits).format(Math.abs(value))
   // A nonzero charge must not look free.
-  if (value !== 0 && amount === '0.0000') return `${value < 0 ? '>-' : '<'}${symbol}0.0001`
+  if (value !== 0 && amount === moneyNumber(digits).format(0)) {
+    const smallest = digits === 0 ? '1' : `0.${'0'.repeat(Math.max(0, digits - 1))}1`
+    return `${value < 0 ? '>-' : '<'}${symbol}${smallest}`
+  }
   return `${value < 0 ? '-' : ''}${symbol}${amount}`
 }
 
 // Inputs are always USD. Convert only at display time, before rounding.
-export function formatUsd(value: number | null | undefined): string {
+export function formatUsd(value: number | null | undefined, digits = 4): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  const precision = Math.max(0, Math.min(8, Math.trunc(digits)))
   const rate = displayCurrency.value === 'CNY' && exchangeRate.value?.usd_cny
-  if (!rate) return currencyAmount(value, '$')
+  if (!rate) return currencyAmount(value, '$', precision)
   const cny = value * rate
-  return Number.isFinite(cny) ? currencyAmount(cny, '¥') : '-'
+  return Number.isFinite(cny) ? currencyAmount(cny, '¥', precision) : '-'
 }
 
 export function formatModelPrice(value: number, multiplier: number): string {

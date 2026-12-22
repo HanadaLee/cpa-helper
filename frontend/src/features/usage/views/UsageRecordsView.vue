@@ -37,6 +37,7 @@ import TablePaginationFooter from '@/shared/ui/TablePaginationFooter.vue'
 import { getUsageOptions, getUsageRecord, getUsageRecords } from '@/features/usage/api/usageApi'
 import UsageFilterBar from '@/features/usage/components/UsageFilterBar.vue'
 import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
+import { usageEndpointLabel } from '@/features/usage/utils/endpointLabel'
 import { withLockedSourceOption } from '@/features/usage/utils/sourceLock'
 import type {
   RankingItem,
@@ -285,7 +286,7 @@ const selectOptions = computed(() => ({
     sourceLabel.value,
     t,
   ),
-  endpoints: options.value.endpoints.map((item) => ({ label: item, value: item })),
+  endpoints: options.value.endpoints.map(item => ({ label: usageEndpointLabel(item), value: item })),
   userTags: (options.value.user_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
   resourceTags: (options.value.resource_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
 }))

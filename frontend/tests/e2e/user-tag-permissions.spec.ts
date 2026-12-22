@@ -233,10 +233,10 @@ test('locked source label stays visible when usage options do not contain the so
   })
 
   await page.goto('/admin/billing?source_key=locked-source&source_label=Fixture%20credential')
-  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture credential')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toHaveValue('Fixture credential')
 
   await page.goto('/admin/records?source_key=locked-source&source_label=Fixture%20credential')
-  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture credential')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toHaveValue('Fixture credential')
 })
 
 test('upstream row menus open insight pages with the upstream source locked', async ({ page }) => {

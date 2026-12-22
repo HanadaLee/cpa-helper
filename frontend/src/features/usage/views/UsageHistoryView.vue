@@ -38,6 +38,7 @@ import UsageDashboardSkeleton from '@/features/usage/components/UsageDashboardSk
 import UsageObservabilitySection from '@/features/usage/components/UsageObservabilitySection.vue'
 import UsageTrendChart from '@/features/usage/components/UsageTrendChart.vue'
 import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
+import { usageEndpointLabel } from '@/features/usage/utils/endpointLabel'
 import { withLockedSourceOption } from '@/features/usage/utils/sourceLock'
 import MoneyAmount from '@/shared/ui/MoneyAmount.vue'
 import type {
@@ -362,7 +363,7 @@ const selectOptions = computed(() => ({
     sourceLabel.value,
     t,
   ),
-  endpoints: options.value.endpoints.map((item) => ({ label: item, value: item })),
+  endpoints: options.value.endpoints.map(item => ({ label: usageEndpointLabel(item), value: item })),
   userTags: (options.value.user_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
   resourceTags: (options.value.resource_tags ?? []).map(tag => ({ label: tag.name, value: tag.id })),
 }))

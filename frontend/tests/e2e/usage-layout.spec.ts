@@ -139,7 +139,7 @@ const overview = {
     api_key_descriptions: [],
     models: ['fixture-model'],
     sources: [{ key: 'fixture-source', label: 'Fixture source' }],
-    endpoints: ['/v1/responses'],
+    endpoints: ['POST /v1/responses', 'GET /v1/models'],
     user_tags: [{ id: 7, name: 'VIP' }, { id: 8, name: 'Team' }],
     resource_tags: [{ id: 12, name: 'Production' }, { id: 13, name: 'Staging' }],
   },
@@ -394,8 +394,8 @@ test('usage analytics, billing and request records filter by user and resource t
   await expect(page.getByRole('combobox', { name: '服务商', exact: true })).toHaveCount(0)
   const userTag = page.getByRole('combobox', { name: '用户标签', exact: true })
   const resourceTag = page.getByRole('combobox', { name: '资源标签', exact: true })
-  await expect(userTag).toContainText('VIP')
-  await expect(resourceTag).toContainText('Production')
+  await expect(userTag).toHaveValue('VIP')
+  await expect(resourceTag).toHaveValue('Production')
   await expect.poll(() => {
     const params = queries.get('/api/usage/overview')?.at(-1)
     return params ? [params.get('user_tag_id'), params.get('resource_tag_id'), params.get('provider')] : []
@@ -403,7 +403,7 @@ test('usage analytics, billing and request records filter by user and resource t
   await expect(page).not.toHaveURL(/provider=/)
 
   await userTag.click()
-  await page.getByRole('option', { name: '清除筛选', exact: true }).click()
+  await userTag.locator('xpath=..').getByRole('button', { name: '清除选择', exact: true }).click()
   await expect(page).not.toHaveURL(/user_tag_id=/)
   await expect(page).toHaveURL(/resource_tag_id=12/)
   await expect.poll(() => queries.get('/api/usage/overview')?.at(-1)?.get('user_tag_id')).toBeNull()
@@ -411,8 +411,8 @@ test('usage analytics, billing and request records filter by user and resource t
   await page.goto('/admin/records?provider=legacy&user_tag_id=7&resource_tag_id=12')
   await expect(page.locator('[data-page-title]')).toHaveText('请求明细')
   await expect(page.getByRole('combobox', { name: '服务商', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toContainText('VIP')
-  await expect(page.getByRole('combobox', { name: '资源标签', exact: true })).toContainText('Production')
+  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toHaveValue('VIP')
+  await expect(page.getByRole('combobox', { name: '资源标签', exact: true })).toHaveValue('Production')
   await expect.poll(() => {
     const params = queries.get('/api/usage/records')?.at(-1)
     return params ? [params.get('user_tag_id'), params.get('resource_tag_id'), params.get('provider')] : []
@@ -445,12 +445,12 @@ test('admin usage, billing and records share filter order and preserve source fi
 
     const source = page.getByRole('combobox', { name: '来源', exact: true })
     const filterButton = filterBar.getByRole('button', { name: '筛选', exact: true })
-    await expect(source).toContainText('Fixture source')
+    await expect(source).toHaveValue('Fixture source')
     await expect(filterButton).toBeEnabled()
     await expect.poll(() => requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBe('fixture-source')
 
     await source.click()
-    await page.getByRole('option', { name: '清除筛选', exact: true }).click()
+    await source.locator('xpath=..').getByRole('button', { name: '清除选择', exact: true }).click()
     await expect(page).not.toHaveURL(/source_key=/)
     await expect.poll(() => requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBeNull()
 
@@ -466,7 +466,7 @@ test('admin usage, billing and records share filter order and preserve source fi
     expect(requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBe('fixture-source')
 
     await page.reload()
-    await expect(source).toContainText('Fixture source')
+    await expect(source).toHaveValue('Fixture source')
     await expect.poll(() => requests.get(dataPath)?.at(-1)?.searchParams.get('source_key')).toBe('fixture-source')
 
     if (path === '/admin/records') {
@@ -485,7 +485,7 @@ test('admin usage, billing and records share filter order and preserve source fi
   await page.locator('.area-primary-ranking .ranking-row').first().getByRole('button', { name: '明细', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/records\?/)
   expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
-  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture source')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toHaveValue('Fixture source')
 
   await page.goto('/admin/billing?source_key=fixture-source')
   const exportRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/usage/billing/export')
@@ -518,16 +518,16 @@ test('usage pages retain selected filters across related navigation', async ({ p
   await expect(page).toHaveURL(/\/admin\/billing\?/)
   expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
   expect(new URL(page.url()).searchParams.get('user_tag_id')).toBe('7')
-  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture source')
-  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toContainText('VIP')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toHaveValue('Fixture source')
+  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toHaveValue('VIP')
 
   await sidebar.getByRole('button', { name: '请求明细', exact: true }).click()
   await expect(page.locator('[data-page-title]')).toHaveText('请求明细')
   await expect(page).toHaveURL(/\/admin\/records\?/)
   expect(new URL(page.url()).searchParams.get('source_key')).toBe('fixture-source')
   expect(new URL(page.url()).searchParams.get('user_tag_id')).toBe('7')
-  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Fixture source')
-  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toContainText('VIP')
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toHaveValue('Fixture source')
+  await expect(page.getByRole('combobox', { name: '用户标签', exact: true })).toHaveValue('VIP')
 
   await sidebar.getByRole('button', { name: '用量分析', exact: true }).click()
   await expect(page.locator('[data-page-title]')).toHaveText('用量分析')
@@ -560,29 +560,91 @@ test('usage pages retain selected filters across related navigation', async ({ p
   await expect(page.locator('[data-page-title]')).toHaveText('我的明细')
   await expect(page).toHaveURL(/\/account\/records\?/)
   expect(new URL(page.url()).searchParams.get('model')).toBe('fixture-model')
-  await expect(page.getByRole('combobox', { name: '模型', exact: true })).toContainText('fixture-model')
+  await expect(page.getByRole('combobox', { name: '模型', exact: true })).toHaveValue('fixture-model')
 
   await sidebar.getByRole('button', { name: '我的用量', exact: true }).click()
   await expect(page.locator('[data-page-title]')).toHaveText('我的用量')
   await expect(page).toHaveURL(/\/account\/usage\?/)
   expect(new URL(page.url()).searchParams.get('model')).toBe('fixture-model')
-  await expect(page.getByRole('combobox', { name: '模型', exact: true })).toContainText('fixture-model')
+  await expect(page.getByRole('combobox', { name: '模型', exact: true })).toHaveValue('fixture-model')
 })
 
-test('filter dropdowns always expose a search input', async ({ page }) => {
+test('filter dropdowns are editable, clearable inputs with gray placeholders', async ({ page }) => {
   await mockLayoutApis(page)
   await page.goto('/admin/usage')
   const result = page.getByRole('combobox', { name: '结果', exact: true })
+  await expect(result).toHaveAttribute('placeholder', '结果')
+  await expect(result).toHaveCSS('font-size', '13px')
+  expect(await result.evaluate((input) => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--muted-foreground)'
+    input.parentElement?.appendChild(probe)
+    const expected = getComputedStyle(probe).color
+    const actual = getComputedStyle(input, '::placeholder').color
+    probe.remove()
+    return actual === expected
+  })).toBe(true)
+
   await result.click()
-  const resultSearch = page.getByPlaceholder('搜索结果')
-  await expect(resultSearch).toBeVisible()
-  await resultSearch.fill('失败')
+  await result.fill('失败')
   await expect(page.getByRole('option', { name: '失败', exact: true })).toBeVisible()
   await expect(page.getByRole('option', { name: '成功', exact: true })).toHaveCount(0)
+  const clear = page.getByRole('button', { name: '清除选择', exact: true })
+  await expect(clear).toBeVisible()
+  await clear.click()
+  await expect(result).toHaveValue('')
+  await expect(page.getByRole('option', { name: '失败', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: '成功', exact: true })).toBeVisible()
+
+  await result.fill('失败')
+  await page.getByRole('option', { name: '失败', exact: true }).click()
+  await expect(result).toHaveValue('失败')
+  await expect(page).toHaveURL(/failed=true/)
+  await expect(clear).toBeVisible()
+  await clear.click()
+  await expect(result).toHaveValue('')
+  await expect(page).not.toHaveURL(/failed=/)
+
   await page.keyboard.press('Escape')
-  const source = page.getByRole('combobox', { name: '来源', exact: true })
-  await source.click()
-  await expect(page.getByPlaceholder('搜索来源')).toBeVisible()
+})
+
+test('endpoint filters hide HTTP methods while preserving the original filter value', async ({ page }) => {
+  await mockLayoutApis(page)
+  for (const path of ['/admin/usage', '/admin/billing', '/admin/records']) {
+    await page.goto(path)
+    const endpoint = page.getByRole('combobox', { name: '接口', exact: true })
+    await endpoint.click()
+    const options = page.locator('[data-slot="combobox-content"]').getByRole('option')
+    await expect(options).toHaveText(['/v1/responses', '/v1/models'])
+    await expect(page.locator('[data-slot="combobox-content"]')).not.toContainText(/POST|GET/)
+    await options.first().click()
+    await expect(endpoint).toHaveValue('/v1/responses')
+    expect(new URL(page.url()).searchParams.get('endpoint')).toBe('POST /v1/responses')
+  }
+})
+
+test('filter dropdowns render the full option list in a scrollable viewport', async ({ page }) => {
+  await mockLayoutApis(page)
+  const models = Array.from({ length: 120 }, (_, index) => `fixture-model-${String(index).padStart(3, '0')}`)
+  await page.route('**/api/usage/options*', route => route.fulfill({
+    json: {
+      users: [{ user_id: 1, label: 'Alice' }],
+      api_key_descriptions: [],
+      models,
+      sources: [{ key: 'fixture-source', label: 'Fixture source' }],
+      endpoints: ['POST /v1/responses'],
+      user_tags: [{ id: 7, name: 'VIP' }],
+      resource_tags: [{ id: 12, name: 'Production' }],
+    },
+  }))
+  await page.goto('/admin/usage')
+  await page.getByRole('combobox', { name: '模型', exact: true }).click()
+  const options = page.locator('[data-slot="combobox-content"]').getByRole('option')
+  await expect(options).toHaveCount(120)
+  const viewport = page.locator('[data-slot="combobox-viewport"]')
+  expect(await viewport.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+  await options.last().scrollIntoViewIfNeeded()
+  await expect(options.last()).toBeVisible()
 })
 
 test('billing and record lists defer vertical scrolling to the page', async ({ page }) => {

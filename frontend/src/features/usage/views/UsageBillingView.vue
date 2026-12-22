@@ -18,6 +18,7 @@ import { useCurrentUser } from '@/features/auth/state/currentUser'
 import UsageFilterBar from '@/features/usage/components/UsageFilterBar.vue'
 import UsageRepricingDialog from '@/features/usage/components/UsageRepricingDialog.vue'
 import type { UsageFilterControl, UsageFilterKey } from '@/features/usage/utils/filterControls'
+import { usageEndpointLabel } from '@/features/usage/utils/endpointLabel'
 import { withLockedSourceOption } from '@/features/usage/utils/sourceLock'
 import { useI18n } from '@/shared/i18n'
 import type { UsageBillingItem, UsageBillingResponse, UsageFilters, UsageOptionsResponse } from '@/shared/types/api'
@@ -163,7 +164,7 @@ const filterControls = computed<Partial<Record<UsageFilterKey, UsageFilterContro
   endpoint: {
     icon: Route,
     value: queryValue('endpoint'),
-    options: (options.value?.endpoints ?? []).map(value => ({ value, label: value })),
+    options: (options.value?.endpoints ?? []).map(value => ({ value, label: usageEndpointLabel(value) })),
     placeholder: t('接口', 'Endpoint'),
     searchPlaceholder: t('搜索接口', 'Search endpoints'),
     emptyText: t('没有匹配的接口', 'No matching endpoints'),

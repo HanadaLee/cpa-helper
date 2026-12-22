@@ -102,6 +102,6 @@ test('upstream row menus lock multi-key sources across all insight pages even wh
     const destination = new URL(page.url())
     expect(destination.searchParams.get('source_key')).toBe('source-a,source-b')
     expect(destination.searchParams.get('source_label')).toBe('Team Relay')
-    await expect(page.getByRole('combobox', { name: '来源', exact: true })).toContainText('Team Relay')
+    await expect(page.getByRole('combobox', { name: '来源', exact: true })).toHaveValue('Team Relay')
   }
 })

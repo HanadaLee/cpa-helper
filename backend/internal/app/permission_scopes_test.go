@@ -81,11 +81,13 @@ func TestGranularPermissionsAcrossPlatformCapabilities(t *testing.T) {
 	upstreamView := createUserWithPermissions("upstream-view", []string{"upstreams.view"})
 	expect(upstreamView, http.MethodGet, "/api/access/resources", nil, http.StatusOK)
 	expect(upstreamView, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{}, http.StatusForbidden)
+	expect(upstreamView, http.MethodPatch, "/api/upstreams/codex-api-key", map[string]any{}, http.StatusForbidden)
 	expect(upstreamView, http.MethodPost, "/api/upstreams/models", map[string]any{}, http.StatusForbidden)
 
 	upstreamManager := createUserWithPermissions("upstream-manager", []string{"upstreams.manage"})
 	expect(upstreamManager, http.MethodGet, "/api/access/resource-tags", nil, http.StatusOK)
 	expect(upstreamManager, http.MethodPut, "/api/upstreams/codex-api-key", map[string]any{}, http.StatusUnprocessableEntity)
+	expect(upstreamManager, http.MethodPatch, "/api/upstreams/codex-api-key", map[string]any{}, http.StatusUnprocessableEntity)
 	expect(upstreamManager, http.MethodPost, "/api/upstreams/models", map[string]any{}, http.StatusUnprocessableEntity)
 
 	settingsManager := createUserWithPermissions("settings-manager", []string{"settings.manage"})

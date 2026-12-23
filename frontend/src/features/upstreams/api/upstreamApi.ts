@@ -100,6 +100,18 @@ export async function listUpstreamSections() {
   }
 }
 
+export interface UpstreamAnnotation {
+  display_name: string
+  remark: string
+}
+
+export function updateUpstreamAnnotation(
+  section: UpstreamSection, index: number, revision: string,
+  previous: UpstreamAnnotation, value: UpstreamAnnotation,
+) {
+  return apiClient.patch<UpstreamAnnotation>(`/upstreams/${section}`, { index, revision, previous, value })
+}
+
 export function replaceUpstreamSection(section: UpstreamSection, items: UpstreamItem[], apiVersion = 0, revision = '') {
   return apiClient.put<void>(`/upstreams/${section}`, apiVersion === 8 ? { items, api_version: apiVersion, revision } : items)
 }

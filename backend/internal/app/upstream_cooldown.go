@@ -335,7 +335,7 @@ func upstreamSectionsSnapshotFromGroups(groups map[string][]map[string]any, revi
 	return snapshot, nil
 }
 
-func upstreamCooldownTargetOptionsFromGroups(groups map[string][]map[string]any) []upstreamCooldownTargetOption {
+func upstreamCooldownTargetOptionsFromGroups(groups map[string][]map[string]any, annotations upstreamAnnotations) []upstreamCooldownTargetOption {
 	options := make([]upstreamCooldownTargetOption, 0)
 	seen := map[string]struct{}{}
 	for _, section := range upstreamSectionNames {
@@ -371,6 +371,13 @@ func upstreamCooldownTargetOptionsFromGroups(groups map[string][]map[string]any)
 				baseURL := strings.TrimSpace(keeperString(effective["base-url"]))
 				if baseURL == "" {
 					baseURL = groupBaseURL
+				}
+				annotationID := targetID
+				if section == "openai-compatibility" {
+					annotationID = upstreamAnnotationID(section, group)
+				}
+				if label := annotations[annotationID].DisplayName; label != "" {
+					name = label
 				}
 				disabled := keeperBool(group["disabled"])
 				if section != "openai-compatibility" {
@@ -418,7 +425,11 @@ func (a *App) handleUpstreamCooldownTargets(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"targets": upstreamCooldownTargetOptionsFromGroups(groups)})
+	annotations, err := a.loadUpstreamAnnotations(r.Context(), "")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"targets": upstreamCooldownTargetOptionsFromGroups(groups, annotations)})
 	return nil
 }
 

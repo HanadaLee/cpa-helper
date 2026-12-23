@@ -102,9 +102,11 @@ import {
   getUpstreamUsage,
   listUpstreamSections,
   replaceUpstreamSection,
+  updateUpstreamAnnotation,
   upstreamSectionNames,
   validUpstreamWeight,
   type DiscoveredUpstreamModel,
+  type UpstreamAnnotation,
   type UpstreamItem,
   type UpstreamSection,
   type UpstreamUsageResponse,
@@ -180,6 +182,8 @@ type UpstreamTagChange = {
 }
 
 interface UpstreamForm {
+  displayName: string
+  remark: string
   credentialId: string
   connectionPool: string
   name: string
@@ -410,6 +414,8 @@ const drawerContentClass = computed(() => cn(
 function emptyForm(): UpstreamForm {
   return {
     credentialId: '',
+    displayName: '',
+    remark: '',
     connectionPool: '',
     name: '',
     apiKey: '',
@@ -522,7 +528,14 @@ function upstreamRowKey(section: UpstreamSection, item: UpstreamItem, index: num
   return `${section}:index:${index}`
 }
 
+function annotationOf(item: UpstreamItem): UpstreamAnnotation {
+  const data = readObject(item._helper) ?? {}
+  return { display_name: readString(data, 'display_name'), remark: readString(data, 'remark') }
+}
+
 function upstreamTitle(section: UpstreamSection, item: UpstreamItem, index: number): string {
+  const label = annotationOf(item).display_name
+  if (label) return label
   if (section === 'openai-compatibility') return readString(item, 'name') || t(`提供商 #${index + 1}`, `Provider #${index + 1}`)
   return readString(item, 'prefix') || t(`配置 #${index + 1}`, `Config #${index + 1}`)
 }
@@ -556,6 +569,8 @@ function headerCount(item: UpstreamItem): number {
 function upstreamSearchText(item: UpstreamItem): string {
   const entries = readObjectArray(item, 'api-key-entries')
   return [
+    annotationOf(item).display_name,
+    annotationOf(item).remark,
     readString(item, 'name'),
     readString(item, 'api-key'),
     readString(item, 'base-url'),
@@ -960,6 +975,8 @@ async function persistUpstreamResourceTags(updates: Array<{ tag: AccessResourceT
 function formFromItem(item: UpstreamItem): UpstreamForm {
   const cloak = readObject(item.cloak) ?? {}
   return {
+    displayName: annotationOf(item).display_name,
+    remark: annotationOf(item).remark,
     credentialId: readString(item, 'credential-id'),
     connectionPool: item['connection-pool'] ? JSON.stringify(item['connection-pool'], null, 2) : '',
     name: readString(item, 'name'),
@@ -1062,6 +1079,7 @@ async function openEditor(row?: UpstreamTableRow) {
     form.resourceTagIds = []
   }
   resetModelDiscovery()
+  originalConfig = configFormSnapshot()
   drawerMode.value = row ? 'edit' : 'create'
   drawerOpen.value = true
 }
@@ -1460,11 +1478,46 @@ async function planUpstreamTagChanges(
   return { changes, skipped }
 }
 
+let originalConfig = ''
+
+function configFormSnapshot() {
+  return JSON.stringify({ ...form, displayName: undefined, remark: undefined })
+}
+
 async function saveUpstream() {
-  if (!canManageUpstreams.value) return
+  if (!canManageUpstreams.value || isSaving.value) return
+  const section = activeSection.value
+  const item = selectedItem.value
+  if (item && item !== sections[section][editingIndex.value]) {
+    message.error(t('上游列表已刷新，请重新打开编辑器', 'The upstream list changed. Reopen the editor.'))
+    return
+  }
+  const previous = annotationOf(item ?? {})
+  const value = { display_name: form.displayName.trim(), remark: form.remark.trim() }
+  const annotationChanged = previous.display_name !== value.display_name || previous.remark !== value.remark
+  if (item && annotationChanged && originalConfig === configFormSnapshot()) {
+    isSaving.value = true
+    try {
+      const saved = await updateUpstreamAnnotation(section, editingIndex.value, configRevision.value, previous, value)
+      item._helper = saved
+      drawerOpen.value = false
+      message.success(t('显示名称和备注已保存', 'Display name and notes saved'))
+    } catch (error) {
+      message.error(errorText(error, '保存显示名称和备注失败', 'Failed to save display name and notes'))
+    } finally {
+      isSaving.value = false
+    }
+    return
+  }
   const payload = buildPayload()
   if (!payload) return
-  const section = activeSection.value
+  const identityChanged = item && (
+    readString(item, 'base-url') !== readString(payload, 'base-url')
+    || (isOpenAISection.value ? readString(item, 'name') !== form.name.trim() : readString(item, 'api-key') !== form.apiKey.trim())
+  )
+  if (annotationChanged || (identityChanged && (value.display_name || value.remark))) {
+    payload._helper_edit = value
+  }
   const tagPlan = await planUpstreamTagChanges(section, payload)
   isSaving.value = true
   let configSaved = false
@@ -1475,6 +1528,7 @@ async function saveUpstream() {
     await replaceUpstreamSection(section, current, apiVersion.value, configRevision.value)
     configSaved = true
     invalidateUsage()
+    delete payload._helper_edit
     sections[section] = current
     await reloadAfterMutation()
     if (!await loadTagMemberships()) {
@@ -1790,7 +1844,7 @@ void loadTagMemberships()
             </InputGroupAddon>
             <InputGroupInput
               v-model="searchText"
-              :placeholder="t('搜索名称、密钥或地址', 'Search names, keys, or URLs')"
+              :placeholder="t('搜索名称、备注、密钥或地址', 'Search names, notes, keys, or URLs')"
             />
             <InputGroupAddon v-if="searchText" align="inline-end">
               <InputGroupButton
@@ -1890,6 +1944,9 @@ void loadTagMemberships()
                       <strong :title="upstreamTitle(row.section, row.item, row.index)">
                         {{ upstreamTitle(row.section, row.item, row.index) }}
                       </strong>
+                      <span v-if="annotationOf(row.item).remark" class="upstream-remark" :title="annotationOf(row.item).remark">
+                        {{ annotationOf(row.item).remark }}
+                      </span>
                       <code>{{ maskSecret(primaryAPIKey(row.section, row.item)) }}</code>
                       <div v-if="upstreamTagNames(row.section, row.item).length" class="flex flex-wrap gap-1">
                         <Badge v-for="tagName in upstreamTagNames(row.section, row.item)" :key="tagName" variant="outline">{{ tagName }}</Badge>
@@ -2047,6 +2104,14 @@ void loadTagMemberships()
           <template v-if="drawerMode === 'detail' && selectedItem">
             <dl class="detail-list">
               <div class="detail-row">
+                <dt>{{ t('显示名称', 'Display name') }}</dt>
+                <dd>{{ upstreamTitle(activeSection, selectedItem, editingIndex) }}</dd>
+              </div>
+              <div v-if="annotationOf(selectedItem).remark" class="detail-row">
+                <dt>{{ t('备注', 'Notes') }}</dt>
+                <dd class="whitespace-pre-wrap wrap-anywhere">{{ annotationOf(selectedItem).remark }}</dd>
+              </div>
+              <div class="detail-row">
                 <dt>{{ isOpenAISection ? t('提供商', 'Provider') : t('API 密钥', 'API key') }}</dt>
                 <dd>
                   {{ isOpenAISection ? readString(selectedItem, 'name') || '-' : maskSecret(primaryAPIKey(activeSection, selectedItem)) }}
@@ -2115,14 +2180,37 @@ void loadTagMemberships()
             @submit.prevent="saveUpstream"
           >
             <FieldGroup>
+              <Field>
+                <FieldLabel for="upstream-display-name">{{ t('显示名称', 'Display name') }}</FieldLabel>
+                <Input
+                  id="upstream-display-name"
+                  v-model="form.displayName"
+                  maxlength="128"
+                  :placeholder="t('留空使用默认名称', 'Leave blank for the default name')"
+                />
+              </Field>
+              <Field>
+                <FieldLabel for="upstream-remark">{{ t('备注', 'Notes') }}</FieldLabel>
+                <Textarea
+                  id="upstream-remark"
+                  v-model="form.remark"
+                  :rows="2"
+                  maxlength="1000"
+                  :placeholder="t('例如用途、维护人或到期时间', 'Purpose, owner, or expiration date')"
+                />
+                <FieldDescription>{{ t('显示名称和备注仅保存在 Helper 中，具有上游查看权限的用户可见。', 'Display names and notes are stored in Helper and visible to upstream viewers.') }}</FieldDescription>
+              </Field>
               <Field v-if="isOpenAISection">
-                <FieldLabel for="upstream-name">{{ t('名称', 'Name') }}</FieldLabel>
+                <FieldLabel for="upstream-name">{{ t('提供商名称', 'Provider name') }}</FieldLabel>
                 <Input
                   id="upstream-name"
                   v-model="form.name"
                   required
                   :placeholder="t('例如 OpenRouter', 'e.g. OpenRouter')"
                 />
+                <FieldDescription v-if="selectedItem && form.name.trim() !== readString(selectedItem, 'name')" class="text-destructive">
+                  {{ t('修改提供商名称可能影响路由、用量归属和冷却恢复。仅需改名时，请使用显示名称。', 'Changing the provider name may affect routing, usage attribution, and cooldown recovery. Use the display name for a cosmetic change.') }}
+                </FieldDescription>
               </Field>
               <Field v-else>
                 <FieldLabel for="upstream-api-key">{{ t('API 密钥', 'API key') }}</FieldLabel>
@@ -2872,6 +2960,7 @@ void loadTagMemberships()
 }
 
 .identity-cell strong,
+.upstream-remark,
 .url-cell {
   display: block;
   overflow: hidden;
@@ -2880,6 +2969,7 @@ void loadTagMemberships()
 }
 
 .identity-cell code,
+.upstream-remark,
 .url-cell {
   color: var(--muted-foreground);
   font-size: .6875rem;

@@ -88,6 +88,11 @@ func (a *App) handleUpstreams(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		return a.getUpstreamSection(w, r, section)
+	case http.MethodPatch:
+		if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsManage); err != nil {
+			return err
+		}
+		return a.editUpstreamAnnotation(w, r, section)
 	case http.MethodPut:
 		if _, err := a.permissionUser(r.Context(), r, permissionUpstreamsManage); err != nil {
 			return err
@@ -426,9 +431,14 @@ func (a *App) listUpstreamSections(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	annotations, err := a.loadUpstreamAnnotations(r.Context(), "")
+	if err != nil {
+		return err
+	}
 	usageSourceKeys := make(map[string][][]string, len(upstreamSectionNames))
 	for _, name := range upstreamSectionNames {
 		items := snapshot.Sections[name]
+		annotations.attach(name, items)
 		rows := make([][]string, len(items))
 		for index, raw := range items {
 			rows[index] = []string{}
@@ -457,6 +467,10 @@ func (a *App) getUpstreamSection(w http.ResponseWriter, r *http.Request, section
 	if err != nil {
 		return err
 	}
+	annotations, err := a.loadUpstreamAnnotations(r.Context(), section)
+	if err != nil {
+		return err
+	}
 	native, err := a.loadUpstreamsV8(r, cfg)
 	if err != nil {
 		return err
@@ -467,6 +481,7 @@ func (a *App) getUpstreamSection(w http.ResponseWriter, r *http.Request, section
 			return err
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		annotations.attach(section, items)
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "api_version": 8, "revision": native.Revision})
 		return nil
 	}
@@ -487,6 +502,7 @@ func (a *App) getUpstreamSection(w http.ResponseWriter, r *http.Request, section
 		return err
 	}
 	a.rememberProxies(r.Context(), items)
+	annotations.attach(section, items)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
 }
@@ -543,6 +559,22 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 		}
 	}
 
+	previous, err := a.loadUpstreamAnnotations(r.Context(), section)
+	if err != nil {
+		return err
+	}
+	changes, err := planUpstreamAnnotations(section, items, previous)
+	if err != nil {
+		return err
+	}
+	finish := func() error {
+		if err := a.applyUpstreamAnnotations(r.Context(), section, previous, changes); err != nil {
+			log.Printf("save upstream annotations after Core update: %v", err)
+			return appError("upstream_annotation_failed", http.StatusInternalServerError, "Core 配置已保存，但显示名称或备注保存失败，请刷新后核对")
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+		return nil
+	}
 	cfg, err := a.loadConfig(r.Context())
 	if err != nil {
 		return err
@@ -627,8 +659,7 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 			a.notifyResourceGroupsChanged(r.Context())
 		}
 		a.rememberProxies(r.Context(), items)
-		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
-		return nil
+		return finish()
 	}
 	if request.APIVersion != 0 {
 		return conflictError("CPA 配置接口已变更，请重新加载后再保存")
@@ -647,8 +678,7 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 	}
 	a.rememberProxies(r.Context(), items)
 	a.notifyResourceGroupsChanged(r.Context())
-	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
-	return nil
+	return finish()
 }
 
 func decodeUpstreamSectionPayload(payload []byte, section string) ([]any, error) {

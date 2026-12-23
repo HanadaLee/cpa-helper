@@ -850,7 +850,7 @@ test('all migrated routes render and core controls remain interactive', async ({
   await expect(page.locator('.metric-grid [data-slot="card"]')).toHaveCount(3)
   await expect(page.getByRole('columnheader', { name: /类型|Type/, exact: true })).toBeVisible()
   await expect(page.getByRole('columnheader', { name: /用量|Usage/, exact: true })).toBeVisible()
-  const upstreamSearch = page.getByPlaceholder(/搜索名称、密钥或地址|Search names, keys, or URLs/)
+  const upstreamSearch = page.getByPlaceholder(/搜索名称、备注、密钥或地址|Search names, notes, keys, or URLs/)
   await expect(upstreamSearch.locator('..')).toHaveAttribute('data-slot', 'input-group')
   await expect(upstreamSearch.locator('..').locator('svg.lucide-search')).toBeVisible()
   const upstreamCreateButton = page.locator('.upstream-header').getByRole('button', { name: /^新建$|^New$/ })

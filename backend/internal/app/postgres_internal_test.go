@@ -156,6 +156,10 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 	a := newQuotaTestApp(t)
 	ctx := context.Background()
 	id := seedQuotaTestUser(t, a, "migration-用户")
+	annotations := upstreamAnnotations{"codex-test": {DisplayName: "测试渠道", Remark: "line 1\nline 2"}}
+	if err := a.applyUpstreamAnnotations(ctx, "codex-api-key", nil, annotations); err != nil {
+		t.Fatal(err)
+	}
 	seedQuotaTestAPIKey(t, a, id, "sk-test-migrate")
 	seedQuotaTestPrice(t, a, "openai", "migrate-model", 2.12345678)
 	quoteTime := time.Date(2026, 12, 15, 10, 0, 0, 0, appTimeLocation)
@@ -226,6 +230,9 @@ func TestPostgresSQLiteTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer migrated.Close()
+	if got, err := migrated.loadUpstreamAnnotations(ctx, "codex-api-key"); err != nil || got["codex-test"] != annotations["codex-test"] {
+		t.Fatalf("annotations after transfer: %v, %v", got, err)
+	}
 	if n, err := migrated.rollupUpstreamUsageBatch(ctx, 1000); err != nil || n != 105 {
 		t.Fatalf("resume upstream rollup after transfer: %d %v", n, err)
 	}

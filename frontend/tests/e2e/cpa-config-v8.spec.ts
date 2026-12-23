@@ -469,6 +469,87 @@ test('Core 0.2.18 settings round-trip cooldown response, Codex video and extra c
   expect(saved.plugins.enabled).toBe(true)
 })
 
+test('upstream display names and notes stay local, searchable and clearable', async ({ page }) => {
+  await mockConfig(page)
+  const revision = upstreamUsageRevision
+  const labels: Record<string, { display_name: string, remark: string }> = {}
+  const writes: string[] = []
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: {
+      'codex-api-key': [{ 'api-key': 'synthetic-key', 'base-url': 'https://example.invalid', _helper: labels.codex }],
+      'openai-compatibility': [{ name: 'wire-name', 'base-url': 'https://example.invalid', 'api-key-entries': [{ 'api-key': 'a' }], _helper: labels.openai }],
+    }, api_version: 8, revision,
+  } }))
+  await page.route(url => /^\/api\/upstreams\/(codex-api-key|openai-compatibility)$/.test(url.pathname), async route => {
+    const req = route.request()
+    const id = req.url().includes('codex-api-key') ? 'codex' : 'openai'
+    const data = req.postDataJSON()
+    writes.push(req.method())
+    expect(data).toEqual({ revision, index: 0, previous: labels[id] ?? { display_name: '', remark: '' }, value: expect.any(Object) })
+    labels[id] = data.value
+    return route.fulfill({ json: data.value })
+  })
+  await page.goto('/admin/upstreams')
+  const editor = page.locator('[data-slot="sheet-content"]')
+  const open = async (name: string) => {
+    await page.getByRole('button', { name: `打开 ${name} 的操作菜单`, exact: true }).click()
+    await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+  }
+  const save = async () => {
+    await editor.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(editor).toBeHidden()
+  }
+  await open('配置 #1')
+  await editor.locator('#upstream-display-name').fill(' 自定义 Codex ')
+  await editor.locator('#upstream-remark').fill('第一行\n备用渠道')
+  await save()
+  await expect(page.getByRole('button', { name: '打开 自定义 Codex 的操作菜单' })).toBeVisible()
+  await page.reload()
+  const search = page.getByPlaceholder('搜索名称、备注、密钥或地址')
+  await search.fill('备用渠道')
+  await expect(page.locator('.upstream-workbench tbody tr')).toHaveCount(1)
+  await open('自定义 Codex')
+  await expect(editor.locator('#upstream-remark')).toHaveValue('第一行\n备用渠道')
+  await editor.locator('#upstream-display-name').clear()
+  await editor.locator('#upstream-remark').clear()
+  await save()
+  await search.clear()
+  await expect(page.getByRole('button', { name: '打开 配置 #1 的操作菜单' })).toBeVisible()
+  await open('wire-name')
+  await editor.locator('#upstream-display-name').fill('北京')
+  await expect(editor.locator('#upstream-name')).toHaveValue('wire-name')
+  await save()
+  await expect(page.getByRole('button', { name: '打开 北京 的操作菜单' })).toBeVisible()
+  expect(writes).toEqual(['PATCH', 'PATCH', 'PATCH'])
+})
+
+test('new Codex upstream accepts a display name and notes without a routing prefix', async ({ page }) => {
+  await mockConfig(page)
+  const items: Record<string, unknown>[] = []
+  await page.route('**/api/upstreams', route => route.fulfill({ json: {
+    sections: { 'codex-api-key': items }, api_version: 8, revision: upstreamUsageRevision,
+  } }))
+  await page.route('**/api/upstreams/codex-api-key', route => {
+    const row = route.request().postDataJSON().items[0]
+    expect(row._helper_edit).toEqual({ display_name: '主渠道', remark: '自建节点' })
+    expect(row).not.toHaveProperty('name')
+    expect(row).not.toHaveProperty('prefix')
+    items.push({ ...row, _helper: row._helper_edit })
+    return route.fulfill({ json: { status: 'updated' } })
+  })
+  await page.goto('/admin/upstreams')
+  await page.getByRole('button', { name: '新建', exact: true }).click()
+  await page.locator('.upstream-type-option').filter({ hasText: 'Codex' }).click()
+  const editor = page.locator('[data-slot="sheet-content"]')
+  await editor.locator('#upstream-display-name').fill('主渠道')
+  await editor.locator('#upstream-remark').fill('自建节点')
+  await editor.locator('#upstream-api-key').fill('synthetic-only')
+  await editor.locator('#upstream-base-url').fill('https://example.invalid/v1')
+  await editor.getByRole('button', { name: '创建', exact: true }).click()
+  await expect(page.getByRole('button', { name: '打开 主渠道 的操作菜单' })).toBeVisible()
+  await expect(page.locator('.upstream-remark')).toHaveText('自建节点')
+})
+
 test('V8 upstream editing preserves untouched empty overrides and refreshes the revision after saving', async ({ page }) => {
   await mockConfig(page)
   let revision = `"${'a'.repeat(64)}"`

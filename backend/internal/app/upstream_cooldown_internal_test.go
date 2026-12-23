@@ -295,8 +295,11 @@ func TestUpstreamCooldownOpenAICompatibilityUsesGroupScopeAndManualChangeCancels
 			},
 		},
 	}
-	options := upstreamCooldownTargetOptionsFromGroups(groups)
-	if len(options) != 2 {
+	annotations := upstreamAnnotations{
+		upstreamAnnotationID("openai-compatibility", groups["openai-compatibility"][0]): {DisplayName: "Upstream A"},
+	}
+	options := upstreamCooldownTargetOptionsFromGroups(groups, annotations)
+	if len(options) != 2 || options[0].Name != "Upstream A" || options[1].Name != "Upstream A" {
 		t.Fatalf("openai compatibility target options = %#v, want two key targets", options)
 	}
 	targetA := ""
@@ -494,19 +497,22 @@ func TestUpstreamCooldownSettingsAPIListsTargetsAndRejectsEmptyTargets(t *testin
 
 func TestUpstreamCooldownTargetIDIgnoresCredentialIDChanges(t *testing.T) {
 	groups := upstreamCooldownTestGroups()
-	before := upstreamCooldownTargetOptionsFromGroups(groups)
+	before := upstreamCooldownTargetOptionsFromGroups(groups, nil)
 	key := groups["codex"][0]["keys"].([]any)[0].(map[string]any)
 	delete(key, "credential-id")
-	withoutCredentialID := upstreamCooldownTargetOptionsFromGroups(groups)
+	withoutCredentialID := upstreamCooldownTargetOptionsFromGroups(groups, nil)
 	key["credential-id"] = "credential-renamed"
-	after := upstreamCooldownTargetOptionsFromGroups(groups)
 	want := upstreamCooldownTestTargetID("codex-api-key", "https://a.example.test/v1", "ak-a")
+	after := upstreamCooldownTargetOptionsFromGroups(groups, upstreamAnnotations{want: {DisplayName: "Tokyo"}})
 	for name, options := range map[string][]upstreamCooldownTargetOption{
 		"before": before, "without credential-id": withoutCredentialID, "after": after,
 	} {
 		found := false
 		for _, option := range options {
 			if option.ID == want {
+				if name == "after" && option.Name != "Tokyo" {
+					t.Fatal("display name missing from cooldown target")
+				}
 				found = true
 				break
 			}

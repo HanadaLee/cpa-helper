@@ -45,11 +45,15 @@ import {
   RefreshCw,
   Square,
   Trash2,
+  X,
 } from '@lucide/vue'
 
+import { hasPermission, PERMISSIONS } from '@/features/auth/permissions'
+import { useCurrentUser } from '@/features/auth/state/currentUser'
 import {
   getCodexKeeperSettings,
   getCodexKeeperStatus,
+  getCodexKeeperUpstreamCooldownTargets,
   previewCodexKeeperSchedule,
   runCodexKeeperOnce,
   startCodexKeeper,
@@ -63,11 +67,24 @@ import type {
   CodexKeeperSettings,
   CodexKeeperSettingsUpdatePayload,
   CodexKeeperStatus,
+  CodexKeeperUpstreamCooldownRule,
+  CodexKeeperUpstreamCooldownTarget,
 } from '@/shared/types/api'
 import { formatDateTime } from '@/shared/utils/format'
+import FilterCombobox from '@/shared/ui/FilterCombobox.vue'
 
 const message = toast
 const { errorText, t } = useI18n()
+const { currentUser } = useCurrentUser()
+const canViewUpstreamCooldown = computed(() =>
+  hasPermission(currentUser.value, PERMISSIONS.credentialsView)
+  && hasPermission(currentUser.value, PERMISSIONS.upstreamsView),
+)
+const canManageUpstreamCooldown = computed(() =>
+  canViewUpstreamCooldown.value
+  && hasPermission(currentUser.value, PERMISSIONS.credentialsInspectionManage)
+  && hasPermission(currentUser.value, PERMISSIONS.upstreamsManage),
+)
 const isLoading = ref(false)
 const isActing = ref(false)
 const status = ref<CodexKeeperStatus | null>(null)
@@ -85,6 +102,20 @@ type CooldownRuleEditor = {
   description: string
 }
 const cooldownRules = ref<CooldownRuleEditor[]>([])
+type UpstreamCooldownRuleEditor = {
+  key: number
+  status_code: number
+  keywords: string
+  duration_minutes: number
+  description: string
+  target_ids: string[]
+}
+const upstreamCooldownRules = ref<UpstreamCooldownRuleEditor[]>([])
+const upstreamCooldownTargets = ref<CodexKeeperUpstreamCooldownTarget[]>([])
+const upstreamCooldownTargetsLoading = ref(false)
+const upstreamCooldownTargetsError = ref('')
+let nextUpstreamCooldownRuleKey = 1
+let upstreamCooldownTargetsSequence = 0
 const nextRunTimes = ref<string[]>([])
 const schedulePreviewError = ref('')
 let statusTimer: number | undefined
@@ -112,6 +143,101 @@ const form = reactive({
   enable_credential_websockets: false,
   auto_start_daemon: false,
 })
+
+const upstreamCooldownSectionLabels: Record<string, readonly [string, string]> = {
+  'gemini-api-key': ['Gemini', 'Gemini'],
+  'interactions-api-key': ['Interactions', 'Interactions'],
+  'meta-api-key': ['Meta', 'Meta'],
+  'codex-api-key': ['Codex', 'Codex'],
+  'xai-api-key': ['xAI', 'xAI'],
+  'claude-api-key': ['Claude', 'Claude'],
+  'vertex-api-key': ['Vertex', 'Vertex'],
+  'openai-compatibility': ['OpenAI 兼容', 'OpenAI Compatible'],
+}
+
+function upstreamCooldownSectionLabel(section: string): string {
+  const labels = upstreamCooldownSectionLabels[section]
+  return labels ? t(labels[0], labels[1]) : section
+}
+
+function normalizeUpstreamCooldownTargetID(value: string): string {
+  return value.trim().toLowerCase()
+}
+
+function normalizeUpstreamCooldownTargetIDs(values: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const value of values) {
+    const targetID = normalizeUpstreamCooldownTargetID(value)
+    if (!targetID || seen.has(targetID)) {
+      continue
+    }
+    seen.add(targetID)
+    normalized.push(targetID)
+  }
+  return normalized
+}
+
+function upstreamCooldownTargetLabel(target: CodexKeeperUpstreamCooldownTarget): string {
+  const label = [
+    upstreamCooldownSectionLabel(target.section),
+    target.name.trim(),
+    target.key_hint.trim(),
+  ].filter(Boolean).join(' · ')
+  return target.disabled ? `${label} · ${t('已禁用', 'Disabled')}` : label
+}
+
+const availableUpstreamCooldownTargetIDs = computed(() => new Set(
+  upstreamCooldownTargets.value
+    .map((target) => normalizeUpstreamCooldownTargetID(target.id))
+    .filter(Boolean),
+))
+
+const upstreamCooldownTargetOptions = computed(() => {
+  const options: Array<{ label: string, value: string }> = []
+  const seen = new Set<string>()
+  for (const target of upstreamCooldownTargets.value) {
+    const id = normalizeUpstreamCooldownTargetID(target.id)
+    if (!id || seen.has(id)) {
+      continue
+    }
+    seen.add(id)
+    options.push({ label: upstreamCooldownTargetLabel(target), value: id })
+  }
+  for (const rule of upstreamCooldownRules.value) {
+    for (const rawTargetID of rule.target_ids) {
+      const id = normalizeUpstreamCooldownTargetID(rawTargetID)
+      if (!id || seen.has(id)) {
+        continue
+      }
+      seen.add(id)
+      const label = upstreamCooldownTargetsLoading.value && !upstreamCooldownTargetsError.value
+        ? t(`加载中 · ${id}`, `Loading · ${id}`)
+        : t(`已失效 · ${id}`, `Unavailable · ${id}`)
+      options.push({ label, value: id })
+    }
+  }
+  return options
+})
+
+function upstreamCooldownUnavailableTargetIDs(rule: UpstreamCooldownRuleEditor): string[] {
+  if (upstreamCooldownTargetsLoading.value && !upstreamCooldownTargetsError.value) {
+    return []
+  }
+  return normalizeUpstreamCooldownTargetIDs(rule.target_ids).filter(
+    (targetID) => !availableUpstreamCooldownTargetIDs.value.has(targetID),
+  )
+}
+
+function upstreamCooldownSelectedTargetLabel(targetID: string): string {
+  const normalized = normalizeUpstreamCooldownTargetID(targetID)
+  return upstreamCooldownTargetOptions.value.find((option) => option.value === normalized)?.label ?? normalized
+}
+
+function removeUpstreamCooldownTargetID(rule: UpstreamCooldownRuleEditor, targetID: string) {
+  const normalized = normalizeUpstreamCooldownTargetID(targetID)
+  rule.target_ids = rule.target_ids.filter((item) => normalizeUpstreamCooldownTargetID(item) !== normalized)
+}
 
 const runningModes = computed(() => new Set(status.value?.running_modes ?? []))
 const isDaemonRunning = computed(() => status.value?.daemon_running === true)
@@ -154,10 +280,45 @@ function applySettings(nextSettings: CodexKeeperSettings) {
     duration_minutes: rule.duration_minutes,
     description: rule.description,
   }))
+  const upstreamRules = canViewUpstreamCooldown.value ? nextSettings.upstream_cooldown_rules : undefined
+  upstreamCooldownRules.value = (upstreamRules ?? []).map((rule) => ({
+    key: nextUpstreamCooldownRuleKey++,
+    status_code: rule.status_code,
+    keywords: rule.keywords.join(', '),
+    duration_minutes: rule.duration_minutes,
+    description: rule.description,
+    target_ids: normalizeUpstreamCooldownTargetIDs(rule.target_ids),
+  }))
+}
+
+async function loadUpstreamCooldownTargets() {
+  const sequence = ++upstreamCooldownTargetsSequence
+  upstreamCooldownTargetsLoading.value = true
+  upstreamCooldownTargetsError.value = ''
+  try {
+    const response = await getCodexKeeperUpstreamCooldownTargets()
+    if (sequence !== upstreamCooldownTargetsSequence) {
+      return
+    }
+    upstreamCooldownTargets.value = Array.isArray(response.targets) ? response.targets : []
+  } catch (error) {
+    if (sequence !== upstreamCooldownTargetsSequence) {
+      return
+    }
+    upstreamCooldownTargets.value = []
+    upstreamCooldownTargetsError.value = errorText(error, '加载上游冷却目标失败', 'Failed to load upstream cooldown targets')
+  } finally {
+    if (sequence === upstreamCooldownTargetsSequence) {
+      upstreamCooldownTargetsLoading.value = false
+    }
+  }
 }
 
 async function loadAll() {
   isLoading.value = true
+  if (canViewUpstreamCooldown.value) {
+    void loadUpstreamCooldownTargets()
+  }
   try {
     const [settings, nextStatus] = await Promise.all([
       getCodexKeeperSettings(),
@@ -250,6 +411,47 @@ function normalizedCooldownRules(): CodexKeeperCooldownRule[] {
   })
 }
 
+function normalizedUpstreamCooldownRules(): CodexKeeperUpstreamCooldownRule[] {
+  if (upstreamCooldownRules.value.length > 32) {
+    throw new Error(t('上游冷却规则不能超过 32 条', 'No more than 32 upstream cooldown rules are allowed'))
+  }
+  return upstreamCooldownRules.value.map((rule, index) => {
+    const statusCode = Number(rule.status_code)
+    const durationMinutes = Number(rule.duration_minutes)
+    if (!Number.isInteger(statusCode) || statusCode < 400 || statusCode > 599) {
+      throw new Error(t(`规则 #${index + 1} 的错误码必须为 400-599 的整数`, `Rule #${index + 1} status code must be an integer from 400 to 599`))
+    }
+    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10080) {
+      throw new Error(t(`规则 #${index + 1} 的持续时间必须为 1-10080 分钟`, `Rule #${index + 1} duration must be between 1 and 10080 minutes`))
+    }
+    const keywords = parseCooldownKeywords(rule.keywords)
+    if (keywords.length === 0) {
+      throw new Error(t(`规则 #${index + 1} 至少需要填写一个关键词`, `Rule #${index + 1} requires at least one keyword`))
+    }
+    if (keywords.length > 32 || keywords.some((keyword) => [...keyword].length > 128)) {
+      throw new Error(t(`规则 #${index + 1} 的关键词最多 32 个，且每个不超过 128 个字符`, `Rule #${index + 1} supports at most 32 keywords of up to 128 characters each`))
+    }
+    const description = rule.description.trim()
+    if ([...description].length > 200) {
+      throw new Error(t(`规则 #${index + 1} 的描述不能超过 200 个字符`, `Rule #${index + 1} description cannot exceed 200 characters`))
+    }
+    const targetIDs = normalizeUpstreamCooldownTargetIDs(rule.target_ids)
+    if (targetIDs.length === 0) {
+      throw new Error(t(`规则 #${index + 1} 至少需要选择一个上游目标`, `Rule #${index + 1} must select at least one upstream target`))
+    }
+    if (targetIDs.length > 128) {
+      throw new Error(t(`规则 #${index + 1} 最多选择 128 个上游目标`, `Rule #${index + 1} can select at most 128 upstream targets`))
+    }
+    return {
+      status_code: statusCode,
+      keywords,
+      duration_minutes: durationMinutes,
+      description,
+      target_ids: targetIDs,
+    }
+  })
+}
+
 function settingsPayload(): CodexKeeperSettingsUpdatePayload {
   if (!Number.isInteger(form.reset_credit_lead_minutes) || form.reset_credit_lead_minutes < 0 || form.reset_credit_lead_minutes > 10080) {
     throw new Error(t('重置次数倒计时须为 0 至 10080 的整数分钟', 'Enter a reset lead time between 0 and 10080 whole minutes'))
@@ -263,6 +465,7 @@ function settingsPayload(): CodexKeeperSettingsUpdatePayload {
     ...form,
     priority_rules: rules,
     cooldown_rules: normalizedCooldownRules(),
+    ...(canManageUpstreamCooldown.value ? { upstream_cooldown_rules: normalizedUpstreamCooldownRules() } : {}),
   }
 }
 
@@ -381,6 +584,78 @@ function removeCooldownRule(index: number) {
 
 function updateCooldownRuleNumber(rule: CooldownRuleEditor, field: 'status_code' | 'duration_minutes', value: string | number) {
   rule[field] = numberInput(value, 0)
+}
+
+function addUpstreamCooldownRule(values: Partial<Omit<UpstreamCooldownRuleEditor, 'key'>> = {}) {
+  upstreamCooldownRules.value.push({
+    key: nextUpstreamCooldownRuleKey++,
+    status_code: values.status_code ?? 429,
+    keywords: values.keywords ?? '',
+    duration_minutes: values.duration_minutes ?? 15,
+    description: values.description ?? '',
+    target_ids: normalizeUpstreamCooldownTargetIDs(values.target_ids ?? []),
+  })
+}
+
+function addUpstreamCooldownTemplate(kind: 'overload' | 'rate-limit' | 'maintenance') {
+  if (kind === 'overload') {
+    addUpstreamCooldownRule({
+      status_code: 529,
+      keywords: 'overloaded, unavailable, capacity',
+      duration_minutes: 30,
+      description: t('上游过载 - 暂停 30 分钟', 'Upstream overloaded - pause 30 minutes'),
+    })
+    return
+  }
+  if (kind === 'rate-limit') {
+    addUpstreamCooldownRule({
+      status_code: 429,
+      keywords: 'rate limit, too many requests, overloaded',
+      duration_minutes: 15,
+      description: t('上游限流 - 暂停 15 分钟', 'Upstream rate limited - pause 15 minutes'),
+    })
+    return
+  }
+  addUpstreamCooldownRule({
+    status_code: 503,
+    keywords: 'unavailable, maintenance, overloaded',
+    duration_minutes: 30,
+    description: t('服务不可用 - 暂停 30 分钟', 'Service unavailable - pause 30 minutes'),
+  })
+}
+
+function moveUpstreamCooldownRule(index: number, offset: number) {
+  const target = index + offset
+  if (target < 0 || target >= upstreamCooldownRules.value.length) {
+    return
+  }
+  const [rule] = upstreamCooldownRules.value.splice(index, 1)
+  if (rule) {
+    upstreamCooldownRules.value.splice(target, 0, rule)
+  }
+}
+
+function removeUpstreamCooldownRule(index: number) {
+  upstreamCooldownRules.value.splice(index, 1)
+}
+
+function updateUpstreamCooldownRuleNumber(
+  rule: UpstreamCooldownRuleEditor,
+  field: 'status_code' | 'duration_minutes',
+  value: string | number,
+) {
+  rule[field] = numberInput(value, 0)
+}
+
+function updateUpstreamCooldownTargetIDs(rule: UpstreamCooldownRuleEditor, value: unknown) {
+  const values = Array.isArray(value)
+    ? value
+    : value === null || value === undefined
+      ? []
+      : [value]
+  rule.target_ids = normalizeUpstreamCooldownTargetIDs(
+    values.filter((item): item is string => typeof item === 'string'),
+  )
 }
 
 function removeRule(rule: PriorityRuleEditor) {
@@ -783,6 +1058,170 @@ onBeforeUnmount(() => {
         </div>
       </CardContent>
     </Card>
+
+    <Card v-if="canViewUpstreamCooldown" class="cooldown-rules-panel upstream-cooldown-rules-panel">
+      <CardHeader class="keeper-card-header">
+        <div class="min-w-0">
+          <CardTitle>{{ t('上游冷却规则', 'Upstream Cooldown Rules') }}</CardTitle>
+          <CardDescription>
+            {{ t('根据上游错误码和返回关键词自动暂停所选上游，冷却结束后自动恢复。规则只作用于所选上游；OpenAI 兼容上游因 CPA Core 只支持提供商组级禁用，命中组内已选密钥会暂时禁用整个提供商组。', 'Pause selected upstreams when an upstream status code and response keyword match, then restore them after the cooldown. Rules affect only the selected upstreams. Because CPA Core can disable OpenAI-compatible upstreams only at provider-group level, a match on a selected key in the group temporarily disables the entire provider group.') }}
+          </CardDescription>
+        </div>
+        <div v-if="canManageUpstreamCooldown" class="config-actions">
+          <Button type="button" size="sm" variant="outline" @click="addUpstreamCooldownTemplate('overload')">+ 529 {{ t('上游异常', 'Upstream error') }}</Button>
+          <Button type="button" size="sm" variant="outline" @click="addUpstreamCooldownTemplate('rate-limit')">+ 429 {{ t('上游限流', 'Upstream rate limit') }}</Button>
+          <Button type="button" size="sm" variant="outline" @click="addUpstreamCooldownTemplate('maintenance')">+ 503 {{ t('上游不可用', 'Upstream unavailable') }}</Button>
+          <Button type="button" size="sm" @click="addUpstreamCooldownRule()">
+            <Plus data-icon="inline-start" />
+            {{ t('新增规则', 'Add Rule') }}
+          </Button>
+        </div>
+        <span v-else class="text-sm text-muted-foreground">{{ t('只读', 'Read only') }}</span>
+      </CardHeader>
+      <CardContent class="config-panel-inner">
+        <div v-if="canManageUpstreamCooldown" class="cooldown-rule-note">
+          {{ t('规则按顺序匹配，需同时满足错误码与关键词，并且只作用于所选上游。每条规则至少选择一个当前上游目标；关键词不区分大小写，多个关键词用逗号分隔，命中任意一个即可。OpenAI 兼容上游因 CPA Core 只支持提供商组级禁用，命中组内已选密钥会暂时禁用整个提供商组。', 'Rules match in order and require both the status code and a keyword, and affect only the selected upstreams. Each rule must select at least one current upstream target. Matching is case-insensitive; separate keywords with commas and any one keyword matches. Because CPA Core can disable OpenAI-compatible upstreams only at provider-group level, a match on a selected key in the group temporarily disables the entire provider group.') }}
+        </div>
+        <div v-if="form.dry_run" class="cooldown-rule-warning">
+          {{ t('“只检查不修改”当前已开启，上游冷却规则只会记录命中，不会实际暂停所选上游。', '"Check Only" is enabled, so upstream cooldown rules will only log matches and will not pause selected upstreams.') }}
+        </div>
+        <div v-if="upstreamCooldownTargetsError" class="cooldown-rule-warning" role="alert">
+          {{ t(`上游目标列表加载失败：${upstreamCooldownTargetsError}。已保存的目标已标记为“已失效”。`, `Failed to load upstream targets: ${upstreamCooldownTargetsError}. Saved targets are marked unavailable.`) }}
+        </div>
+        <div v-if="upstreamCooldownRules.length === 0" class="cooldown-rule-empty">
+          {{ canManageUpstreamCooldown ? t('暂无上游冷却规则，可使用上方快捷模板或新增规则。', 'No upstream cooldown rules yet. Use a template above or add a rule.') : t('暂无上游冷却规则。', 'No upstream cooldown rules yet.') }}
+        </div>
+        <div v-else class="cooldown-rule-list">
+          <section
+            v-for="(rule, index) in upstreamCooldownRules"
+            :key="rule.key"
+            class="cooldown-rule-card"
+            data-testid="upstream-cooldown-rule-card"
+          >
+            <div class="cooldown-rule-head">
+              <strong>{{ t(`规则 #${index + 1}`, `Rule #${index + 1}`) }}</strong>
+              <div v-if="canManageUpstreamCooldown" class="cooldown-rule-actions">
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  :disabled="index === 0"
+                  :aria-label="t(`上移规则 #${index + 1}`, `Move rule #${index + 1} up`)"
+                  @click="moveUpstreamCooldownRule(index, -1)"
+                >
+                  <ChevronUp />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  :disabled="index === upstreamCooldownRules.length - 1"
+                  :aria-label="t(`下移规则 #${index + 1}`, `Move rule #${index + 1} down`)"
+                  @click="moveUpstreamCooldownRule(index, 1)"
+                >
+                  <ChevronDown />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  class="text-destructive"
+                  :aria-label="t(`删除规则 #${index + 1}`, `Delete rule #${index + 1}`)"
+                  @click="removeUpstreamCooldownRule(index)"
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            </div>
+            <Field>
+              <FieldLabel>{{ t('目标上游', 'Target Upstreams') }}</FieldLabel>
+              <FilterCombobox
+                v-if="canManageUpstreamCooldown"
+                :model-value="rule.target_ids"
+                :options="upstreamCooldownTargetOptions"
+                multiple
+                class="upstream-cooldown-target-picker"
+                :placeholder="t('选择一个或多个上游', 'Select one or more upstreams')"
+                :search-placeholder="t('搜索上游', 'Search upstreams')"
+                :empty-text="t('没有匹配的上游', 'No matching upstreams')"
+                @update:model-value="updateUpstreamCooldownTargetIDs(rule, $event)"
+              />
+              <div v-if="rule.target_ids.length" class="upstream-cooldown-target-selection">
+                <span
+                  v-for="targetID in rule.target_ids"
+                  :key="targetID"
+                  class="upstream-cooldown-target-chip"
+                  :class="{ 'is-unavailable': upstreamCooldownUnavailableTargetIDs(rule).includes(normalizeUpstreamCooldownTargetID(targetID)) }"
+                >
+                  <span class="truncate" :title="upstreamCooldownSelectedTargetLabel(targetID)">
+                    {{ upstreamCooldownSelectedTargetLabel(targetID) }}
+                  </span>
+                  <button
+                    v-if="canManageUpstreamCooldown"
+                    type="button"
+                    :aria-label="t(`移除目标 ${upstreamCooldownSelectedTargetLabel(targetID)}`, `Remove target ${upstreamCooldownSelectedTargetLabel(targetID)}`)"
+                    @click="removeUpstreamCooldownTargetID(rule, targetID)"
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                </span>
+              </div>
+              <FieldDescription v-if="canManageUpstreamCooldown">
+                {{ t('至少选择一个上游目标；点击选项可多选，再次点击取消。已禁用的上游会附带提示。', 'Select at least one upstream target. Click options to select or clear them. Disabled upstreams are labeled.') }}
+              </FieldDescription>
+              <p v-if="upstreamCooldownUnavailableTargetIDs(rule).length" class="upstream-cooldown-target-warning">
+                {{ t(`包含 ${upstreamCooldownUnavailableTargetIDs(rule).length} 个已失效目标。`, `${upstreamCooldownUnavailableTargetIDs(rule).length} unavailable target(s) selected.`) }}
+              </p>
+            </Field>
+            <div class="cooldown-rule-fields">
+              <Field>
+                <FieldLabel :for="`upstream-cooldown-rule-status-${rule.key}`">{{ t('错误码', 'Status Code') }}</FieldLabel>
+                <Input
+                  :id="`upstream-cooldown-rule-status-${rule.key}`"
+                  :readonly="!canManageUpstreamCooldown"
+                  type="number"
+                  min="400"
+                  max="599"
+                  :model-value="rule.status_code"
+                  @update:model-value="updateUpstreamCooldownRuleNumber(rule, 'status_code', $event)"
+                />
+              </Field>
+              <Field>
+                <FieldLabel :for="`upstream-cooldown-rule-duration-${rule.key}`">{{ t('持续时间（分钟）', 'Duration (minutes)') }}</FieldLabel>
+                <Input
+                  :id="`upstream-cooldown-rule-duration-${rule.key}`"
+                  :readonly="!canManageUpstreamCooldown"
+                  type="number"
+                  min="1"
+                  max="10080"
+                  :model-value="rule.duration_minutes"
+                  @update:model-value="updateUpstreamCooldownRuleNumber(rule, 'duration_minutes', $event)"
+                />
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel :for="`upstream-cooldown-rule-keywords-${rule.key}`">{{ t('关键词', 'Keywords') }}</FieldLabel>
+              <Input
+                :id="`upstream-cooldown-rule-keywords-${rule.key}`"
+                v-model="rule.keywords"
+                :readonly="!canManageUpstreamCooldown"
+                :placeholder="t('例如 unavailable, maintenance, overloaded', 'For example: unavailable, maintenance, overloaded')"
+              />
+              <FieldDescription>{{ t('多个关键词用逗号分隔，匹配时命中任意一个即可。', 'Separate multiple keywords with commas; any one keyword can match.') }}</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel :for="`upstream-cooldown-rule-description-${rule.key}`">{{ t('描述', 'Description') }}</FieldLabel>
+              <Input
+                :id="`upstream-cooldown-rule-description-${rule.key}`"
+                v-model="rule.description"
+                :readonly="!canManageUpstreamCooldown"
+                :placeholder="t('例如服务不可用 - 暂停 30 分钟', 'For example: Service unavailable - pause 30 minutes')"
+              />
+            </Field>
+          </section>
+        </div>
+      </CardContent>
+    </Card>
   </div>
 </template>
 
@@ -1056,6 +1495,70 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .75rem;
+}
+
+.upstream-cooldown-target-picker {
+  width: 100%;
+}
+
+.upstream-cooldown-target-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem;
+  min-width: 0;
+}
+
+.upstream-cooldown-target-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: .25rem;
+  padding: .1875rem .25rem .1875rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: .75rem;
+  line-height: 1.25;
+}
+
+.upstream-cooldown-target-chip.is-unavailable {
+  border-color: color-mix(in oklch, var(--destructive) 35%, var(--border));
+  color: var(--destructive);
+}
+
+.upstream-cooldown-target-chip > span {
+  min-width: 0;
+}
+
+.upstream-cooldown-target-chip > button {
+  display: inline-flex;
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+}
+
+.upstream-cooldown-target-chip > button:hover {
+  background: color-mix(in oklch, currentColor 12%, transparent);
+}
+
+.upstream-cooldown-target-chip > button svg {
+  width: .6875rem;
+  height: .6875rem;
+}
+
+.upstream-cooldown-target-warning {
+  margin: 0;
+  color: var(--destructive);
+  font-size: .75rem;
+  line-height: 1.4;
 }
 
 @media (max-width: 1180px) {

@@ -1739,10 +1739,49 @@ void loadTagMemberships()
     <Card class="upstream-workbench gap-0 py-0">
       <CardHeader class="provider-list-header">
         <div class="provider-list-heading">
-          <CardTitle>{{ t('上游列表', 'Upstream List') }}</CardTitle>
-          <Badge v-if="activeFilterCount > 0" variant="secondary">
-            {{ t(`已筛选 ${activeFilterCount} 项`, `${activeFilterCount} filters active`) }}
-          </Badge>
+          <div class="provider-list-heading__main">
+            <CardTitle>{{ t('上游列表', 'Upstream List') }}</CardTitle>
+            <Badge v-if="activeFilterCount > 0" variant="secondary">
+              {{ t(`已筛选 ${activeFilterCount} 项`, `${activeFilterCount} filters active`) }}
+            </Badge>
+          </div>
+          <div v-if="canManageUpstreams" class="provider-toolbar__actions">
+            <span v-if="selectedUpstreamCount > 0" class="provider-selection-summary">
+              {{ t(`已选择 ${selectedUpstreamCount} 个上游`, `${selectedUpstreamCount} upstreams selected`) }}
+            </span>
+            <div class="provider-bulk-actions">
+              <Button
+                variant="outline"
+                size="sm"
+                :disabled="!canBulkEnableUpstreams || isUpstreamMutationRunning"
+                @click="confirmBulkUpstreamAction('enable')"
+              >
+                <Spinner v-if="bulkAction === 'enable'" data-icon="inline-start" />
+                <Activity v-else data-icon="inline-start" />
+                {{ t('启用', 'Enable') }}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                :disabled="!canBulkDisableUpstreams || isUpstreamMutationRunning"
+                @click="confirmBulkUpstreamAction('disable')"
+              >
+                <Spinner v-if="bulkAction === 'disable'" data-icon="inline-start" />
+                <PauseCircle v-else data-icon="inline-start" />
+                {{ t('禁用', 'Disable') }}
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                :disabled="!canBulkDeleteUpstreams || isUpstreamMutationRunning"
+                @click="confirmBulkUpstreamAction('delete')"
+              >
+                <Spinner v-if="bulkAction === 'delete'" data-icon="inline-start" />
+                <Trash2 v-else data-icon="inline-start" />
+                {{ t('删除', 'Delete') }}
+              </Button>
+            </div>
+          </div>
         </div>
         <div class="provider-filter-grid">
           <InputGroup>
@@ -1792,48 +1831,6 @@ void loadTagMemberships()
                   {{ t('当前仅统计仍保留明细的时间段，未保留部分未计入。', 'Only usage with retained details is included; older usage is excluded.') }}
                 </AlertDescription>
               </Alert>
-            </div>
-            <div class="provider-panel__toolbar">
-              <span v-if="canManageUpstreams" class="provider-selection-summary">
-                {{ t(`已选择 ${selectedUpstreamCount} 个上游`, `${selectedUpstreamCount} upstreams selected`) }}
-              </span>
-              <div class="provider-toolbar__actions">
-                <div v-if="canManageUpstreams" class="provider-bulk-actions">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    :disabled="!canBulkEnableUpstreams || isUpstreamMutationRunning"
-                    @click="confirmBulkUpstreamAction('enable')"
-                  >
-                    <Spinner v-if="bulkAction === 'enable'" data-icon="inline-start" />
-                    <Activity v-else data-icon="inline-start" />
-                    {{ t('启用', 'Enable') }}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    :disabled="!canBulkDisableUpstreams || isUpstreamMutationRunning"
-                    @click="confirmBulkUpstreamAction('disable')"
-                  >
-                    <Spinner v-if="bulkAction === 'disable'" data-icon="inline-start" />
-                    <PauseCircle v-else data-icon="inline-start" />
-                    {{ t('禁用', 'Disable') }}
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    :disabled="!canBulkDeleteUpstreams || isUpstreamMutationRunning"
-                    @click="confirmBulkUpstreamAction('delete')"
-                  >
-                    <Spinner v-if="bulkAction === 'delete'" data-icon="inline-start" />
-                    <Trash2 v-else data-icon="inline-start" />
-                    {{ t('删除', 'Delete') }}
-                  </Button>
-                </div>
-                <Badge variant="secondary" class="provider-result-count tabular-nums">
-                  {{ filteredRows.length }} / {{ totalResources }}
-                </Badge>
-              </div>
             </div>
           </div>
 
@@ -2673,6 +2670,15 @@ void loadTagMemberships()
   align-items: center;
   justify-content: space-between;
   gap: .75rem;
+  flex-wrap: wrap;
+}
+
+.provider-list-heading__main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
 }
 
 .provider-filter-grid {
@@ -2699,17 +2705,6 @@ void loadTagMemberships()
   padding: .75rem 1rem 0;
 }
 
-.provider-panel__toolbar {
-  display: flex;
-  min-height: 3rem;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: .625rem;
-  padding: .625rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
-
 .provider-selection-summary {
   color: var(--muted-foreground);
   font-size: .75rem;
@@ -2722,6 +2717,7 @@ void loadTagMemberships()
   gap: .5rem;
   flex-wrap: wrap;
   justify-content: flex-end;
+  min-width: 0;
 }
 
 .provider-bulk-actions {
@@ -2729,11 +2725,6 @@ void loadTagMemberships()
   align-items: center;
   gap: .5rem;
   flex-wrap: wrap;
-}
-
-.provider-result-count {
-  min-width: 3.5rem;
-  justify-content: center;
 }
 
 .provider-table-shell {
@@ -3144,13 +3135,13 @@ void loadTagMemberships()
 }
 
 @media (max-width: 700px) {
-  .provider-panel__toolbar {
-    flex-wrap: wrap;
+  .provider-list-heading {
+    align-items: flex-start;
   }
 
   .provider-toolbar__actions {
     width: 100%;
-    margin-left: 0;
+    justify-content: flex-start;
   }
 
   .provider-filter-grid {

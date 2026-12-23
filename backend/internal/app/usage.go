@@ -1028,6 +1028,7 @@ func listItemFromRecord(record UsageRecord, users map[string]userInfo, redaction
 		"latency_ms":             record.LatencyMS,
 		"ttft_ms":                record.TTFTMS,
 		"failed":                 record.Failed,
+		"failure_status_code":    usageFailureStatusCode(record),
 		"input_tokens":           record.InputTokens,
 		"output_tokens":          record.OutputTokens,
 		"cached_tokens":          record.CachedTokens,
@@ -1038,6 +1039,61 @@ func listItemFromRecord(record UsageRecord, users map[string]userInfo, redaction
 		"estimated_cost_usd":     amount,
 		"unpriced":               unpriced,
 	}
+}
+
+func usageFailureStatusCode(record UsageRecord) *int {
+	if !record.Failed {
+		return nil
+	}
+	for _, raw := range []string{record.CPAMetadataJSON, record.RawJSON} {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var payload map[string]any
+		if json.Unmarshal([]byte(raw), &payload) != nil {
+			continue
+		}
+		if failure, ok := payload["fail"].(map[string]any); ok {
+			if code := validFailureStatusCode(failure["status_code"]); code != nil {
+				return code
+			}
+			if code := validFailureStatusCode(failure["statusCode"]); code != nil {
+				return code
+			}
+		}
+		if code := validFailureStatusCode(payload["status_code"]); code != nil {
+			return code
+		}
+		if code := validFailureStatusCode(payload["statusCode"]); code != nil {
+			return code
+		}
+	}
+	return nil
+}
+
+func validFailureStatusCode(value any) *int {
+	var code int
+	switch typed := value.(type) {
+	case float64:
+		if typed < 400 || typed > 599 || typed != float64(int(typed)) {
+			return nil
+		}
+		code = int(typed)
+	case int:
+		code = typed
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(typed))
+		if err != nil {
+			return nil
+		}
+		code = parsed
+	default:
+		return nil
+	}
+	if code < 400 || code > 599 {
+		return nil
+	}
+	return &code
 }
 
 func usageSummaryFromRecords(filters UsageFilters, records []UsageRecord, prices map[[2]string]ModelPrice) map[string]any {

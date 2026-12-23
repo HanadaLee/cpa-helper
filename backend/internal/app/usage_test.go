@@ -16,20 +16,23 @@ import (
 	backendApp "cpa-helper/backend/internal/app"
 )
 
+type usageRecordItemResponse struct {
+	Timestamp          string   `json:"timestamp"`
+	ID                 int      `json:"id"`
+	Source             string   `json:"source"`
+	RequestID          *string  `json:"request_id"`
+	Model              *string  `json:"model"`
+	ReasoningEffort    *string  `json:"reasoning_effort"`
+	RequestServiceTier *string  `json:"request_service_tier"`
+	TTFTMS             *float64 `json:"ttft_ms"`
+	AuthIndex          *string  `json:"auth_index"`
+	FailureStatusCode  *int     `json:"failure_status_code"`
+}
+
 type usageRecordsResponse struct {
-	Items []struct {
-		Timestamp          string   `json:"timestamp"`
-		ID                 int      `json:"id"`
-		Source             string   `json:"source"`
-		RequestID          *string  `json:"request_id"`
-		Model              *string  `json:"model"`
-		ReasoningEffort    *string  `json:"reasoning_effort"`
-		RequestServiceTier *string  `json:"request_service_tier"`
-		TTFTMS             *float64 `json:"ttft_ms"`
-		AuthIndex          *string  `json:"auth_index"`
-	} `json:"items"`
-	Start string `json:"start"`
-	End   string `json:"end"`
+	Items []usageRecordItemResponse `json:"items"`
+	Start string                    `json:"start"`
+	End   string                    `json:"end"`
 }
 
 type usageRecordDetailResponse struct {
@@ -39,6 +42,7 @@ type usageRecordDetailResponse struct {
 	RequestServiceTier *string        `json:"request_service_tier"`
 	TTFTMS             *float64       `json:"ttft_ms"`
 	AuthIndex          *string        `json:"auth_index"`
+	FailureStatusCode  *int           `json:"failure_status_code"`
 	RawJSON            map[string]any `json:"raw_json"`
 }
 
@@ -154,6 +158,43 @@ func TestUsageRecordsReturnBeijingOffsetTimes(t *testing.T) {
 	}
 }
 
+func TestUsageRecordsExposeFailureStatusCodeInListAndDetail(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("CPA_HELPER_DATA_DIR", dataDir)
+	app, err := backendApp.New()
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	defer app.Close()
+	handler := app.Routes()
+	cookies := requestJSON(t, handler, http.MethodPost, "/api/auth/setup", map[string]any{
+		"username": "admin", "password": "test-password", "nickname": "Admin",
+	}, nil, nil)
+	recordID := seedUsageRecordWithValues(t, dataDir, usageRecordSeed{
+		Timestamp: "2026-05-16T16:37:00+08:00", Username: "admin", Source: "source-failed",
+		RequestID: "req-status-code", Auth: "api_key", DedupeKey: "req-status-code", Failed: true,
+		RawJSON: `{"failed":true,"fail":{"status_code":503,"body":"upstream unavailable"}}`,
+	})
+	db := openUsageTestDB(t, dataDir)
+	if _, err := db.Exec(`UPDATE usage_records SET cpa_metadata_json=? WHERE id=?`, `{"fail":{"status_code":503,"body":"upstream unavailable"}}`, recordID); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	const listPath = "/api/usage/records?scope=admin&start=2026-05-16T00:00:00&end=2026-05-17T00:00:00"
+	records := usageRecordsResponse{}
+	requestJSON(t, handler, http.MethodGet, listPath, nil, cookies, &records)
+	if len(records.Items) != 1 || records.Items[0].FailureStatusCode == nil || *records.Items[0].FailureStatusCode != 503 {
+		t.Fatalf("failure codes = %+v, want [503]", records.Items)
+	}
+	detail := usageRecordDetailResponse{}
+	requestJSON(t, handler, http.MethodGet, "/api/usage/records/"+strconv.Itoa(recordID)+"?scope=admin", nil, cookies, &detail)
+	if detail.FailureStatusCode == nil || *detail.FailureStatusCode != 503 {
+		t.Fatalf("detail failure code = %v, want 503", detail.FailureStatusCode)
+	}
+}
+
 func TestUsageSourceKeyFilterSupportsMultipleSources(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("CPA_HELPER_DATA_DIR", dataDir)
@@ -259,17 +300,7 @@ func TestUsageRecordsExposeReasoningEffortTTFTAndSummaryAverage(t *testing.T) {
 	if len(records.Items) != 3 {
 		t.Fatalf("usage record count = %d, want 3", len(records.Items))
 	}
-	var firstItem *struct {
-		Timestamp          string   `json:"timestamp"`
-		ID                 int      `json:"id"`
-		Source             string   `json:"source"`
-		RequestID          *string  `json:"request_id"`
-		Model              *string  `json:"model"`
-		ReasoningEffort    *string  `json:"reasoning_effort"`
-		RequestServiceTier *string  `json:"request_service_tier"`
-		TTFTMS             *float64 `json:"ttft_ms"`
-		AuthIndex          *string  `json:"auth_index"`
-	}
+	var firstItem *usageRecordItemResponse
 	for index := range records.Items {
 		if records.Items[index].RequestID != nil && *records.Items[index].RequestID == "req-ttft-1" {
 			firstItem = &records.Items[index]

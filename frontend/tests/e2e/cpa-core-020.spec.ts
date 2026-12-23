@@ -89,7 +89,7 @@ test('credential table renders twenty recent request health buckets', async ({ p
   expect(headers.indexOf('窗口用量')).toBeLessThan(headers.indexOf('健康状态'))
   expect(headers).not.toContain('最近活动')
   expect(headers).not.toContain('最近操作')
-  await expect(page.locator('.account-table thead th').filter({ hasText: '窗口用量' })).toHaveCSS('width', '352px')
+  await expect(page.locator('.account-table thead th').filter({ hasText: '窗口用量' })).toHaveCSS('width', '304px')
   const row = page.locator('.account-table tbody tr').filter({ hasText: 'fixture.json' })
   await expect(row.locator('.health-status-segment')).toHaveCount(20)
   await expect(row.locator('.health-status-segment').nth(18)).toHaveClass(/is-mixed/)
@@ -100,6 +100,69 @@ test('credential table renders twenty recent request health buckets', async ({ p
   const tooltip = page.locator('[data-slot="tooltip-content"]')
   await expect(tooltip).toContainText('11:10-11:20')
   await expect(tooltip).toContainText('成功 2 · 失败 1 · 67%')
+})
+
+test('credential columns sort from their headers and bulk actions sit above the filters', async ({ page }) => {
+  await mockCore(page, undefined, [
+    { ...account, name: 'beta.json', email: 'beta@example.invalid', provider: 'codex', priority: 3 },
+    { ...account, name: 'alpha.json', email: 'alpha@example.invalid', provider: 'anthropic', priority: 1 },
+  ])
+  await page.goto('/admin/credential-mgmt')
+
+  const toolbar = page.locator('.status-toolbar')
+  const actions = toolbar.locator('.toolbar-heading .account-section-actions')
+  const filters = toolbar.locator('.filter-grid')
+  await expect(actions).toBeVisible()
+  await expect(page.locator('.account-section-actions-row')).toHaveCount(0)
+  await expect(page.getByText('排序', { exact: true })).toHaveCount(0)
+  const actionsBox = await actions.boundingBox()
+  const filtersBox = await filters.boundingBox()
+  expect(actionsBox).not.toBeNull()
+  expect(filtersBox).not.toBeNull()
+  expect(actionsBox!.y + actionsBox!.height).toBeLessThanOrEqual(filtersBox!.y + 1)
+
+  const rowNames = async () => page.locator('.account-table tbody tr .account-table-name').allTextContents()
+  await page.getByRole('columnheader', { name: '优先级', exact: true }).getByRole('button').click()
+  expect(await rowNames()).toEqual(['beta.json', 'alpha.json'])
+  await page.getByRole('columnheader', { name: '优先级', exact: true }).getByRole('button').click()
+  expect(await rowNames()).toEqual(['alpha.json', 'beta.json'])
+  await page.getByRole('columnheader', { name: '提供商', exact: true }).getByRole('button').click()
+  expect(await rowNames()).toEqual(['alpha.json', 'beta.json'])
+})
+
+test('projected quota reserves room for five integer digits', async ({ page }) => {
+  const resetAt = '2030-01-01T18:00:00+08:00'
+  await mockCore(page, undefined, [{
+    ...account,
+    primary_used_percent: 50,
+    primary_reset_at: resetAt,
+    primary_window_seconds: 18000,
+    primary_window_usage: {
+      window_start: '2030-01-01T13:00:00+08:00',
+      window_end: resetAt,
+      reset_at: resetAt,
+      window_seconds: 18000,
+      records: 1,
+      success_records: 1,
+      failed_records: 0,
+      input_tokens: 100,
+      output_tokens: 50,
+      cached_tokens: 0,
+      reasoning_tokens: 0,
+      total_tokens: 150,
+      estimated_cost_usd: 49_999.995,
+      unpriced_records: 0,
+      stale: false,
+      window_source: 'codex',
+    },
+  }])
+  await page.goto('/admin/credential-mgmt')
+
+  const projectionChip = page.locator('.account-table tbody tr').filter({ hasText: 'fixture.json' })
+    .locator('.quota-usage-chip')
+    .filter({ hasText: '预测额度' })
+  await expect(projectionChip.locator('.quota-usage-chip-value')).toHaveText('$99,999.99')
+  expect(await projectionChip.locator('.quota-usage-chip-value').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
 })
 
 test('read-only credential permission redirects the legacy status path without exposing actions', async ({ page }) => {

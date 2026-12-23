@@ -92,20 +92,21 @@ type keeperPriorityRule struct {
 }
 
 type keeperSettingsUpdateRequest struct {
-	ResetCreditLeadMinutes            *int                  `json:"reset_credit_lead_minutes"`
-	ScheduleCron                      *string               `json:"schedule_cron"`
-	QuotaThreshold                    *int                  `json:"quota_threshold"`
-	UsageTimeoutSeconds               *int                  `json:"usage_timeout_seconds"`
-	CPATimeoutSeconds                 *int                  `json:"cpa_timeout_seconds"`
-	MaxRetries                        *int                  `json:"max_retries"`
-	WorkerThreads                     *int                  `json:"worker_threads"`
-	ConditionalRefreshIntervalSeconds *int                  `json:"conditional_refresh_interval_seconds"`
-	AccountRefreshCacheMinutes        *int                  `json:"account_refresh_cache_minutes"`
-	DryRun                            *bool                 `json:"dry_run"`
-	EnableCredentialWebsockets        *bool                 `json:"enable_credential_websockets"`
-	AutoStartDaemon                   *bool                 `json:"auto_start_daemon"`
-	PriorityRules                     []keeperPriorityRule  `json:"priority_rules"`
-	CooldownRules                     *[]KeeperCooldownRule `json:"cooldown_rules"`
+	ResetCreditLeadMinutes            *int                    `json:"reset_credit_lead_minutes"`
+	ScheduleCron                      *string                 `json:"schedule_cron"`
+	QuotaThreshold                    *int                    `json:"quota_threshold"`
+	UsageTimeoutSeconds               *int                    `json:"usage_timeout_seconds"`
+	CPATimeoutSeconds                 *int                    `json:"cpa_timeout_seconds"`
+	MaxRetries                        *int                    `json:"max_retries"`
+	WorkerThreads                     *int                    `json:"worker_threads"`
+	ConditionalRefreshIntervalSeconds *int                    `json:"conditional_refresh_interval_seconds"`
+	AccountRefreshCacheMinutes        *int                    `json:"account_refresh_cache_minutes"`
+	DryRun                            *bool                   `json:"dry_run"`
+	EnableCredentialWebsockets        *bool                   `json:"enable_credential_websockets"`
+	AutoStartDaemon                   *bool                   `json:"auto_start_daemon"`
+	PriorityRules                     []keeperPriorityRule    `json:"priority_rules"`
+	CooldownRules                     *[]KeeperCooldownRule   `json:"cooldown_rules"`
+	UpstreamCooldownRules             *[]UpstreamCooldownRule `json:"upstream_cooldown_rules"`
 }
 
 type keeperCronPreviewRequest struct {
@@ -990,13 +991,15 @@ func (a *App) handleCodexKeeper(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
-			writeJSON(w, http.StatusOK, keeperSettingsResponse(cfg))
+			writeJSON(w, http.StatusOK, keeperSettingsResponse(cfg, user))
 			return nil
 		}
 		if r.Method == http.MethodPut {
-			return a.updateKeeperSettings(w, r)
+			return a.updateKeeperSettings(w, r, user)
 		}
 		return methodNotAllowed()
+	case len(parts) == 1 && parts[0] == "upstream-cooldown-targets":
+		return a.handleUpstreamCooldownTargets(w, r, user)
 	case len(parts) == 2 && parts[0] == "schedule" && parts[1] == "preview":
 		if err := requireMethod(r, http.MethodPost); err != nil {
 			return err
@@ -1283,6 +1286,9 @@ func keeperEndpointPermission(parts []string, method string) string {
 	if len(parts) == 1 && (parts[0] == "status" || parts[0] == "accounts") && method == http.MethodGet {
 		return permissionCredentialsView
 	}
+	if len(parts) == 1 && parts[0] == "upstream-cooldown-targets" && method == http.MethodGet {
+		return permissionCredentialsView
+	}
 	if len(parts) == 1 && parts[0] == "settings" {
 		if method == http.MethodGet {
 			return permissionCredentialsView
@@ -1318,7 +1324,7 @@ func keeperAccountNameFromPath(value string) (string, error) {
 	return authName, nil
 }
 
-func keeperSettingsResponse(cfg AppConfig) map[string]any {
+func keeperSettingsResponse(cfg AppConfig, user *AuthUser) map[string]any {
 	times, normalized, err := nextRunTimes(cfg.CodexKeeper.ScheduleCron, 5, time.Now())
 	if err != nil {
 		normalized = cfg.CodexKeeper.ScheduleCron
@@ -1328,7 +1334,11 @@ func keeperSettingsResponse(cfg AppConfig) map[string]any {
 	if cooldownRules == nil {
 		cooldownRules = []KeeperCooldownRule{}
 	}
-	return map[string]any{
+	upstreamCooldownRules := cfg.CodexKeeper.UpstreamCooldownRules
+	if upstreamCooldownRules == nil {
+		upstreamCooldownRules = []UpstreamCooldownRule{}
+	}
+	response := map[string]any{
 		"cliaproxy_url":                        cfg.Collector.CLIProxyURL,
 		"management_key_set":                   strings.TrimSpace(cfg.Collector.ManagementKey) != "",
 		"schedule_cron":                        normalized,
@@ -1347,6 +1357,10 @@ func keeperSettingsResponse(cfg AppConfig) map[string]any {
 		"priority_rules":                       sortedPriorityRules(cfg.CodexKeeperPriorityRule),
 		"cooldown_rules":                       cooldownRules,
 	}
+	if user.HasPermission(permissionUpstreamsView) {
+		response["upstream_cooldown_rules"] = upstreamCooldownRules
+	}
+	return response
 }
 
 func (a *App) keeperAccountResponses(accounts []keeperAccount, windowUsages map[string]keeperQuotaWindowUsagePair) []keeperAccountResponse {
@@ -1708,7 +1722,7 @@ func keeperRecordCost(record UsageRecord, prices map[[2]string]ModelPrice) (floa
 	return calculateRecordBaseCost(record, prices)
 }
 
-func (a *App) updateKeeperSettings(w http.ResponseWriter, r *http.Request) error {
+func (a *App) updateKeeperSettings(w http.ResponseWriter, r *http.Request, user *AuthUser) error {
 	var payload keeperSettingsUpdateRequest
 	if err := decodeJSON(r, &payload); err != nil {
 		return err
@@ -1802,10 +1816,22 @@ func (a *App) updateKeeperSettings(w http.ResponseWriter, r *http.Request) error
 		}
 		cfg.CodexKeeper.CooldownRules = rules
 	}
+	if payload.UpstreamCooldownRules != nil {
+		for _, permission := range []string{permissionUpstreamsView, permissionUpstreamsManage} {
+			if !user.HasPermission(permission) {
+				return forbiddenError(permissionRequiredMessage(permission))
+			}
+		}
+		rules, err := validateUpstreamCooldownRules(*payload.UpstreamCooldownRules)
+		if err != nil {
+			return err
+		}
+		cfg.CodexKeeper.UpstreamCooldownRules = rules
+	}
 	if err := a.saveConfig(r.Context(), cfg); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, keeperSettingsResponse(cfg))
+	writeJSON(w, http.StatusOK, keeperSettingsResponse(cfg, user))
 	return nil
 }
 

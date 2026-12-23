@@ -318,7 +318,18 @@ func requireSchemaShape(ctx context.Context, db *database.DB) error {
 			return fmt.Errorf("%w: missing schema column %s.%s; run `cpa-helper migrate`", ErrDatabaseNeedsMigration, item.table, item.column)
 		}
 	}
-	return nil
+	// Check the complete restore projection in one round trip. A current migration
+	// version alone does not guarantee that pending cooldowns can be read.
+	rows, err := db.QueryContext(ctx, `
+		SELECT control_id, target_id, target_label, section, rule_order, rule_description,
+		       matched_status_code, matched_keyword, started_at, cooldown_until,
+		       applied, original_excluded_empty, created_at, updated_at
+		FROM codex_keeper_upstream_cooldowns LIMIT 0
+	`)
+	if err != nil {
+		return fmt.Errorf("cannot read codex_keeper_upstream_cooldowns at current schema version: %w", err)
+	}
+	return rows.Close()
 }
 
 func columnExists(ctx context.Context, db *database.DB, table, column string) (bool, error) {

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	backendMigrations "cpa-helper/backend/migrations"
@@ -102,5 +103,34 @@ func TestReadyEndpointReportsMigrationVersion(t *testing.T) {
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("ready status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestStartupRejectsIncompleteUpstreamCooldownSchema(t *testing.T) {
+	t.Setenv("CPA_HELPER_DATABASE_URL", "")
+	t.Setenv("CPA_HELPER_DATA_DIR", t.TempDir())
+	ctx := context.Background()
+	app, err := NewWithOptions(ctx, NewOptions{Migrate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	for _, tc := range []struct{ alter, missing string }{
+		{"RENAME COLUMN original_excluded_empty TO retained_flag", "original_excluded_empty"},
+		{"RENAME TO retained_cooldowns", "codex_keeper_upstream_cooldowns"},
+	} {
+		if _, err := app.db.Exec("ALTER TABLE codex_keeper_upstream_cooldowns " + tc.alter); err != nil {
+			t.Fatal(err)
+		}
+		report, err := CheckStartup(ctx)
+		if report.CurrentVersion != backendMigrations.LatestVersion || err == nil || !strings.Contains(err.Error(), tc.missing) {
+			t.Fatalf("startup with missing %s: report=%+v err=%v", tc.missing, report, err)
+		}
+		recorder := httptest.NewRecorder()
+		app.Routes().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/ready", nil))
+		if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), tc.missing) {
+			t.Fatalf("readiness with missing %s: status=%d body=%s", tc.missing, recorder.Code, recorder.Body.String())
+		}
 	}
 }

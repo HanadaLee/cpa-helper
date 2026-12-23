@@ -795,6 +795,24 @@ function formatRecordCost(record: UsageRecordListItem): string {
   return formatUsd(record.estimated_cost_usd)
 }
 
+function failureStatusCode(record: Pick<UsageRecordListItem, 'failure_status_code' | 'cpa'>): number | null {
+  for (const raw of [record.failure_status_code, record.cpa?.fail?.status_code]) {
+    const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number.NaN
+    if (Number.isInteger(parsed) && parsed >= 400 && parsed <= 599) {
+      return parsed
+    }
+  }
+  return null
+}
+
+function recordResultLabel(record: Pick<UsageRecordListItem, 'failed' | 'failure_status_code' | 'cpa'>): string {
+  if (!record.failed) {
+    return t('成功', 'Success')
+  }
+  const statusCode = failureStatusCode(record)
+  return statusCode === null ? t('失败', 'Failed') : `HTTP ${statusCode}`
+}
+
 function executionLabel(value: string | undefined, labels: Record<string, string>): string {
   if (!value) return ''
   return labels[value] ?? value
@@ -847,7 +865,7 @@ const detailRows = computed(() => {
     { label: t('API KEY 描述', 'API key description'), value: apiKeyDescriptionLabel(record.api_key_description) },
     { label: t('认证类型', 'Auth type'), value: textOrDash(record.auth) },
     { label: t('请求 ID', 'Request ID'), value: textOrDash(record.request_id) },
-    { label: t('结果', 'Result'), value: record.failed ? t('失败', 'Failed') : t('成功', 'Success') },
+    { label: t('结果', 'Result'), value: recordResultLabel(record) },
     { label: t('首字耗时', 'TTFT'), value: formatPositiveLatency(record.ttft_ms) },
     { label: t('总耗时', 'Latency'), value: formatLatency(record.latency_ms) },
     { label: t('输入 Token', 'Input tokens'), value: formatInteger(uncachedInputTokens(record)) },
@@ -980,7 +998,7 @@ onBeforeUnmount(() => {
               <TableHead v-if="!isAccountScope" class="w-[106px]">{{ t('用户昵称', 'User nickname') }}</TableHead>
               <TableHead v-if="isAccountScope" class="w-[110px]">{{ t('KEY 描述', 'Key description') }}</TableHead>
               <TableHead class="w-[144px]">{{ t('模型', 'Model') }}</TableHead>
-              <TableHead class="w-[72px]">{{ t('结果', 'Result') }}</TableHead>
+              <TableHead class="w-[88px]">{{ t('结果', 'Result') }}</TableHead>
               <TableHead class="w-[92px] text-right">{{ t('首字耗时', 'TTFT') }}</TableHead>
               <TableHead class="w-[92px] text-right">{{ t('总耗时', 'Latency') }}</TableHead>
               <TableHead class="w-[86px] text-right">{{ t('输入', 'Input') }}</TableHead>
@@ -1024,7 +1042,7 @@ onBeforeUnmount(() => {
               </TableCell>
               <TableCell>
                 <Badge :variant="record.failed ? 'destructive' : 'secondary'">
-                  {{ record.failed ? t('失败', 'Failed') : t('成功', 'Success') }}
+                  {{ recordResultLabel(record) }}
                 </Badge>
               </TableCell>
               <TableCell class="text-right tabular-nums">{{ formatPositiveLatency(record.ttft_ms) }}</TableCell>

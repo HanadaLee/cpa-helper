@@ -594,21 +594,28 @@ func (a *App) replaceUpstreamSection(w http.ResponseWriter, r *http.Request, sec
 		if err != nil {
 			return err
 		}
+		unlockUpstreamCooldown := a.lockUpstreamCooldownMutation()
 		response, _, err := a.keeperRawRequest(r.Context(), cfg, http.MethodPut,
 			"/v8/management/config/api-keys/"+family, nil, payload, "application/json",
 			time.Duration(cfg.CodexKeeper.CPATimeoutSeconds)*time.Second, cpaConfigMaxBytes, http.Header{"If-Match": {putRevision}})
 		if response != nil && (response.StatusCode == http.StatusPreconditionFailed || response.StatusCode == http.StatusPreconditionRequired) {
+			unlockUpstreamCooldown()
 			if len(removedCredentialIDs) > 0 {
 				a.rollbackResourceGroupUpstreamRemoval(r.Context(), cfg, removedMemberships, removedRules)
 			}
 			return conflictError("CPA 配置已被修改，请重新加载并核对后再保存")
 		}
 		if err != nil {
+			unlockUpstreamCooldown()
 			if len(removedCredentialIDs) > 0 {
 				a.rollbackResourceGroupUpstreamRemoval(r.Context(), cfg, removedMemberships, removedRules)
 			}
 			return err
 		}
+		a.clearUpstreamCooldownsAfterManualMutationLocked(
+			r.Context(), section, native.Groups[family], groups,
+		)
+		unlockUpstreamCooldown()
 		if len(removedCredentialIDs) > 0 {
 			if cleanupErr := a.deleteResourceGroupSyncStatesLocked(r.Context(), resourceGroupTypeUpstream, removedCredentialIDs); cleanupErr != nil {
 				log.Printf("remove resource group upstream sync state failed: %v", cleanupErr)

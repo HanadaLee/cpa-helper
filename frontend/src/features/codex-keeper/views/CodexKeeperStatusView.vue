@@ -157,7 +157,7 @@ interface AccountStatusTag {
   description: string
 }
 type AccountDisplaySize = 50 | 100 | 150 | 200
-type AccountSortKey = 'quotaDay' | 'quotaWeek' | 'provider' | 'status' | 'priority' | 'lastCheckedAt'
+type AccountSortKey = 'quotaDay' | 'provider' | 'status' | 'priority'
 type SortDirection = 'asc' | 'desc'
 type PriorityMode = 'low' | 'high' | 'default' | 'custom'
 type AccountAction = 'toggle' | 'priority' | 'delete' | 'refresh' | 'reset-query' | 'reset-consume'
@@ -225,8 +225,8 @@ const AUTH_FILE_MAX_SIZE = 10 * 1024 * 1024
 const CODEX_FIVE_HOUR_WINDOW_SECONDS = 5 * 60 * 60
 const CODEX_WEEK_WINDOW_SECONDS = 7 * 24 * 60 * 60
 const CODEX_MONTH_WINDOW_SECONDS = 30 * 24 * 60 * 60
-const accountManageTableScrollX = 1308
-const accountReadOnlyTableScrollX = 1264
+const accountManageTableScrollX = 1260
+const accountReadOnlyTableScrollX = 1216
 const KEEPER_STATUS_POLL_INTERVAL_MS = 3000
 const REFRESH_STATUS_POLL_INTERVAL_MS = 1500
 const OAUTH_STATUS_POLL_INTERVAL_MS = 3000
@@ -405,11 +405,6 @@ const priorityFilterOptions = computed<Array<{ label: string; value: PriorityFil
   { label: t('临时降级', 'Temporary Downgrade'), value: 'minusOne' },
   { label: t('手动低优先 <-1', 'Manual Low Priority <-1'), value: 'low' },
 ])
-const quotaSortOptions = computed(() => [
-  { label: t('天', 'Day'), key: 'quotaDay' },
-  { label: t('月/周', 'Month/Week'), key: 'quotaWeek' },
-])
-
 const providerOptions = computed(() =>
   [...new Set(accounts.value.map((item) => item.provider).filter(Boolean))]
     .sort((a, b) => String(a).localeCompare(String(b)))
@@ -530,15 +525,6 @@ const visibleSelectionState = computed<boolean | 'indeterminate'>(() => {
   }
   return visibleSelectedCount.value === selectableVisibleAccounts.value.length ? true : 'indeterminate'
 })
-const activeQuotaSortLabel = computed(() => {
-  if (accountSort.key === 'quotaDay') {
-    return t('天', 'Day')
-  }
-  if (accountSort.key === 'quotaWeek') {
-    return t('月/周', 'Month/Week')
-  }
-  return ''
-})
 const sortDirectionMark = computed(() => (accountSort.direction === 'asc' ? '↑' : '↓'))
 
 function accountPageCount(rowCount: number): number {
@@ -570,11 +556,9 @@ function isAccountDisplaySize(value: unknown): value is AccountDisplaySize {
 function isAccountSortKey(value: unknown): value is AccountSortKey {
   return (
     value === 'quotaDay' ||
-    value === 'quotaWeek' ||
     value === 'provider' ||
     value === 'status' ||
-    value === 'priority' ||
-    value === 'lastCheckedAt'
+    value === 'priority'
   )
 }
 
@@ -799,13 +783,7 @@ function handleAccountPageChange(value: number) {
 }
 
 function defaultSortDirection(key: AccountSortKey): SortDirection {
-  return key === 'priority' || key === 'lastCheckedAt' ? 'desc' : 'asc'
-}
-
-function handleQuotaSortSelect(key: string | number) {
-  if (key === 'quotaDay' || key === 'quotaWeek') {
-    toggleAccountSort(key)
-  }
+  return key === 'priority' ? 'desc' : 'asc'
 }
 
 function toggleAccountSort(key: AccountSortKey) {
@@ -873,7 +851,6 @@ function compareAccountsByActiveSort(left: CodexKeeperAccount, right: CodexKeepe
   let result = 0
   switch (accountSort.key) {
     case 'quotaDay':
-    case 'quotaWeek':
       result = compareNullableNumber(
         quotaSortRemainingPercent(left, accountSort.key),
         quotaSortRemainingPercent(right, accountSort.key),
@@ -888,13 +865,6 @@ function compareAccountsByActiveSort(left: CodexKeeperAccount, right: CodexKeepe
       break
     case 'priority':
       result = compareNullableNumber(accountPriority(left), accountPriority(right), direction)
-      break
-    case 'lastCheckedAt':
-      result = compareNullableNumber(
-        timestampValue(credentialActivityAt(left)),
-        timestampValue(credentialActivityAt(right)),
-        direction,
-      )
       break
     default:
       result = 0
@@ -936,14 +906,6 @@ function compareNullableString(
   }
   const result = left.localeCompare(right)
   return direction === 'asc' ? result : -result
-}
-
-function timestampValue(value: string | null): number | null {
-  if (!value) {
-    return null
-  }
-  const timestamp = new Date(value).getTime()
-  return Number.isNaN(timestamp) ? null : timestamp
 }
 
 function compareAccountFileName(left: CodexKeeperAccount, right: CodexKeeperAccount): number {
@@ -1186,14 +1148,6 @@ function quotaSortRemainingPercent(account: CodexKeeperAccount, key: AccountSort
       return null
     }
     return nullableRemainingQuotaPercent(account.primary_used_percent)
-  }
-  if (key === 'quotaWeek') {
-    if (isFreeQuotaWindow(account) || hasSingleProWeeklyQuotaWindow(account)) {
-      return nullableRemainingQuotaPercent(account.primary_used_percent)
-    }
-    if (isPaidQuotaWindow(account)) {
-      return nullableRemainingQuotaPercent(account.secondary_used_percent)
-    }
   }
   return null
 }
@@ -3290,12 +3244,55 @@ onBeforeUnmount(() => {
     <Card class="account-list-panel">
       <CardHeader class="status-toolbar">
         <div class="toolbar-heading">
-          <div>
+          <div class="toolbar-heading__main">
             <CardTitle>{{ t('凭证列表', 'Credential List') }}</CardTitle>
+            <Badge v-if="activeFilterCount > 0" variant="secondary">
+              {{ t(`已筛选 ${activeFilterCount} 项`, `${activeFilterCount} filters active`) }}
+            </Badge>
           </div>
-          <Badge v-if="activeFilterCount > 0" variant="secondary">
-            {{ t(`已筛选 ${activeFilterCount} 项`, `${activeFilterCount} filters active`) }}
-          </Badge>
+          <div v-if="canManageAccounts" class="account-section-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="!canBulkEnable"
+              @click="confirmToggleSelectedAccounts('enable')"
+            >
+              <Spinner v-if="bulkToggleAction === 'enable'" data-icon="inline-start" />
+              <ShieldCheck v-else data-icon="inline-start" />
+              {{ t('启用', 'Enable') }}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="!canBulkDisable"
+              @click="confirmToggleSelectedAccounts('disable')"
+            >
+              <Spinner v-if="bulkToggleAction === 'disable'" data-icon="inline-start" />
+              <PauseCircle v-else data-icon="inline-start" />
+              {{ t('禁用', 'Disable') }}
+            </Button>
+            <Button
+              v-if="canInspectAccounts"
+              variant="outline"
+              size="sm"
+              :disabled="!canRefreshSelected"
+              @click="refreshSelectedAccounts"
+            >
+              <Spinner v-if="isBulkRefreshing" data-icon="inline-start" />
+              <RefreshCw v-else data-icon="inline-start" />
+              {{ t('刷新', 'Refresh') }}
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              :disabled="!canBulkDelete"
+              @click="openBulkDeleteDialog"
+            >
+              <Spinner v-if="isBulkDeleting" data-icon="inline-start" />
+              <Trash2 v-else data-icon="inline-start" />
+              {{ t('删除', 'Delete') }}
+            </Button>
+          </div>
         </div>
         <div class="filter-grid">
           <InputGroup>
@@ -3325,95 +3322,6 @@ onBeforeUnmount(() => {
 
       <CardContent class="account-list-content">
         <section class="account-section">
-          <div class="account-section-actions-row">
-            <div class="sort-control-row" :aria-label="t('凭证排序', 'Credential Sorting')">
-              <span class="sort-control-label">{{ t('排序', 'Sort') }}</span>
-              <DropdownMenu>
-                <DropdownMenuTrigger as-child>
-                  <Button size="sm" :variant="accountSort.key === 'quotaDay' || accountSort.key === 'quotaWeek' ? 'secondary' : 'outline'">
-                    {{ activeQuotaSortLabel ? t(`额度窗口：${activeQuotaSortLabel} ${sortDirectionMark}`, `Quota Window: ${activeQuotaSortLabel} ${sortDirectionMark}`) : t('额度窗口', 'Quota Window') }}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuItem v-for="option in quotaSortOptions" :key="option.key" @select="handleQuotaSortSelect(option.key)">
-                    {{ option.label }} {{ accountSortMark(option.key as AccountSortKey) }}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button
-                size="sm"
-                :variant="isAccountSortActive('provider') ? 'secondary' : 'outline'"
-                @click="toggleAccountSort('provider')"
-              >
-                {{ t('提供商', 'Provider') }} {{ accountSortMark('provider') }}
-              </Button>
-              <Button
-                size="sm"
-                :variant="isAccountSortActive('status') ? 'secondary' : 'outline'"
-                @click="toggleAccountSort('status')"
-              >
-                {{ t('状态', 'Status') }} {{ accountSortMark('status') }}
-              </Button>
-              <Button
-                size="sm"
-                :variant="isAccountSortActive('priority') ? 'secondary' : 'outline'"
-                @click="toggleAccountSort('priority')"
-              >
-                {{ t('优先级', 'Priority') }} {{ accountSortMark('priority') }}
-              </Button>
-              <Button
-                size="sm"
-                :variant="isAccountSortActive('lastCheckedAt') ? 'secondary' : 'outline'"
-                @click="toggleAccountSort('lastCheckedAt')"
-              >
-                {{ t('最近活动', 'Last Activity') }} {{ accountSortMark('lastCheckedAt') }}
-              </Button>
-            </div>
-            <div v-if="canManageAccounts" class="account-section-actions">
-              <Button
-                variant="outline"
-                size="sm"
-                :disabled="!canBulkEnable"
-                @click="confirmToggleSelectedAccounts('enable')"
-              >
-                <Spinner v-if="bulkToggleAction === 'enable'" data-icon="inline-start" />
-                <ShieldCheck v-else data-icon="inline-start" />
-                {{ t('启用', 'Enable') }}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                :disabled="!canBulkDisable"
-                @click="confirmToggleSelectedAccounts('disable')"
-              >
-                <Spinner v-if="bulkToggleAction === 'disable'" data-icon="inline-start" />
-                <PauseCircle v-else data-icon="inline-start" />
-                {{ t('禁用', 'Disable') }}
-              </Button>
-              <Button
-                v-if="canInspectAccounts"
-                variant="outline"
-                size="sm"
-                :disabled="!canRefreshSelected"
-                @click="refreshSelectedAccounts"
-              >
-                <Spinner v-if="isBulkRefreshing" data-icon="inline-start" />
-                <RefreshCw v-else data-icon="inline-start" />
-                {{ t('刷新', 'Refresh') }}
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                :disabled="!canBulkDelete"
-                @click="openBulkDeleteDialog"
-              >
-                <Spinner v-if="isBulkDeleting" data-icon="inline-start" />
-                <Trash2 v-else data-icon="inline-start" />
-                {{ t('删除', 'Delete') }}
-              </Button>
-            </div>
-          </div>
-
           <div class="account-table-shell">
             <Table class="account-table table-fixed" :style="{ minWidth: `${accountTableScrollX}px` }">
               <TableHeader>
@@ -3427,12 +3335,44 @@ onBeforeUnmount(() => {
                     />
                   </TableHead>
                   <TableHead class="w-[220px]">{{ t('凭证', 'Credential') }}</TableHead>
-                  <TableHead class="w-[104px]">{{ t('提供商', 'Provider') }}</TableHead>
-                  <TableHead class="w-[72px]">{{ t('优先级', 'Priority') }}</TableHead>
-                  <TableHead class="w-[152px]">{{ t('额度窗口', 'Quota Window') }}</TableHead>
+                  <TableHead
+                    class="w-[104px]"
+                    :aria-sort="accountSort.key === 'provider' ? (accountSort.direction === 'asc' ? 'ascending' : 'descending') : undefined"
+                  >
+                    <button type="button" class="account-sort-header" :class="{ 'is-active': isAccountSortActive('provider') }" @click="toggleAccountSort('provider')">
+                      <span>{{ t('提供商', 'Provider') }}</span>
+                      <span v-if="isAccountSortActive('provider')" class="account-sort-mark" aria-hidden="true">{{ accountSortMark('provider') }}</span>
+                    </button>
+                  </TableHead>
+                  <TableHead
+                    class="w-[72px]"
+                    :aria-sort="accountSort.key === 'priority' ? (accountSort.direction === 'asc' ? 'ascending' : 'descending') : undefined"
+                  >
+                    <button type="button" class="account-sort-header" :class="{ 'is-active': isAccountSortActive('priority') }" @click="toggleAccountSort('priority')">
+                      <span>{{ t('优先级', 'Priority') }}</span>
+                      <span v-if="isAccountSortActive('priority')" class="account-sort-mark" aria-hidden="true">{{ accountSortMark('priority') }}</span>
+                    </button>
+                  </TableHead>
+                  <TableHead
+                    class="w-[152px]"
+                    :aria-sort="accountSort.key === 'quotaDay' ? (accountSort.direction === 'asc' ? 'ascending' : 'descending') : undefined"
+                  >
+                    <button type="button" class="account-sort-header" :class="{ 'is-active': isAccountSortActive('quotaDay') }" @click="toggleAccountSort('quotaDay')">
+                      <span>{{ t('额度窗口', 'Quota Window') }}</span>
+                      <span v-if="isAccountSortActive('quotaDay')" class="account-sort-mark" aria-hidden="true">{{ accountSortMark('quotaDay') }}</span>
+                    </button>
+                  </TableHead>
                   <TableHead class="w-[144px]">{{ t('重置时间', 'Reset Time') }}</TableHead>
-                  <TableHead class="w-[352px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
-                  <TableHead class="w-[176px]">{{ t('健康状态', 'Health') }}</TableHead>
+                  <TableHead class="w-[304px]">{{ t('窗口用量', 'Window Usage') }}</TableHead>
+                  <TableHead
+                    class="w-[176px]"
+                    :aria-sort="accountSort.key === 'status' ? (accountSort.direction === 'asc' ? 'ascending' : 'descending') : undefined"
+                  >
+                    <button type="button" class="account-sort-header" :class="{ 'is-active': isAccountSortActive('status') }" @click="toggleAccountSort('status')">
+                      <span>{{ t('健康状态', 'Health') }}</span>
+                      <span v-if="isAccountSortActive('status')" class="account-sort-mark" aria-hidden="true">{{ accountSortMark('status') }}</span>
+                    </button>
+                  </TableHead>
                   <TableHead class="w-[44px]"><span class="sr-only">{{ t('操作', 'Actions') }}</span></TableHead>
                 </TableRow>
               </TableHeader>
@@ -4468,6 +4408,14 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.toolbar-heading__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .toolbar-title {
   margin: 0;
   color: var(--foreground);
@@ -4483,22 +4431,6 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.sort-control-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.sort-control-label {
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
 .account-list-content {
   padding: 0;
 }
@@ -4507,15 +4439,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 12px;
   padding: 0 16px;
-}
-
-.account-section-actions-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 14px;
-  min-width: 0;
 }
 
 .account-section-actions {
@@ -4543,6 +4466,37 @@ onBeforeUnmount(() => {
 
 .account-table-shell thead th {
   white-space: nowrap;
+}
+
+.account-sort-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.account-sort-header:hover,
+.account-sort-header.is-active {
+  color: var(--primary);
+}
+
+.account-sort-header:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.account-sort-mark {
+  flex: 0 0 auto;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
 }
 
 .account-table-shell tbody td {
@@ -5341,10 +5295,6 @@ onBeforeUnmount(() => {
   .filter-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .sort-control-row {
-    justify-content: flex-start;
-  }
 }
 
 @media (max-width: 560px) {
@@ -5370,8 +5320,7 @@ onBeforeUnmount(() => {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .toolbar-heading,
-  .account-section-actions-row {
+  .toolbar-heading {
     align-items: flex-start;
     flex-direction: column;
   }
@@ -5379,10 +5328,6 @@ onBeforeUnmount(() => {
   .account-section-actions {
     width: 100%;
     justify-content: flex-start;
-  }
-
-  .sort-control-row {
-    width: 100%;
   }
 
   .filter-grid {

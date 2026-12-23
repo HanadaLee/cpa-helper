@@ -1257,6 +1257,17 @@ test('upstream list mirrors credential toolbar and filters by upstream type', as
 
   await page.goto('/admin/upstreams')
   await expect(page.getByText('上游列表', { exact: true })).toBeVisible()
+  const upstreamToolbar = page.locator('.provider-list-header')
+  const upstreamActions = upstreamToolbar.locator('.provider-list-heading .provider-bulk-actions')
+  const upstreamFilters = upstreamToolbar.locator('.provider-filter-grid')
+  await expect(upstreamActions).toBeVisible()
+  await expect(upstreamToolbar.locator('.provider-result-count')).toHaveCount(0)
+  await expect(page.getByText('已选择 0 个上游', { exact: true })).toHaveCount(0)
+  const upstreamActionsBox = await upstreamActions.boundingBox()
+  const upstreamFiltersBox = await upstreamFilters.boundingBox()
+  expect(upstreamActionsBox).not.toBeNull()
+  expect(upstreamFiltersBox).not.toBeNull()
+  expect(upstreamActionsBox!.y + upstreamActionsBox!.height).toBeLessThanOrEqual(upstreamFiltersBox!.y + 1)
   const headers = page.locator('.upstream-workbench thead th')
   const headerTexts = (await headers.allTextContents()).map(text => text.trim()).filter(Boolean)
   expect(headerTexts.indexOf('优先级')).toBeLessThan(headerTexts.indexOf('用量'))
@@ -1335,7 +1346,7 @@ test('upstream list supports bulk enable, disable and delete across sections', a
   for (const write of writes) {
     for (const item of write.items) expect(item['excluded-models']).toContain('*')
   }
-  await expect(page.getByText('已选择 0 个上游', { exact: true })).toBeVisible()
+  await expect(page.getByText('已选择 0 个上游', { exact: true })).toHaveCount(0)
 
   await page.getByRole('checkbox', { name: '选择当前列表上游', exact: true }).click()
   await bulkActions.getByRole('button', { name: '启用', exact: true }).click()

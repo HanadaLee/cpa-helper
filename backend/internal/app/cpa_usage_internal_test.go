@@ -37,7 +37,7 @@ func TestCPACoreManagedCredentialsDoNotOverwriteLegacyQuotaState(t *testing.T) {
 
 func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) {
 	a := newQuotaTestApp(t)
-	raw := []byte(`{"api_key":"synthetic-key","provider":"codex","model":"test","request_service_tier":"priority","effective_service_tier":"default","diagnostics_id":"diag-1","diagnostics_instance_id":"core-1","cache_observation":{"version":1,"read":{"state":"present","value":0},"write":{"state":"absent"}},"execution":{"request_kind":"compaction","client_transport":"websocket","compaction_mode":"cpa","summary_model":"gpt-5-mini","planning_requests":0,"inference_requests":2},"execution_id":"execution-fixture","session_id":"session-fixture","ttfb_ms":5,"tokens":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
+	raw := []byte(`{"api_key":"synthetic-key","provider":"codex","model":"test","request_service_tier":"priority","effective_service_tier":"default","diagnostics_id":"diag-1","diagnostics_instance_id":"core-1","fail":{"status_code":429,"body":"rate limited"},"cache_observation":{"version":1,"read":{"state":"present","value":0},"write":{"state":"absent"}},"execution":{"request_kind":"compaction","client_transport":"websocket","compaction_mode":"cpa","summary_model":"gpt-5-mini","planning_requests":0,"inference_requests":2},"execution_id":"execution-fixture","session_id":"session-fixture","ttfb_ms":5,"tokens":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
 	record, created, err := a.saveUsageMessage(context.Background(), raw)
 	if err != nil || !created {
 		t.Fatalf("save: created=%v err=%v", created, err)
@@ -61,6 +61,10 @@ func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) 
 	if detail["execution_id"] != "execution-fixture" {
 		t.Fatal("execution ID not exposed")
 	}
+	failure, ok := detail["fail"].(map[string]any)
+	if !ok || failure["status_code"] != float64(429) {
+		t.Fatalf("failure status code not preserved: %#v", detail["fail"])
+	}
 	execution, ok := detail["execution"].(map[string]any)
 	if !ok || execution["request_kind"] != "compaction" || execution["client_transport"] != "websocket" ||
 		execution["compaction_mode"] != "cpa" || execution["summary_model"] != "gpt-5-mini" ||
@@ -81,6 +85,56 @@ func TestCPAUsageMetadataPersistsWithoutChangingHistoricalCharges(t *testing.T) 
 	items, err := a.pagedUsageRecords(context.Background(), UsageFilters{}, 1, 10)
 	if err != nil || len(items) != 1 || items[0].CPAMetadataJSON != loaded.CPAMetadataJSON {
 		t.Fatalf("paged metadata: count=%d err=%v", len(items), err)
+	}
+}
+
+func TestUsageFailureStatusCode(t *testing.T) {
+	tests := []struct {
+		name   string
+		record UsageRecord
+		want   int
+	}{
+		{
+			name:   "Core metadata failure code",
+			record: UsageRecord{Failed: true, CPAMetadataJSON: `{"fail":{"status_code":429}}`, RawJSON: `{}`},
+			want:   429,
+		},
+		{
+			name:   "raw failure code when metadata has no failure",
+			record: UsageRecord{Failed: true, CPAMetadataJSON: `{"accounting_version":3}`, RawJSON: `{"fail":{"status_code":503}}`},
+			want:   503,
+		},
+		{
+			name:   "legacy top-level status code",
+			record: UsageRecord{Failed: true, CPAMetadataJSON: `{}`, RawJSON: `{"status_code":"502"}`},
+			want:   502,
+		},
+		{
+			name:   "successful status is not a failure code",
+			record: UsageRecord{Failed: true, CPAMetadataJSON: `{"fail":{"status_code":200}}`},
+		},
+		{
+			name:   "unparseable status is ignored",
+			record: UsageRecord{Failed: true, CPAMetadataJSON: `{"fail":{"status_code":"rate_limited"}}`},
+		},
+		{
+			name:   "successful record has no failure code",
+			record: UsageRecord{Failed: false, CPAMetadataJSON: `{"fail":{"status_code":503}}`},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := usageFailureStatusCode(test.record)
+			if test.want == 0 {
+				if got != nil {
+					t.Fatalf("usageFailureStatusCode() = %d, want nil", *got)
+				}
+				return
+			}
+			if got == nil || *got != test.want {
+				t.Fatalf("usageFailureStatusCode() = %v, want %d", got, test.want)
+			}
+		})
 	}
 }
 

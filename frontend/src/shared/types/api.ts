@@ -253,6 +253,23 @@ export interface CodexKeeperCooldownRule {
   description: string
 }
 
+export interface CodexKeeperUpstreamCooldownRule {
+  status_code: number
+  keywords: string[]
+  duration_minutes: number
+  description: string
+  target_ids: string[]
+}
+
+export interface CodexKeeperUpstreamCooldownTarget {
+  id: string
+  section: string
+  name: string
+  key_hint: string
+  base_url: string
+  disabled: boolean
+}
+
 export interface CodexKeeperSettings {
   reset_credit_lead_minutes: number
   cliaproxy_url: string
@@ -271,6 +288,7 @@ export interface CodexKeeperSettings {
   auto_start_daemon: boolean
   priority_rules: CodexKeeperPriorityRule[]
   cooldown_rules: CodexKeeperCooldownRule[]
+  upstream_cooldown_rules?: CodexKeeperUpstreamCooldownRule[]
 }
 
 export interface CodexKeeperSettingsUpdatePayload {
@@ -288,6 +306,7 @@ export interface CodexKeeperSettingsUpdatePayload {
   auto_start_daemon?: boolean
   priority_rules?: CodexKeeperPriorityRule[]
   cooldown_rules?: CodexKeeperCooldownRule[]
+  upstream_cooldown_rules?: CodexKeeperUpstreamCooldownRule[]
 }
 
 export interface CodexKeeperCronPreviewPayload {
@@ -773,9 +792,16 @@ export interface UsageRecordListItem {
     ttfa_ms?: number
     image_count?: number
     web_search_requests?: number
-    fail?: { status_code?: number; message?: string }
+    fail?: {
+      status_code?: number | string
+      statusCode?: number | string
+      body?: string
+      code?: string
+      message?: string
+    }
     [key: string]: unknown
   } | null
+  failure_status_code?: number | null
   id: number
   timestamp: string
   api_key_description: string | null

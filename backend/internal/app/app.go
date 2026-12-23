@@ -87,6 +87,8 @@ type App struct {
 	quotaMaintenanceCancel    context.CancelFunc
 	quotaMaintenanceDone      chan struct{}
 	resourceGroupMu           sync.Mutex
+	upstreamCooldownMu        sync.Mutex
+	upstreamCooldownFences    map[string]time.Time
 	accessBootstrapMu         sync.Mutex
 	accessSyncCancel          context.CancelFunc
 	accessSyncDone            chan struct{}
@@ -592,19 +594,20 @@ type CollectorConfig struct {
 }
 
 type KeeperConfig struct {
-	ResetCreditLeadMinutes            int                  `json:"reset_credit_lead_minutes"`
-	ScheduleCron                      string               `json:"schedule_cron"`
-	QuotaThreshold                    int                  `json:"quota_threshold"`
-	UsageTimeoutSeconds               int                  `json:"usage_timeout_seconds"`
-	CPATimeoutSeconds                 int                  `json:"cpa_timeout_seconds"`
-	MaxRetries                        int                  `json:"max_retries"`
-	WorkerThreads                     int                  `json:"worker_threads"`
-	ConditionalRefreshIntervalSeconds int                  `json:"conditional_refresh_interval_seconds"`
-	AccountRefreshCacheMinutes        int                  `json:"account_refresh_cache_minutes"`
-	DryRun                            bool                 `json:"dry_run"`
-	EnableCredentialWebsockets        bool                 `json:"enable_credential_websockets"`
-	AutoStartDaemon                   bool                 `json:"auto_start_daemon"`
-	CooldownRules                     []KeeperCooldownRule `json:"cooldown_rules"`
+	ResetCreditLeadMinutes            int                    `json:"reset_credit_lead_minutes"`
+	ScheduleCron                      string                 `json:"schedule_cron"`
+	QuotaThreshold                    int                    `json:"quota_threshold"`
+	UsageTimeoutSeconds               int                    `json:"usage_timeout_seconds"`
+	CPATimeoutSeconds                 int                    `json:"cpa_timeout_seconds"`
+	MaxRetries                        int                    `json:"max_retries"`
+	WorkerThreads                     int                    `json:"worker_threads"`
+	ConditionalRefreshIntervalSeconds int                    `json:"conditional_refresh_interval_seconds"`
+	AccountRefreshCacheMinutes        int                    `json:"account_refresh_cache_minutes"`
+	DryRun                            bool                   `json:"dry_run"`
+	EnableCredentialWebsockets        bool                   `json:"enable_credential_websockets"`
+	AutoStartDaemon                   bool                   `json:"auto_start_daemon"`
+	CooldownRules                     []KeeperCooldownRule   `json:"cooldown_rules"`
+	UpstreamCooldownRules             []UpstreamCooldownRule `json:"upstream_cooldown_rules"`
 }
 
 type PricingSyncProxyConfig struct {
@@ -681,6 +684,7 @@ func defaultConfig() (AppConfig, error) {
 			EnableCredentialWebsockets:        false,
 			AutoStartDaemon:                   false,
 			CooldownRules:                     []KeeperCooldownRule{},
+			UpstreamCooldownRules:             []UpstreamCooldownRule{},
 		},
 		CodexKeeperPriorityRule: clonePriorityRules(defaultKeeperPriorityRules),
 		PricingSyncProxy: PricingSyncProxyConfig{
@@ -826,6 +830,7 @@ func normalizeKeeperConfig(cfg KeeperConfig) KeeperConfig {
 	}
 	cfg.AccountRefreshCacheMinutes = maxInt(cfg.AccountRefreshCacheMinutes, 1, 10)
 	cfg.CooldownRules = normalizeKeeperCooldownRules(cfg.CooldownRules)
+	cfg.UpstreamCooldownRules = normalizeUpstreamCooldownRules(cfg.UpstreamCooldownRules)
 	return cfg
 }
 

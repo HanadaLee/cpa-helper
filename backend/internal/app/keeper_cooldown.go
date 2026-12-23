@@ -57,6 +57,9 @@ type keeperCooldownState struct {
 type keeperUsageFailure struct {
 	AuthName   string
 	AuthIndex  string
+	Provider   string
+	Auth       string
+	SourceKey  string
 	StatusCode int
 	MatchText  string
 }
@@ -69,6 +72,7 @@ type keeperCooldownTarget struct {
 type KeeperCooldownRunner struct {
 	app              *App
 	events           chan keeperCooldownEvent
+	upstreamEvents   chan upstreamCooldownEvent
 	mu               sync.Mutex
 	cancel           context.CancelFunc
 	done             chan struct{}
@@ -191,9 +195,25 @@ func parseKeeperUsageFailure(raw []byte) (keeperUsageFailure, bool) {
 	if len(parts) == 0 {
 		return keeperUsageFailure{}, false
 	}
+	normalized, _ := normalizeUsage(raw)
+	auth := ""
+	provider := ""
+	sourceKey := ""
+	if normalized.Auth != nil {
+		auth = strings.TrimSpace(*normalized.Auth)
+	}
+	if normalized.Provider != nil {
+		provider = strings.TrimSpace(*normalized.Provider)
+	}
+	if hash := usageSourceKey(normalized.Source); hash != nil {
+		sourceKey = *hash
+	}
 	return keeperUsageFailure{
 		AuthName:   keeperUsageString(findFirst(root, "auth_name", "authName")),
 		AuthIndex:  keeperUsageString(findFirst(root, "auth_index", "authIndex")),
+		Provider:   provider,
+		Auth:       auth,
+		SourceKey:  sourceKey,
 		StatusCode: statusCode,
 		MatchText:  strings.ToLower(strings.Join(parts, "\n")),
 	}, true
@@ -217,6 +237,7 @@ func NewKeeperCooldownRunner(app *App) *KeeperCooldownRunner {
 	return &KeeperCooldownRunner{
 		app:              app,
 		events:           make(chan keeperCooldownEvent, keeperCooldownEventBuffer),
+		upstreamEvents:   make(chan upstreamCooldownEvent, keeperCooldownEventBuffer),
 		lastRestoreError: map[string]string{},
 	}
 }
@@ -272,6 +293,17 @@ func (r *KeeperCooldownRunner) Enqueue(event keeperCooldownEvent) {
 	}
 }
 
+func (r *KeeperCooldownRunner) EnqueueUpstream(event upstreamCooldownEvent) {
+	if r == nil {
+		return
+	}
+	select {
+	case r.upstreamEvents <- event:
+	default:
+		log.Printf("upstream cooldown event queue full; dropping event for auth_index=%s", event.AuthIndex)
+	}
+}
+
 func (r *KeeperCooldownRunner) loop(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	r.restoreExpired(ctx, time.Now())
@@ -285,6 +317,10 @@ func (r *KeeperCooldownRunner) loop(ctx context.Context, done chan struct{}) {
 			if err := r.app.processKeeperCooldownEvent(ctx, event); err != nil && ctx.Err() == nil {
 				r.app.logKeeperCooldown("凭证冷却执行失败：" + err.Error())
 			}
+		case event := <-r.upstreamEvents:
+			if err := r.app.processUpstreamCooldownEvent(ctx, event); err != nil && ctx.Err() == nil {
+				r.app.logKeeperCooldown("上游冷却执行失败：" + err.Error())
+			}
 		case now := <-ticker.C:
 			r.restoreExpired(ctx, now)
 		}
@@ -296,6 +332,12 @@ func (r *KeeperCooldownRunner) restoreExpired(ctx context.Context, now time.Time
 		return
 	}
 	failures := r.app.restoreExpiredKeeperCooldowns(ctx, now)
+	for name, err := range r.app.restoreExpiredUpstreamCooldowns(ctx, now) {
+		if failures == nil {
+			failures = map[string]error{}
+		}
+		failures[name] = err
+	}
 	for name, err := range failures {
 		message := err.Error()
 		if r.lastRestoreError[name] != message {
@@ -319,25 +361,33 @@ func (a *App) logKeeperCooldown(message string) {
 }
 
 func (a *App) enqueueKeeperCooldownUsage(cfg AppConfig, raw string) {
-	if a == nil || a.keeperCooldowns == nil || len(cfg.CodexKeeper.CooldownRules) == 0 || strings.TrimSpace(raw) == "" {
+	if a == nil || a.keeperCooldowns == nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	if len(cfg.CodexKeeper.CooldownRules) == 0 && len(cfg.CodexKeeper.UpstreamCooldownRules) == 0 {
 		return
 	}
 	failure, ok := parseKeeperUsageFailure([]byte(raw))
 	if !ok {
 		return
 	}
-	rule, index, keyword, ok := matchKeeperCooldownRule(cfg.CodexKeeper.CooldownRules, failure)
-	if !ok {
+	if len(cfg.CodexKeeper.UpstreamCooldownRules) > 0 {
+		a.enqueueUpstreamCooldownUsage(cfg, failure)
+	}
+	if len(cfg.CodexKeeper.CooldownRules) == 0 {
 		return
 	}
-	a.keeperCooldowns.Enqueue(keeperCooldownEvent{
-		AuthName:   failure.AuthName,
-		AuthIndex:  failure.AuthIndex,
-		StatusCode: failure.StatusCode,
-		RuleIndex:  index,
-		Rule:       rule,
-		Keyword:    keyword,
-	})
+	rule, index, keyword, ok := matchKeeperCooldownRule(cfg.CodexKeeper.CooldownRules, failure)
+	if ok {
+		a.keeperCooldowns.Enqueue(keeperCooldownEvent{
+			AuthName:   failure.AuthName,
+			AuthIndex:  failure.AuthIndex,
+			StatusCode: failure.StatusCode,
+			RuleIndex:  index,
+			Rule:       rule,
+			Keyword:    keyword,
+		})
+	}
 }
 
 func resolveKeeperCooldownTarget(authFiles []map[string]any, authName, authIndex string) (keeperCooldownTarget, bool) {

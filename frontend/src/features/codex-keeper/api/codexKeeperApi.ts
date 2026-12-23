@@ -16,6 +16,7 @@ import type {
   CodexKeeperSettings,
   CodexKeeperSettingsUpdatePayload,
   CodexKeeperStatus,
+  CodexKeeperUpstreamCooldownTarget,
   CredentialOAuthProvider,
 } from '@/shared/types/api'
 
@@ -97,6 +98,10 @@ export function updateCodexKeeperSettings(
   payload: CodexKeeperSettingsUpdatePayload,
 ): Promise<CodexKeeperSettings> {
   return apiClient.put<CodexKeeperSettings>('/codex-keeper/settings', payload)
+}
+
+export function getCodexKeeperUpstreamCooldownTargets(): Promise<{ targets: CodexKeeperUpstreamCooldownTarget[] }> {
+  return apiClient.get<{ targets: CodexKeeperUpstreamCooldownTarget[] }>('/codex-keeper/upstream-cooldown-targets')
 }
 
 export function previewCodexKeeperSchedule(

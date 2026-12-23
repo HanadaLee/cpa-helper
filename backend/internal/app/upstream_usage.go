@@ -106,6 +106,7 @@ func upstreamUsageRecordMetrics(record UsageRecord) upstreamUsageRow {
 type upstreamUsageAccumulator struct {
 	row              *upstreamUsageRow
 	expectedProvider string
+	cooldownTargets  []upstreamCooldownUsageTarget
 	trends           map[string]*upstreamUsageTrend
 	models           map[string]*upstreamUsageModel
 }
@@ -285,6 +286,7 @@ func newUpstreamUsageCatalog(snapshot upstreamSectionsSnapshot) *upstreamUsageCa
 			}
 			sourceKeys := upstreamUsageSourceKeys(section, item)
 			rows[i].SourceKeys = sortedUpstreamUsageKeys(sourceKeys)
+			acc.cooldownTargets = upstreamCooldownTargetsForItem(section, item, i)
 			if len(rows[i].SourceKeys) == 1 {
 				rows[i].SourceKey = rows[i].SourceKeys[0]
 			}

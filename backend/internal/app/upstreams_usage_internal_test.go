@@ -836,3 +836,98 @@ func TestUpstreamUsageMarksRangeOutsideRetentionPartial(t *testing.T) {
 		})
 	}
 }
+
+func TestUpstreamUsageSurvivesDisableAndReenable(t *testing.T) {
+	for _, engine := range []string{"sqlite", "postgres"} {
+		t.Run(engine, func(t *testing.T) {
+			groups := upstreamUsageTestFixture()
+			a, h, admin, _ := newUpstreamUsageTestEnvironment(t, engine, groups)
+			start := time.Now().In(appTimeLocation).Truncate(time.Hour).Add(-3 * time.Hour)
+			const provider = "openai-compatible-team relay"
+			for i, seed := range []upstreamUsageTestSeed{
+				{Provider: provider, Auth: "api_key", AuthIndex: "idx-compat-one", Source: "compat-secret-one"},
+				{Provider: provider, Auth: "apikey", AuthIndex: "idx-compat-two", Source: "compat-secret-two", Failed: true},
+				{Provider: "codex", Auth: "api-key", AuthIndex: "idx-codex-a", Source: "codex-secret-a"},
+				{Provider: provider, Auth: "oauth", AuthIndex: "oauth-account", Source: "compat-secret-one"},
+				{Provider: "other", Auth: "apikey", AuthIndex: "foreign-index", Source: "compat-secret-one"},
+				{Provider: provider, Auth: "apikey", AuthIndex: "removed-index", Source: "removed-key"},
+			} {
+				seed.Timestamp = start.Add(time.Duration(i+1) * time.Minute)
+				seed.Dedupe = seed.AuthIndex
+				seed.Model = "sample"
+				seed.InputTokens = 11
+				seed.TotalTokens = 11
+				seed.BaseCostUSD = .25
+				insertUpstreamUsageForTest(t, a, seed)
+			}
+			readRows := func() map[string][]upstreamUsageTestRow {
+				got, _ := getUpstreamUsageForTest(t, h, admin, start, start.Add(time.Hour))
+				return got.Sections
+			}
+			before := readRows()
+			assertUpstreamUsageRow(t, before["openai-compatibility"][0], 2, 1, 22, 0, 0, 0, 22, .5, 0, false)
+			assertUpstreamUsageRow(t, before["codex-api-key"][0], 1, 0, 11, 0, 0, 0, 11, .25, 0, false)
+			compat := groups["openai-compatibility"].([]any)[0].(map[string]any)
+			codex := groups["codex"].([]any)[0].(map[string]any)["keys"].([]any)[0].(map[string]any)
+			compat["disabled"] = true
+			codex["excluded-models"] = []string{"*"}
+			keys := []map[string]any{codex}
+			for _, key := range compat["keys"].([]any) {
+				keys = append(keys, key.(map[string]any))
+			}
+			indexes := make([]any, len(keys))
+			for i, key := range keys {
+				indexes[i] = key["auth_index"]
+				delete(key, "auth_index")
+			}
+			check := func(stage string) {
+				t.Helper()
+				got := readRows()
+				if !reflect.DeepEqual(before, got) {
+					t.Errorf("%s: compat=%+v codex=%+v", stage, got["openai-compatibility"][0], got["codex-api-key"][0])
+				}
+			}
+			check("disabled raw")
+			if rollUpstreamUsageForTest(t, a) == 0 {
+				t.Fatal("no records rolled up")
+			}
+			check("disabled hourly")
+			for i, key := range keys {
+				key["auth_index"] = indexes[i]
+			}
+			delete(compat, "disabled")
+			delete(codex, "excluded-models")
+			check("enabled again")
+		})
+	}
+}
+
+func TestUpstreamUsageDisabledSourceIsolation(t *testing.T) {
+	const section = "codex-api-key"
+	shared := "shared-api-key"
+	c := newUpstreamUsageCatalog(upstreamSectionsSnapshot{Sections: map[string][]any{
+		section: {
+			map[string]any{"api-key": shared, "excluded-models": []any{"*"}},
+			map[string]any{"api-key": shared, "auth-index": "current"},
+		},
+		"openai-compatibility": {map[string]any{"name": "keyless", "disabled": true}},
+	}})
+	sample := upstreamUsageSample{authIndex: "previous", auth: "apikey", provider: "codex", sourceKey: *usageSourceKey(&shared)}
+	if c.resolveUsage(sample) != nil || !c.rows[section][0].Ambiguous || c.rows[section][1].Ambiguous {
+		t.Fatal("shared source was not isolated")
+	}
+	sample.authIndex = "current"
+	if got := c.resolveUsage(sample); got == nil || got.row != &c.rows[section][1] {
+		t.Fatal("known index did not win")
+	}
+	sample.provider = "openai-compatible-keyless"
+	sample.authIndex = "old-keyless"
+	sample.sourceKey = ""
+	if c.resolveUsage(sample) == nil || c.resolve(sample) != nil {
+		t.Fatal("keyless group fallback must be reporting only")
+	}
+	sample.auth = "oauth"
+	if c.resolveUsage(sample) != nil {
+		t.Fatal("assigned OAuth usage to a keyless group")
+	}
+}

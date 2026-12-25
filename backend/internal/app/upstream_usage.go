@@ -104,19 +104,25 @@ func upstreamUsageRecordMetrics(record UsageRecord) upstreamUsageRow {
 }
 
 type upstreamUsageAccumulator struct {
-	row              *upstreamUsageRow
-	expectedProvider string
-	cooldownTargets  []upstreamCooldownUsageTarget
-	trends           map[string]*upstreamUsageTrend
-	models           map[string]*upstreamUsageModel
+	row               *upstreamUsageRow
+	expectedProvider  string
+	disabledUnindexed bool
+	cooldownTargets   []upstreamCooldownUsageTarget
+	trends            map[string]*upstreamUsageTrend
+	models            map[string]*upstreamUsageModel
 }
 
 type upstreamUsageCatalog struct {
-	rows         map[string][]upstreamUsageRow
-	accumulators []*upstreamUsageAccumulator
-	byAuthIndex  map[string][]*upstreamUsageAccumulator
-	byProvider   map[string][]*upstreamUsageAccumulator
-	bySourceKey  map[string][]*upstreamUsageAccumulator
+	rows               map[string][]upstreamUsageRow
+	accumulators       []*upstreamUsageAccumulator
+	byAuthIndex        map[string][]*upstreamUsageAccumulator
+	byProvider         map[string][]*upstreamUsageAccumulator
+	bySourceKey        map[string][]*upstreamUsageAccumulator
+	byHistoricalSource map[upstreamHistoryKey][]*upstreamUsageAccumulator
+}
+
+type upstreamHistoryKey struct {
+	provider, source string
 }
 
 type upstreamUsageSample struct {
@@ -262,10 +268,11 @@ func upstreamSectionsRevision(sections map[string][]any) string {
 
 func newUpstreamUsageCatalog(snapshot upstreamSectionsSnapshot) *upstreamUsageCatalog {
 	catalog := &upstreamUsageCatalog{
-		rows:        make(map[string][]upstreamUsageRow, len(upstreamSectionNames)),
-		byAuthIndex: map[string][]*upstreamUsageAccumulator{},
-		byProvider:  map[string][]*upstreamUsageAccumulator{},
-		bySourceKey: map[string][]*upstreamUsageAccumulator{},
+		rows:               make(map[string][]upstreamUsageRow, len(upstreamSectionNames)),
+		byAuthIndex:        map[string][]*upstreamUsageAccumulator{},
+		byProvider:         map[string][]*upstreamUsageAccumulator{},
+		bySourceKey:        map[string][]*upstreamUsageAccumulator{},
+		byHistoricalSource: make(map[upstreamHistoryKey][]*upstreamUsageAccumulator),
 	}
 	for _, section := range upstreamSectionNames {
 		items := snapshot.Sections[section]
@@ -324,6 +331,13 @@ func newUpstreamUsageCatalog(snapshot upstreamSectionsSnapshot) *upstreamUsageCa
 				catalog.byProvider[acc.expectedProvider] = appendUniqueUpstreamUsageAccumulator(
 					catalog.byProvider[acc.expectedProvider], acc,
 				)
+			}
+			// Include indexed peers in collision checks, even though only disabled
+			// rows without a live index can receive historical samples.
+			acc.disabledUnindexed = len(authIndexes) == 0 && upstreamCooldownItemDisabled(section, item)
+			for source := range sourceKeys {
+				key := upstreamHistoryKey{acc.expectedProvider, source}
+				catalog.byHistoricalSource[key] = append(catalog.byHistoricalSource[key], acc)
 			}
 			// Hash fallback is limited to unindexed rows. An indexed native row
 			// must never collapse a different endpoint that reuses an API key.
@@ -485,6 +499,40 @@ func (c *upstreamUsageCatalog) resolve(sample upstreamUsageSample) *upstreamUsag
 			if len(refs) > 1 {
 				markUpstreamUsageAmbiguous(refs)
 			}
+		}
+	}
+	return nil
+}
+
+// resolveUsage is only for reporting. Never use a historical identity to
+// authorize a cooldown mutation. Core omits auth indexes for disabled groups.
+func (c *upstreamUsageCatalog) resolveUsage(sample upstreamUsageSample) *upstreamUsageAccumulator {
+	index := normalizeUpstreamUsageAuthIndex(sample.authIndex)
+	if index == "" || len(c.byAuthIndex[index]) != 0 {
+		return c.resolve(sample)
+	}
+	if isOAuthUpstreamAuth(sample.auth) {
+		return nil
+	}
+	provider := normalizeUpstreamProvider(sample.provider)
+	if provider == "" {
+		return nil
+	}
+	// Keyless OpenAI-compatible groups have only the provider to identify them.
+	if rows := c.byProvider[provider]; len(rows) == 1 && rows[0].disabledUnindexed && len(rows[0].row.SourceKeys) == 0 {
+		return rows[0]
+	}
+	if !isAPIKeyAuth(&sample.auth) {
+		return nil
+	}
+	key := upstreamHistoryKey{provider, normalizeUpstreamSourceKey(sample.sourceKey)}
+	refs := c.byHistoricalSource[key]
+	for _, ref := range refs {
+		if ref.disabledUnindexed {
+			if len(refs) == 1 {
+				return ref
+			}
+			ref.row.Ambiguous = true
 		}
 	}
 	return nil
@@ -755,7 +803,7 @@ func walkUpstreamUsageRaw(ctx context.Context, queryer upstreamUsageQueryer, cat
 		if err != nil {
 			return err
 		}
-		if accumulator := catalog.resolve(sample); accumulator != nil {
+		if accumulator := catalog.resolveUsage(sample); accumulator != nil {
 			accumulator.add(sample, trendFilters)
 		}
 	}
@@ -838,7 +886,7 @@ func walkUpstreamUsageRollups(ctx context.Context, queryer upstreamUsageQueryer,
 			model:     model.String,
 			metrics:   metrics,
 		}
-		if accumulator := catalog.resolve(sample); accumulator != nil {
+		if accumulator := catalog.resolveUsage(sample); accumulator != nil {
 			accumulator.add(sample, trendFilters)
 		}
 	}

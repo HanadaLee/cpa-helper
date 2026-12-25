@@ -1988,6 +1988,14 @@ void loadTagMemberships()
                         </span>
                         <span
                           class="upstream-usage-chip"
+                          :class="{ 'is-danger': (usageForRow(row)?.failed_records ?? 0) > 0 }"
+                          :title="formatInteger(usageForRow(row)?.failed_records ?? 0)"
+                        >
+                          <span class="upstream-usage-chip-label">{{ t('失败', 'Failed') }}</span>
+                          <strong class="upstream-usage-chip-value">{{ formatInteger(usageForRow(row)?.failed_records ?? 0) }}</strong>
+                        </span>
+                        <span
+                          class="upstream-usage-chip"
                           :title="formatInteger(usageForRow(row)?.total_tokens ?? 0)"
                         >
                           <span class="upstream-usage-chip-label">Tokens</span>
@@ -2004,16 +2012,9 @@ void loadTagMemberships()
                           <strong class="upstream-usage-chip-value"><MoneyAmount :value="usageForRow(row)?.base_cost_usd" :digits="2" /></strong>
                         </span>
                       </div>
-                      <div
-                        v-if="(usageForRow(row)?.failed_records ?? 0) > 0 || (usageForRow(row)?.unpriced_records ?? 0) > 0"
-                        class="upstream-usage-notes"
-                      >
-                        <span v-if="(usageForRow(row)?.failed_records ?? 0) > 0" class="is-danger">
-                          {{ t(`失败 ${formatInteger(usageForRow(row)?.failed_records ?? 0)}`, `${formatInteger(usageForRow(row)?.failed_records ?? 0)} failed`) }}
-                        </span>
+                      <div v-if="(usageForRow(row)?.unpriced_records ?? 0) > 0" class="upstream-usage-notes">
                         <span
-                          v-if="(usageForRow(row)?.unpriced_records ?? 0) > 0"
-                          :title="t('这些请求没有可用模型价格，估算费用未包含它们。', 'These requests have no model price and are excluded from the estimated cost.')"
+                          :title="t('因缺少价格或用量明细不完整、数据不一致等原因，这些请求未计入估算费用。', 'These requests are excluded from estimated cost. Possible causes include missing prices or incomplete or inconsistent usage data.')"
                         >
                           {{ t(`未定价 ${usageForRow(row)?.unpriced_records}`, `${usageForRow(row)?.unpriced_records} unpriced`) }}
                         </span>
@@ -2840,8 +2841,8 @@ void loadTagMemberships()
 
 .upstream-usage-item {
   display: grid;
-  grid-template-columns: minmax(0, .82fr) minmax(0, .95fr) minmax(0, 1.3fr);
-  gap: .375rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .84fr) minmax(0, 1.08fr) minmax(0, 1.4fr);
+  gap: .1875rem;
   min-width: 0;
   min-height: 2.375rem;
 }
@@ -2853,7 +2854,7 @@ void loadTagMemberships()
   gap: .125rem;
   min-width: 0;
   min-height: 2.375rem;
-  padding: .375rem .4375rem;
+  padding: .375rem .25rem;
   overflow: hidden;
   background:
     linear-gradient(
@@ -2867,10 +2868,18 @@ void loadTagMemberships()
 }
 
 .upstream-usage-chip:nth-child(2) {
-  --usage-accent: var(--cpa-accent-blue);
+  --usage-accent: var(--muted-foreground);
+}
+
+.upstream-usage-chip.is-danger {
+  --usage-accent: var(--destructive);
 }
 
 .upstream-usage-chip:nth-child(3) {
+  --usage-accent: var(--cpa-accent-blue);
+}
+
+.upstream-usage-chip:nth-child(4) {
   --usage-accent: var(--cpa-accent-orange);
 }
 
@@ -2907,7 +2916,7 @@ void loadTagMemberships()
   line-height: 1.25;
 }
 
-.upstream-usage-notes .is-danger {
+.upstream-usage-chip.is-danger .upstream-usage-chip-value {
   color: var(--destructive);
 }
 

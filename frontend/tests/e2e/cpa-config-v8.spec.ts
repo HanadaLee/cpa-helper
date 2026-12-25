@@ -1047,14 +1047,18 @@ test('upstream usage list shows requests, tokens, estimated cost, unpriced usage
   const rows = page.locator('.upstream-workbench tbody tr')
   const alphaRow = rows.filter({ hasText: 'alpha' })
   const alphaUsage = alphaRow.locator('.upstream-usage-cell')
-  await expect(alphaUsage.locator('.upstream-usage-chip')).toHaveCount(3)
+  await expect(alphaUsage.locator('.upstream-usage-chip')).toHaveCount(4)
   await expect(alphaUsage).toContainText('1,203')
-  await expect(alphaRow).toContainText('失败 7')
+  const failure = alphaUsage.locator('.upstream-usage-chip.is-danger')
+  await expect(failure.locator('.upstream-usage-chip-label')).toHaveText('失败')
+  await expect(failure.locator('.upstream-usage-chip-value')).toHaveText('7')
+  await expect(alphaUsage.locator('.upstream-usage-notes')).not.toContainText('失败')
   await expect(alphaUsage).toContainText('1.3M')
-  const alphaCostChip = alphaUsage.locator('.upstream-usage-chip').nth(2)
+  const alphaCostChip = alphaUsage.locator('.upstream-usage-chip').filter({ hasText: '费用' })
   await expect(alphaCostChip.getByText('$12.35', { exact: true })).toBeVisible()
   await expect(alphaCostChip).toHaveAttribute('title', /12\.3456/)
   await expect(alphaRow).toContainText('未定价 2')
+  await expect(alphaUsage.locator('.upstream-usage-notes span')).toHaveAttribute('title', /缺少价格.*数据不一致/)
 
   const betaRow = rows.filter({ hasText: 'beta' })
   const betaUsage = betaRow.locator('td').filter({ hasText: '归属不唯一' })
@@ -1332,7 +1336,7 @@ test('upstream list mirrors credential toolbar and filters by upstream type', as
   } }))
   await page.route('**/api/upstreams/usage**', route => route.fulfill({
     json: upstreamUsagePayload(new URL(route.request().url()), upstreamUsageRevision, [
-      upstreamUsageRow({ total_tokens: 211_800_000, base_cost_usd: 1_145.4073 }),
+      upstreamUsageRow({ failed_records: 0, total_tokens: 211_800_000, base_cost_usd: 1_145.4073 }),
     ]),
   }))
 
@@ -1362,6 +1366,9 @@ test('upstream list mirrors credential toolbar and filters by upstream type', as
   expect(usageBox!.width).toBeLessThan(280)
 
   const alphaUsage = page.locator('.upstream-workbench tbody tr').filter({ hasText: 'alpha' }).locator('.upstream-usage-cell')
+  const failure = alphaUsage.locator('.upstream-usage-chip').filter({ hasText: '失败' })
+  await expect(failure.locator('.upstream-usage-chip-value')).toHaveText('0')
+  await expect(failure).not.toHaveClass(/is-danger/)
   const tokenChip = alphaUsage.locator('.upstream-usage-chip').filter({ hasText: 'Tokens' })
   await expect(tokenChip).toContainText('211.8M')
   expect(await tokenChip.locator('.upstream-usage-chip-value').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)

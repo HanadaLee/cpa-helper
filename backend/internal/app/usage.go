@@ -1647,7 +1647,13 @@ type normalizedUsage struct {
 }
 
 func usageRecordFromNormalized(normalized normalizedUsage) UsageRecord {
+	// Keep the original event for the explicit-zero check in cpamcPriceSplit.
+	var raw string
+	if normalized.CacheReadTokens == 0 && normalized.CachedTokens > 0 && normalized.CPAMetadataJSON != "{}" {
+		raw = normalized.RawJSON
+	}
 	return UsageRecord{
+		RawJSON:             raw,
 		CPAMetadataJSON:     normalized.CPAMetadataJSON,
 		Timestamp:           normalized.Timestamp,
 		Provider:            normalized.Provider,

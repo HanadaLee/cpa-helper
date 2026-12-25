@@ -7,7 +7,7 @@ import (
 )
 
 // Keep Core's accounting evidence separately from the historical token columns.
-// Existing charges are immutable; only new ingestion uses this evidence to price.
+// Ingestion and explicitly requested settlement share the same pricing rules.
 type cpaTokenBreakdown struct {
 	SchemaVersion      int    `json:"schema_version"`
 	Quality            string `json:"quality"`
@@ -121,7 +121,16 @@ func cpaMetadata(record UsageRecord) map[string]json.RawMessage {
 	return result
 }
 
-func cpaAccounting(record UsageRecord) (*cpaTokenBreakdown, bool) {
+// A price split never replaces the original accounting evidence in the record.
+type cpaPriceSplit struct {
+	input, uncached, cacheRead, cacheWrite, output int64
+}
+
+func (s *cpaPriceSplit) hasUsage() bool {
+	return s != nil && (s.input > 0 || s.output > 0 || s.cacheRead > 0 || s.cacheWrite > 0)
+}
+
+func cpaPricingTokens(record UsageRecord) (*cpaPriceSplit, bool) {
 	metadata := cpaMetadata(record)
 	raw, present := metadata["token_breakdown"]
 	var version int
@@ -134,10 +143,62 @@ func cpaAccounting(record UsageRecord) (*cpaTokenBreakdown, bool) {
 		return nil, version != 0
 	}
 	var breakdown cpaTokenBreakdown
-	if json.Unmarshal(raw, &breakdown) != nil || !breakdown.complete() {
+	if json.Unmarshal(raw, &breakdown) != nil || breakdown.SchemaVersion != 2 {
 		return nil, true
 	}
-	return &breakdown, true
+	if breakdown.Quality == "inconsistent" {
+		return cpamcPriceSplit(record), true
+	}
+	if !breakdown.complete() {
+		return nil, true
+	}
+	return &cpaPriceSplit{
+		input: breakdown.Input.TotalTokens, uncached: breakdown.Input.UncachedTokens,
+		cacheRead: breakdown.Input.CacheReadTokens, cacheWrite: breakdown.Input.CacheWriteTokens,
+		output: breakdown.Output.TotalTokens,
+	}, true
+}
+
+// CPAMC subtracts both cache categories from the prompt and charges the
+// reported output once. Reasoning is not an additional output charge.
+func cpamcPriceSplit(record UsageRecord) *cpaPriceSplit {
+	input := nonNegativeTokens(record.InputTokens)
+	output := nonNegativeTokens(record.OutputTokens)
+	read := nonNegativeTokens(record.CacheReadTokens)
+	write := nonNegativeTokens(record.CacheCreationTokens)
+	if read == 0 && record.CachedTokens > 0 && !hasExplicitCacheRead(record.RawJSON) {
+		read = record.CachedTokens
+	}
+	split := &cpaPriceSplit{
+		input:      int64(input),
+		uncached:   int64(max(0, input-min(read, input)-write)),
+		cacheRead:  int64(read),
+		cacheWrite: int64(write),
+		output:     int64(output),
+	}
+	if !split.hasUsage() {
+		// A total alone cannot identify a rate.
+		return nil
+	}
+	return split
+}
+
+// Stored numeric columns alone cannot distinguish a missing cache read from
+// an explicit zero. Only inspect the raw counters, never token_breakdown.
+func hasExplicitCacheRead(raw string) bool {
+	var event map[string]any
+	if raw == "" || json.Unmarshal([]byte(raw), &event) != nil {
+		return false
+	}
+	tokens, _ := event["tokens"].(map[string]any)
+	for _, fields := range []map[string]any{tokens, event} {
+		for _, name := range []string{"cache_read_tokens", "cache_read_input_tokens"} {
+			if n := toFloat(fields[name]); n != nil && !math.IsNaN(*n) && !math.IsInf(*n, 0) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func cpaServiceTier(record UsageRecord) (tier, evidence string) {

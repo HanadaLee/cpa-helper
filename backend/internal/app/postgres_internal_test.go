@@ -118,6 +118,7 @@ func TestPostgresApplicationParity(t *testing.T) {
 		{"quota-period-switches", TestQuotaPeriodSwitchesAreIndependent},
 		{"quota-weekly-only", TestQuotaWeeklyOnlyBillsByExpiryAndSwitchingDoesNotResetUsage},
 		{"quota-unpriced", TestQuotaChargesImageAndUnpricedUsage},
+		{"inconsistent-usage", TestInconsistentUsageChargesAndRepricing},
 		{"reprice", TestUsageRepricing},
 		{"reprice-atomic", TestUsageRepricingAtomic},
 		{"quota-unlimited", TestQuotaUnlimitedUsageSkipsCharges},

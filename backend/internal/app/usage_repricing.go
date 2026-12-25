@@ -224,7 +224,9 @@ func planRepricing(ctx context.Context, tx *database.Tx, filters UsageFilters, p
 		u.provider, u.model, u.source_key, u.source, u.auth, u.auth_index, u.endpoint, u.request_service_tier,
 		u.input_tokens, u.output_tokens, u.cached_tokens, u.cache_read_tokens, u.cache_creation_tokens,
 		u.reasoning_tokens, u.total_tokens, u.cpa_metadata_json,
-		CASE WHEN u.cpa_metadata_json IN ('', '{}') THEN u.raw_json ELSE '' END,
+		CASE WHEN u.cpa_metadata_json IN ('', '{}')
+		     OR (u.cache_read_tokens = 0 AND u.cached_tokens > 0 AND u.cpa_metadata_json LIKE '%"inconsistent"%')
+		     THEN u.raw_json ELSE '' END,
 		COALESCE(q.id,0), COALESCE(q.user_id,0),
 		CASE WHEN owner.quota_daily_usd IS NOT NULL OR owner.quota_weekly_usd IS NOT NULL THEN 1 ELSE 0 END
 		FROM (SELECT * FROM usage_records `+where+` AND unpriced = 1 AND failed = 0 AND cost_usd = 0) u

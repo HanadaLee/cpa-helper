@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -288,5 +289,129 @@ func TestCPAUsageMetadataRetainsRequestSizeFields(t *testing.T) {
 		metadata["upstream_request_bytes"] != float64(70000) || metadata["upstream_request_wire_bytes"] != float64(65000) ||
 		metadata["upstream_response_bytes"] != float64(12000) {
 		t.Fatalf("request size metadata = %#v", metadata)
+	}
+}
+
+func TestInconsistentCPAMCPrices(t *testing.T) {
+	const model = "deepseek-flash"
+	price := ModelPrice{Model: model, InputUSDPerMillion: 0.15, OutputUSDPerMillion: 0.6, CacheReadUSDPerMillion: 0.03, CacheCreationUSDPerMillion: 0.2}
+	prices := pricesByKey([]ModelPrice{price})
+	for _, tc := range []struct {
+		name                             string
+		input, cached, output, reasoning int
+		normal                           int
+	}{
+		{"underflow-one", 365512, 360960, 32000, 32001, 4552},
+		{"underflow-two", 406769, 402432, 32000, 32002, 4337},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"model":"deepseek-v4.1-flash","alias":"deepseek-flash","accounting_version":2,"tokens":{"input_tokens":%d,"cached_tokens":%d,"output_tokens":%d,"reasoning_tokens":%d,"total_tokens":%d},"token_breakdown":{"schema_version":2,"quality":"inconsistent","input":{"cache_read_tokens":0},"total_tokens":%d,"unclassified_tokens":%d}}`, tc.input, tc.cached, tc.output, tc.reasoning, tc.input+tc.output, tc.input+tc.output, tc.input+tc.output)
+			norm, err := normalizeUsage([]byte(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := usageRecordFromNormalized(norm)
+			want := mathRound((float64(tc.normal)*.15+float64(tc.cached)*.03+float64(tc.output)*.6)/1e6, 8)
+			if got, unpriced := calculateRecordCost(record, prices); unpriced || got != want {
+				t.Fatalf("got %v unpriced=%v want %v", got, unpriced, want)
+			}
+			if _, unpriced := calculateRecordCost(record, nil); !unpriced {
+				t.Fatal("missing model price should stay unpriced")
+			}
+		})
+	}
+}
+
+func TestInconsistentCPAMCCacheAndTiers(t *testing.T) {
+	multiplier := 3.0
+	prices := pricesByKey([]ModelPrice{{Model: "test", InputUSDPerMillion: 1, LongContextEnabled: true, LongContextThresholdTokens: 100,
+		LongContextInputUSDPerMillion: 2, LongContextCacheReadUSDPerMillion: 1, LongContextCacheCreationUSDPerMillion: 4, LongContextOutputUSDPerMillion: 5,
+		FastEnabled: true, FastMultiplier: 2, QuotaMultiplier: &multiplier}})
+	for _, tc := range []struct {
+		name, read string
+		want       int
+	}{
+		{"missing", "", 70*2 + 20 + 11*4 + 8*5},
+		{"zero", `"cache_read_tokens":0,`, 90*2 + 11*4 + 8*5},
+		{"explicit", `"cache_read_tokens":7,`, 83*2 + 7 + 11*4 + 8*5},
+		{"excess", `"cache_read_tokens":120,`, 120 + 11*4 + 8*5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			norm, err := normalizeUsage([]byte(`{"provider":"claude","model":"test","request_service_tier":"fast","tokens":{` + tc.read + `"cached_tokens":20,"cache_creation_tokens":11,"input_tokens":101,"output_tokens":8,"reasoning_tokens":9},"token_breakdown":{"schema_version":2,"quality":"inconsistent","total_tokens":109,"unclassified_tokens":109}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := usageRecordFromNormalized(norm)
+			base, billed, _, unpriced := calculateRecordPricing(record, prices)
+			if unpriced || usagePromptTokens(record) != 101 || base != float64(tc.want*2)/1e6 || billed != float64(tc.want*6)/1e6 {
+				t.Fatalf("context %d base %v billed %v unpriced=%v", usagePromptTokens(record), base, billed, unpriced)
+			}
+		})
+	}
+}
+
+func TestInconsistentCPAMCRequiresUsableCounters(t *testing.T) {
+	model := "audit-model"
+	prices := pricesByKey([]ModelPrice{{Model: model, InputUSDPerMillion: 1}})
+	for _, tc := range []struct {
+		metadata string
+		input    int
+	}{
+		{`{"accounting_version":2,"token_breakdown":{"schema_version":2,"quality":"inconsistent","total_tokens":200,"unclassified_tokens":200}}`, 0},
+		{`{"accounting_version":3,"token_breakdown":{"schema_version":2,"quality":"inconsistent"}}`, 100},
+		{`{"accounting_version":2,"token_breakdown":{"schema_version":3,"quality":"inconsistent"}}`, 100},
+		{`{"accounting_version":2,"token_breakdown":{"schema_version":2,"quality":"complete","total_tokens":200}}`, 100},
+	} {
+		record := UsageRecord{Model: &model, CPAMetadataJSON: tc.metadata, InputTokens: tc.input, TotalTokens: 200}
+		if amount, unpriced := calculateRecordCost(record, prices); !unpriced || amount != 0 {
+			t.Fatalf("billed invalid accounting: %s => %v", tc.metadata, amount)
+		}
+	}
+}
+
+func TestInconsistentUsageChargesAndRepricing(t *testing.T) {
+	a := newQuotaTestApp(t)
+	ctx := context.Background()
+	userID := seedQuotaTestUser(t, a, "payer")
+	seedQuotaTestAPIKey(t, a, userID, "sk-test")
+	limit := 10.0
+	if _, err := a.updateUserQuota(ctx, userID, userQuotaPayload{WeeklyQuotaUSD: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	event := func(id string) []byte {
+		return []byte(fmt.Sprintf(`{"request_id":%q,"api_key":"sk-test","model":"test","accounting_version":2,"tokens":{"input_tokens":1000000,"cached_tokens":800000,"cache_read_tokens":0,"output_tokens":3,"reasoning_tokens":4},"token_breakdown":{"schema_version":2,"quality":"inconsistent","total_tokens":1000003,"unclassified_tokens":1000003}}`, id))
+	}
+	old, created, err := a.saveUsageMessage(ctx, event("before"))
+	if err != nil || !created || !old.Unpriced {
+		t.Fatalf("unpriced insert: %v", err)
+	}
+	seedQuotaTestPrice(t, a, "openai", "test", 1)
+	a.invalidateUsagePrices()
+	fresh, created, err := a.saveUsageMessage(ctx, event("after"))
+	if err != nil || !created || fresh.Unpriced || fresh.CostUSD != 1 || !strings.Contains(fresh.CPAMetadataJSON, "inconsistent") {
+		t.Fatalf("fresh cost=%v unpriced=%v err=%v", fresh.CostUSD, fresh.Unpriced, err)
+	}
+	if _, created, err := a.saveUsageMessage(ctx, event("after")); err != nil || created {
+		t.Fatal("duplicate request was not ignored", err)
+	}
+	admin := &AuthUser{ID: 1, Username: "reviewer", IsAdmin: true}
+	preview, err := a.repriceUsage(ctx, admin, UsageFilters{}, nil)
+	if err != nil || len(preview.Items) != 1 || preview.Items[0].CostUSD != 1 {
+		t.Fatalf("preview %+v %v", preview, err)
+	}
+	saved, err := a.getUsageRecord(ctx, old.ID)
+	if err != nil || !saved.Unpriced || saved.CostUSD != 0 {
+		t.Fatal("preview changed stored cost", err)
+	}
+	user, err := a.getUser(ctx, userID)
+	if err != nil || user.QuotaWeekUsedUSD != 1 || user.QuotaUnpricedRecords != 1 {
+		t.Fatal("incorrect quota after ingestion and preview", err)
+	}
+	if _, err := a.repriceUsage(ctx, admin, UsageFilters{}, []string{preview.Items[0].Revision}); err != nil {
+		t.Fatal(err)
+	}
+	user, err = a.getUser(ctx, userID)
+	if err != nil || user.QuotaWeekUsedUSD != 2 || user.QuotaUnpricedRecords != 0 {
+		t.Fatal("incorrect quota after settlement", err)
 	}
 }
